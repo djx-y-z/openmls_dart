@@ -93,6 +93,10 @@ rejected.** That is the intended answer rather than a regression, and it is what
 the first web build after adopting this looks like: run `make build-web`, or
 delete the directory to use the released module instead.
 
+So is one whose `make build-web` stopped halfway: the stamp goes before wasm-pack
+starts, since wasm-pack writes over the module where it stands, and a failed
+build leaves none behind. Build again.
+
 ⚠ **`make build` stamps the host library the same way, in
 `rust/target/release/.crate-version`, and the hook refuses a local library
 whose stamp is missing or disagrees** — the same `HookException`, for the same

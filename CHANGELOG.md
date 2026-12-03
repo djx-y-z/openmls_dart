@@ -4,6 +4,20 @@
 
 #### Changed
 
+- **copier template adopted: v4.22.0 → v4.23.0** — `.github/workflows/build-openmls.yml`,
+  `test-reusable.yml`, `check-openmls-updates.yml`, `check-template-updates.yml`
+  and `repair-build.yml` now pin `peter-evans/create-pull-request` to v8.1.2;
+  both NDK install steps set `ANDROID_NDK_HOME` before up to three attempts and
+  fail if installation does not complete. In `hook/build.dart`, downloads gain
+  a one-minute stall timeout, certificate-failure detection and advice, and
+  cache completeness markers are removed before replacing files; web package
+  files are copied before their version marker is written. `Makefile` now reads
+  cargo-ndk's `-tVALUE` and `-t=VALUE` forms when stamping Android ABIs, clears
+  the web build stamps before wasm-pack runs, and clears `example_cli/`'s cached
+  hook result after a local build. `scripts/src/update_changelog.dart` adds the
+  target version to summaries that omit it and asks entries to describe what
+  the scope section and binding regeneration establish, rather than naming
+  those inputs or commands.
 - **copier template adopted: v4.21.0 -> v4.22.0** — integration CI now filters
   pull-request and main-push runs to changes the tests read, with the matching
   guidance in `.github/rulesets/README.md`, `CLAUDE.md` and `CONTRIBUTING.md`.

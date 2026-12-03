@@ -308,7 +308,9 @@ READ_CRATE_VERSION = grep -m1 -E '^version[[:space:]]*=' rust/Cargo.toml \
 # what this run built is stamped: an older build of another target has to go on
 # being refused. So nothing is stamped when the build may have gone elsewhere —
 # `--target-dir`, or cargo's own variables for the directory and the target —
-# since a stale build where the hook looks would then pass for this one.
+# since a stale build where the hook looks would then pass for this one. cargo-ndk
+# also takes `-tarm64-v8a` and `-t=arm64-v8a`; read as no target at all, either
+# stamped every ABI directory there was, stale ones with this run's stamp.
 stamp_build = stamp() { \
 		[ -d "rust/target/$$1" ] || return 0; \
 		$(READ_CRATE_VERSION) > "rust/target/$$1/.crate-version"; \
@@ -331,6 +333,8 @@ stamp_build = stamp() { \
 		case "$$1" in \
 			--target|-t) target="$$2"; shift ;; \
 			--target=*) target="$${1\#--target=}" ;; \
+			-t=*) target="$${1\#-t=}" ;; \
+			-t?*) target="$${1\#-t}" ;; \
 		esac; \
 		shift; \
 		case "$$target" in \
@@ -360,6 +364,7 @@ EXAMPLE_FLUTTER ?= flutter
 # test`, `dart run` and an app's next build keep loading the download. The shared
 # download cache stays. The example has a cache of its own, and Flutter a stamp
 # above it that skips the hook altogether; `run-example-web` says more on that.
+# So does example_cli/, where `dart run` kept the download after `make build`.
 #
 # ⚠ `install_code_assets.stamp` as well, and that one is not about a local build.
 # Each build mode has its own stamps, and all of them install into one directory,
@@ -383,6 +388,7 @@ EXAMPLE_FLUTTER ?= flutter
 # measured on 3.38.4 with two identical `flutter build apk --profile`. With the
 # outputs gone the task runs again, a few seconds' work.
 forget_hook_results = rm -rf .dart_tool/hooks_runner/openmls $(EXAMPLE_DIR)/.dart_tool/hooks_runner/openmls \
+	example_cli/.dart_tool/hooks_runner/openmls \
 	$(EXAMPLE_DIR)/build/app/intermediates/flutter; \
 	rm -f $(foreach dir,$(EXAMPLE_DIR)/build $(EXAMPLE_DIR)/.dart_tool/flutter_build, \
 		$(foreach stamp,dart_build build_hooks link_hooks install_code_assets,$(dir)/*/$(stamp).stamp))
@@ -435,6 +441,10 @@ build-ios:
 
 build-web:
 	@echo "Building WASM for web..."
+# The last build's stamps go first. wasm-pack writes over the module where it
+# stands, so a build stopped halfway left a half-written module beside a stamp
+# that vouched for it; without one the hook refuses the directory instead.
+	@rm -f rust/target/wasm32/.crate-version rust/target/wasm32/.cargo-lock
 	cd rust && wasm-pack build --target no-modules --release \
 		--out-dir target/wasm32 --out-name openmls_frb --no-typescript
 	@rm -f rust/target/wasm32/.gitignore rust/target/wasm32/package.json

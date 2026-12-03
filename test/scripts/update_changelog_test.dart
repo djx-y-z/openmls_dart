@@ -571,6 +571,50 @@ void _breakingContradictionTests() {
     });
   });
 
+  group('withVersionInSummary', () {
+    String named(String changed) =>
+        withVersionInSummary(changed, library: 'lib', version: 'v1.2.3');
+
+    // Replayed: two updates in one release wrote this summary word for word,
+    // and their bullets stood side by side under one heading.
+    test('adds the version to a summary that does not name it', () {
+      expect(
+        named(
+          '- **The update leaves the exposed behavior unchanged** — '
+          '[compare](https://example.com/v1.2.2...v1.2.3).\n\n  More.',
+        ),
+        equals(
+          '- **The update leaves the exposed behavior unchanged (lib v1.2.3)** — '
+          '[compare](https://example.com/v1.2.2...v1.2.3).\n\n  More.',
+        ),
+      );
+    });
+
+    test('leaves a summary that names it, with or without the v', () {
+      for (final entry in [
+        '- **lib v1.2.3 changes nothing exposed** — detail.',
+        '- **Nothing exposed moves in 1.2.3** — detail.',
+      ]) {
+        expect(named(entry), equals(entry));
+      }
+    });
+
+    test('names it in the summary after a BREAKING: prefix', () {
+      expect(
+        named('- **BREAKING:** **`decrypt` refuses old frames** — detail.'),
+        equals(
+          '- **BREAKING:** **`decrypt` refuses old frames (lib v1.2.3)** — '
+          'detail.',
+        ),
+      );
+    });
+
+    test('leaves an entry that does not open with a summary', () {
+      const entry = 'Upstream moved to v1.2.3.';
+      expect(named(entry), equals(entry));
+    });
+  });
+
   group('inRepoReleaseNotesFrom', () {
     // Some upstreams publish every release with an EMPTY body and keep the
     // notes in `RELEASE_NOTES.md` instead. Without this the prompt is told
