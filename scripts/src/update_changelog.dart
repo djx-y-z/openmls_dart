@@ -1843,6 +1843,35 @@ String composeChangedEntry(String entry, String paragraph) {
   return paragraph.isEmpty ? text : '$text\n\n  $paragraph';
 }
 
+/// [changed] with [version] in its summary, the bold text it opens with.
+/// Pure; exposed for testing.
+///
+/// Each update since the last release keeps a bullet of its own under one
+/// `#### Changed`, and two that did not name their versions have read the same
+/// word for word, side by side: "The native update leaves the exposed protocol
+/// behavior unchanged", twice. Rule 1 asks for the version. A summary still
+/// without it gets it here, at its end, so that what it says stays the
+/// model's. A leading `**BREAKING:**` is not the summary, and an entry that
+/// does not open with one is left as it is.
+String withVersionInSummary(
+  String changed, {
+  required String library,
+  required String version,
+}) {
+  final opening = RegExp(
+    r'^- (\*\*BREAKING:\*\* )?\*\*(.+?)\*\*',
+  ).firstMatch(changed);
+  if (opening == null) return changed;
+  final summary = opening.group(2)!;
+  final bare = version.startsWith('v') ? version.substring(1) : version;
+  if (summary.contains(bare)) return changed;
+  return changed.replaceRange(
+    opening.start,
+    opening.end,
+    '- ${opening.group(1) ?? ''}**$summary ($library $version)**',
+  );
+}
+
 /// The fields the model must return, and what each one is.
 ///
 /// Doubles as the schema every provider enforces natively, so the JSON contract
@@ -1899,16 +1928,18 @@ _generateChangelogEntry({
 
 ## Binding regeneration result (a real result from this run, not an inference)
 `make codegen` ran after the dependency bump and produced NO change to
-`lib/src/rust/`: the FFI surface did not move. You may state this.
+`lib/src/rust/`: the FFI surface did not move. You may state this, in the words
+rule 8 gives.
 ''',
     'changed' =>
       '''
 
 ## Binding regeneration result (a real result from this run, not an inference)
 `make codegen` ran after the dependency bump and DID change `lib/src/rust/`:
-the FFI surface moved. State it plainly and prefix that bullet with
-"**BREAKING:**" if the change is visible to users of this package. On a plain
-dependency bump this is unexpected and a reviewer needs to see it.
+the FFI surface moved. State it plainly, in the words rule 8 gives, and prefix
+that bullet with "**BREAKING:**" if the change is visible to users of this
+package. On a plain dependency bump this is unexpected and a reviewer needs to
+see it.
 ''',
     _ => '',
   };
@@ -2056,7 +2087,10 @@ Return a JSON object with EXACTLY two string fields:
    follows: "- **<summary>** — <detail>". The summary is a short sentence
    saying what this update means FOR THIS PACKAGE, written fresh each release;
    it is never a fixed string, and "Update <library> to <version>" is a title,
-   not a summary. Put $sourceLink in the detail so a reader can reach the range.
+   not a summary. It names $shown: every update since the last release keeps a
+   bullet of its own under this one heading, and two summaries that did not
+   name their versions have read the same word for word, side by side. Put
+   $sourceLink in the detail so a reader can reach the range.
    Longer entries continue in paragraphs indented two spaces and separated by a
    blank line — use those, not nested sub-bullets.
 2. Classify EVERY upstream change against the scope section above:
@@ -2158,6 +2192,13 @@ Return a JSON object with EXACTLY two string fields:
    truncated, so it cannot establish" have all reached a pull request, and a
    reader of the CHANGELOG has no list and no material. Say what is known in
    terms of the release, and leave out what is not.
+8. For the same reason the entry never names an input or what this script
+   ran: not the scope section, by any name ("the scope map" has reached a pull
+   request), and not `make codegen`. Write what they establish instead. A file
+   the scope section names as out of reach is out of reach for the reason it
+   gives there ("which this package does not bind"), and a binding
+   regeneration result above means the generated Dart bindings did or did not
+   change.
 
 ## The shape of "changed" (the SHAPE is fixed; the wording is yours every time)
 
@@ -2251,7 +2292,11 @@ code blocks.
 
   return (
     highlight: asOneLine(withStraightQuotes(stripLeadingListMarker(highlight))),
-    changed: withStraightQuotes(changed.trimRight()),
+    changed: withVersionInSummary(
+      withStraightQuotes(changed.trimRight()),
+      library: 'openmls',
+      version: shown,
+    ),
     model: response.model,
   );
 }
