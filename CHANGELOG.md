@@ -4,6 +4,30 @@
 
 #### Changed
 
+- **copier template adopted: v4.22.0 → v4.24.1** — build, CI and update tooling
+  changed. `Makefile` now asks `cargo metadata` where builds go before stamping,
+  normalizes path separators for the comparison, recognizes cargo-ndk `-t` forms,
+  and removes the Web stamp before `wasm-pack` runs, so failed or redirected builds
+  are not treated as current. It also pins `CARGO_DENY_VERSION` to `0.22.3` and
+  routes `make rust-update` through a resolver that can unlock up to three locked
+  crates. The build hook counts an isolate once per native library; its Web
+  refresh avoids rewriting identical files, removes the old marker before
+  replacement, and timestamps a new marker from its source. It also clears the
+  cache-completeness marker before downloading. `.github/actions/setup-fvm/action.yml`
+  now runs `flutter precache --universal` after installing FVM's SDK, so packages
+  such as `sky_engine` are available before dependency resolution. The release and
+  test workflows retry NDK installation up to three times and set
+  `ANDROID_NDK_HOME` before the first try. Update CI now checks compilation before
+  opening the pull request, labels failures `compile-failed`, and adds
+  `repair-on-red` to hand a persistently red Tests run to the build repair;
+  `repair-build.yml` also collects tool error lines and installs cargo-deny or
+  cargo-audit when the failing log used them. `refresh-notices.yml` can now run
+  after a failed Tests run on a same-repository `dependabot/cargo/` branch.
+  Changelog evidence now fills missing compare patches from local diffs, prioritizes
+  source patches, and includes ranges for moved git dependencies; summaries name
+  the updated library version. `test/scripts/release_frb_test.dart` is conflicted:
+  the template side offers constants for stable formatting and a shorter line
+  lookup, but the conflict still needs resolution.
 - **copier template adopted: v4.21.0 -> v4.22.0** — integration CI now filters
   pull-request and main-push runs to changes the tests read, with the matching
   guidance in `.github/rulesets/README.md`, `CLAUDE.md` and `CONTRIBUTING.md`.

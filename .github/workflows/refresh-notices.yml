@@ -19,9 +19,27 @@
 # a job could still reach a credential, and nothing in this template populates
 # it — `gh api repos/OWNER/REPO/dependabot/secrets` is how to confirm that for
 # a given project before assuming otherwise. So a Dependabot-triggered job can
-# mint no App token and push nothing. This workflow runs on `schedule` and
-# `workflow_dispatch` instead, both of which execute in the base repository's
-# own context with its secrets.
+# mint no App token and push nothing. This workflow runs on `schedule`,
+# `workflow_dispatch` and `workflow_run` instead, all of which execute in the
+# base repository's own context with its secrets.
+#
+# `workflow_run` after Tests is what makes a new or recreated cargo pull
+# request green within the hour rather than at the next 07:00: Dependabot
+# opens it with a stale inventory, its Tests run fails on that, and the run's
+# completion starts this. Only a FAILED Tests run on a `dependabot/cargo/`
+# branch of this repository, from a pull request, gets past `discover` — a
+# fork's branch of that name included is refused there — and the pull requests
+# it then refreshes are found by the same author-checked search as the
+# schedule's, never taken from the triggering run. That this job checks out
+# Dependabot's branch with a credential in reach is not new: the schedule has
+# always done so. The refresh's own commit triggers Tests again, which passes,
+# so there is no loop.
+#
+# A `workflow_run` whose upstream run Dependabot started runs as
+# `dependabot[bot]`, but not under Dependabot's restrictions: measured on such a
+# run of another `workflow_run` workflow in a generated project, the log reads
+# `Secret source: Actions` and the token holds the `actions: write` it asked
+# for. That is what lets this one mint its App token.
 #
 # `pull_request_target` would also have the credential, and is deliberately not
 # used: it would hand a write token to a job checking out pull-request content.
@@ -64,6 +82,9 @@ on:
   # inside that and keeps the fix within a day of the pull request opening.
   schedule:
     - cron: '0 7 * * *'
+  workflow_run:
+    workflows: ["Tests"]
+    types: [completed]
   workflow_dispatch:
     inputs:
       pr:
@@ -87,6 +108,12 @@ concurrency:
 jobs:
   discover:
     name: Find stale cargo pull requests
+    if: >-
+      github.event_name != 'workflow_run' || (
+        github.event.workflow_run.conclusion == 'failure' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        startsWith(github.event.workflow_run.head_branch, 'dependabot/cargo/'))
     runs-on: ubuntu-26.04
     outputs:
       prs: ${{ steps.find.outputs.prs }}

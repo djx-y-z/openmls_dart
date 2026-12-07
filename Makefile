@@ -19,6 +19,14 @@ FVM ?= fvm
 # and local codegen runs disagree.
 FRB_CODEGEN_VERSION ?= 2.13.0
 
+# cargo-deny decides what `make rust-deny` and its CI job accept, so a
+# different version is a different policy: one release reported an `ignore`
+# entry as never encountered (a warning) while an older one still needed it to
+# pass. Pinned here, the one place it is named; `make setup-rust-tools`
+# replaces any other version and `make rust-deny` refuses one. Dependabot does
+# not read it; it moves by hand.
+CARGO_DENY_VERSION := 0.22.3
+
 # Arguments are passed via ARGS variable
 ARGS ?=
 
@@ -104,7 +112,7 @@ help:
 	@echo "                                        Example: make check-targets ARGS=\"--ios --set 14.0\""
 	@echo "    make check-msrv                   - Check the minimum Rust version against the dependency graph"
 	@echo "                                        Example: make check-msrv ARGS=\"--update\""
-	@echo "    make rust-update                  - Re-resolve Cargo.lock for rust/Cargo.toml (cargo update --workspace)"
+	@echo "    make rust-update                  - Re-resolve Cargo.lock for rust/Cargo.toml (cargo update --workspace, unlocking a crate it needs)"
 	@echo "    make update-changelog             - Update CHANGELOG.md with AI"
 	@echo "                                        Example: make update-changelog ARGS=\"--version 1.0.0\""
 	@echo "    make update-evidence              - Write down what an upstream update changed"
@@ -196,11 +204,12 @@ setup-rust-tools:
 		echo "cargo-audit already installed"; \
 	fi
 	@$(MAKE) setup-frb-codegen
-	@if ! command -v cargo-deny >/dev/null 2>&1; then \
-		echo "Installing cargo-deny..."; \
-		cargo install cargo-deny --locked; \
+	@INSTALLED="$$(cargo deny --version 2>/dev/null | awk '{print $$NF}')"; \
+	if [ "$$INSTALLED" = "$(CARGO_DENY_VERSION)" ]; then \
+		echo "cargo-deny $(CARGO_DENY_VERSION) already installed"; \
 	else \
-		echo "cargo-deny already installed"; \
+		echo "Installing cargo-deny $(CARGO_DENY_VERSION) (found: $${INSTALLED:-none})..."; \
+		cargo install cargo-deny --version $(CARGO_DENY_VERSION) --locked --force; \
 	fi
 	@echo ""
 	@echo "Rust tools setup complete!"
@@ -307,15 +316,46 @@ READ_CRATE_VERSION = grep -m1 -E '^version[[:space:]]*=' rust/Cargo.toml \
 # Android ABI name is what cargo-ndk takes, and the directory is the triple. Only
 # what this run built is stamped: an older build of another target has to go on
 # being refused. So nothing is stamped when the build may have gone elsewhere —
-# `--target-dir`, or cargo's own variables for the directory and the target —
-# since a stale build where the hook looks would then pass for this one.
+# `--target-dir`, or cargo's own settings for the directory and the target —
+# since a stale build where the hook looks would then pass for this one. cargo-ndk
+# also takes `-tarm64-v8a` and `-t=arm64-v8a`; read as no target at all, either
+# stamped every ABI directory there was, stale ones with this run's stamp.
+#
+# Where cargo builds is asked of cargo, not read from one variable. The directory
+# has three names — CARGO_TARGET_DIR, CARGO_BUILD_TARGET_DIR and `build.target-dir`
+# in any config file cargo reads, a developer's own `~/.cargo/config.toml`
+# included — and a check of the first alone stamped a stale library under either
+# of the other two. `cargo metadata` resolves all three, from the directory the
+# build ran in, which `$(2)` names when it is not this one: cargo reads its config
+# files from there upwards. Its two paths are compared with each other and never
+# with one of ours, so nothing depends on how the platform writes a path: each
+# has its backslashes and slashes turned into single slashes first. No backslash
+# is spelt out as a pattern. cargo's JSON doubles a Windows backslash, and on
+# Windows a backslash pair in a recipe reached the shell as one, so a pattern
+# naming the doubled separator never matched and nothing was stamped there;
+# `tr '\\\\'` names the backslash whether its pairs arrive whole or halved.
+# What it cannot see is a target named in a config file (`build.target`): that
+# build goes to rust/target/<triple>/release/ with nothing here to say so.
 stamp_build = stamp() { \
 		[ -d "rust/target/$$1" ] || return 0; \
 		$(READ_CRATE_VERSION) > "rust/target/$$1/.crate-version"; \
 		cp rust/Cargo.lock "rust/target/$$1/.cargo-lock"; \
 	}; \
-	if [ -n "$${CARGO_TARGET_DIR:-}$${CARGO_BUILD_TARGET:-}$${CARGO_NDK_TARGET:-}" ]; then \
-		echo "Not stamped: CARGO_TARGET_DIR, CARGO_BUILD_TARGET or CARGO_NDK_TARGET is set, so the hook would not know this build."; \
+	if [ -n "$${CARGO_BUILD_TARGET:-}$${CARGO_NDK_TARGET:-}" ]; then \
+		echo "Not stamped: CARGO_BUILD_TARGET or CARGO_NDK_TARGET is set, so the hook would not know this build."; \
+		exit 0; \
+	fi; \
+	if ! layout=$$(cd $(if $(2),$(2),.) && cargo metadata --format-version 1 --no-deps $(if $(2),,--manifest-path rust/Cargo.toml) 2>&1); then \
+		echo "Not stamped: cargo did not say where it builds, so the hook may not find this build:"; \
+		echo "$$layout"; \
+		exit 0; \
+	fi; \
+	built_in=$$(printf '%s\n' "$$layout" | sed -n -E 's/.*"target_directory":"([^"]*)".*/\1/p'); \
+	crate_in=$$(printf '%s\n' "$$layout" | sed -n -E 's/.*"workspace_root":"([^"]*)".*/\1/p'); \
+	built_at=$$(printf '%s' "$$built_in" | tr '\\\\' / | tr -s /); \
+	crate_at=$$(printf '%s' "$$crate_in" | tr '\\\\' / | tr -s /); \
+	if [ -z "$$crate_at" ] || [ "$$built_at" != "$$crate_at/target" ]; then \
+		echo "Not stamped: cargo builds into $${built_in:-a directory it did not name}, not $${crate_in:-its workspace}/target, so the hook would not find this build."; \
 		exit 0; \
 	fi; \
 	stamped=; set -- $(ARGS); \
@@ -331,6 +371,8 @@ stamp_build = stamp() { \
 		case "$$1" in \
 			--target|-t) target="$$2"; shift ;; \
 			--target=*) target="$${1\#--target=}" ;; \
+			-t=*) target="$${1\#-t=}" ;; \
+			-t?*) target="$${1\#-t}" ;; \
 		esac; \
 		shift; \
 		case "$$target" in \
@@ -360,6 +402,7 @@ EXAMPLE_FLUTTER ?= flutter
 # test`, `dart run` and an app's next build keep loading the download. The shared
 # download cache stays. The example has a cache of its own, and Flutter a stamp
 # above it that skips the hook altogether; `run-example-web` says more on that.
+# So does example_cli/, where `dart run` kept the download after `make build`.
 #
 # ⚠ `install_code_assets.stamp` as well, and that one is not about a local build.
 # Each build mode has its own stamps, and all of them install into one directory,
@@ -383,6 +426,7 @@ EXAMPLE_FLUTTER ?= flutter
 # measured on 3.38.4 with two identical `flutter build apk --profile`. With the
 # outputs gone the task runs again, a few seconds' work.
 forget_hook_results = rm -rf .dart_tool/hooks_runner/openmls $(EXAMPLE_DIR)/.dart_tool/hooks_runner/openmls \
+	example_cli/.dart_tool/hooks_runner/openmls \
 	$(EXAMPLE_DIR)/build/app/intermediates/flutter; \
 	rm -f $(foreach dir,$(EXAMPLE_DIR)/build $(EXAMPLE_DIR)/.dart_tool/flutter_build, \
 		$(foreach stamp,dart_build build_hooks link_hooks install_code_assets,$(dir)/*/$(stamp).stamp))
@@ -413,7 +457,7 @@ build-android:
 	@echo "Building Rust library for Android..."
 	@PLATFORM=$$(dart scripts/get_android_min_sdk.dart) && \
 		cd rust && cargo ndk --platform $$PLATFORM build --release $(ARGS)
-	@$(call stamp_build,aarch64-linux-android/release armv7-linux-androideabi/release i686-linux-android/release x86_64-linux-android/release)
+	@$(call stamp_build,aarch64-linux-android/release armv7-linux-androideabi/release i686-linux-android/release x86_64-linux-android/release,rust)
 	@$(forget_hook_results)
 	@echo ""
 	@echo "Build complete! Library at: rust/target/<arch>/release/"
@@ -435,6 +479,10 @@ build-ios:
 
 build-web:
 	@echo "Building WASM for web..."
+# The last build's stamps go first. wasm-pack writes over the module where it
+# stands, so a build stopped halfway left a half-written module beside a stamp
+# that vouched for it; without one the hook refuses the directory instead.
+	@rm -f rust/target/wasm32/.crate-version rust/target/wasm32/.cargo-lock
 	cd rust && wasm-pack build --target no-modules --release \
 		--out-dir target/wasm32 --out-name openmls_frb --no-typescript
 	@rm -f rust/target/wasm32/.gitignore rust/target/wasm32/package.json
@@ -892,6 +940,11 @@ actionlint:
 	@actionlint $(ARGS)
 
 rust-deny:
+	@INSTALLED="$$(cargo deny --version 2>/dev/null | awk '{print $$NF}')"; \
+	if [ "$$INSTALLED" != "$(CARGO_DENY_VERSION)" ]; then \
+		echo "cargo-deny $(CARGO_DENY_VERSION) is the version this policy is checked with; found $${INSTALLED:-none}. Run 'make setup-rust-tools'."; \
+		exit 1; \
+	fi
 	cargo deny --manifest-path rust/Cargo.toml check $(ARGS)
 
 # =============================================================================
@@ -1070,7 +1123,7 @@ verify-library-loads:
 # (`.github/dependabot.yml`). A first lockfile is still built in full.
 rust-update:
 	@echo "Updating Cargo.lock..."
-	@cd rust && cargo update --workspace
+	@$(FVM) dart scripts/update_lockfile.dart
 	@echo ""
 	@echo "Regenerating third-party notices for the new dependency graph..."
 	@$(MAKE) third-party-notices

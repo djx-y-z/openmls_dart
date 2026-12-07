@@ -571,6 +571,50 @@ void _breakingContradictionTests() {
     });
   });
 
+  group('withVersionInSummary', () {
+    String named(String changed) =>
+        withVersionInSummary(changed, library: 'lib', version: 'v1.2.3');
+
+    // Replayed: two updates in one release wrote this summary word for word,
+    // and their bullets stood side by side under one heading.
+    test('adds the version to a summary that does not name it', () {
+      expect(
+        named(
+          '- **The update leaves the exposed behavior unchanged** — '
+          '[compare](https://example.com/v1.2.2...v1.2.3).\n\n  More.',
+        ),
+        equals(
+          '- **The update leaves the exposed behavior unchanged (lib v1.2.3)** — '
+          '[compare](https://example.com/v1.2.2...v1.2.3).\n\n  More.',
+        ),
+      );
+    });
+
+    test('leaves a summary that names it, with or without the v', () {
+      for (final entry in [
+        '- **lib v1.2.3 changes nothing exposed** — detail.',
+        '- **Nothing exposed moves in 1.2.3** — detail.',
+      ]) {
+        expect(named(entry), equals(entry));
+      }
+    });
+
+    test('names it in the summary after a BREAKING: prefix', () {
+      expect(
+        named('- **BREAKING:** **`decrypt` refuses old frames** — detail.'),
+        equals(
+          '- **BREAKING:** **`decrypt` refuses old frames (lib v1.2.3)** — '
+          'detail.',
+        ),
+      );
+    });
+
+    test('leaves an entry that does not open with a summary', () {
+      const entry = 'Upstream moved to v1.2.3.';
+      expect(named(entry), equals(entry));
+    });
+  });
+
   group('inRepoReleaseNotesFrom', () {
     // Some upstreams publish every release with an EMPTY body and keep the
     // notes in `RELEASE_NOTES.md` instead. Without this the prompt is told
@@ -1291,6 +1335,213 @@ void _breakingContradictionTests() {
     });
   });
 
+  group('local patches for a capped compare', () {
+    const diff =
+        'diff --git a/rust/core/src/kem.rs b/rust/core/src/kem.rs\n'
+        'index 1111111..2222222 100644\n'
+        '--- a/rust/core/src/kem.rs\n'
+        '+++ b/rust/core/src/kem.rs\n'
+        '@@ -1,2 +1,3 @@\n'
+        ' fn check() {\n'
+        '+    refuse_unreduced();\n'
+        ' }\n'
+        'diff --git a/rust/protocol/src/session.rs b/rust/protocol/src/session.rs\n'
+        'new file mode 100644\n'
+        'index 0000000..3333333\n'
+        '--- /dev/null\n'
+        '+++ b/rust/protocol/src/session.rs\n'
+        '@@ -0,0 +1 @@\n'
+        '+pub fn refuse_reflected() {}\n'
+        'diff --git a/rust/core/src/old.rs b/rust/core/src/new.rs\n'
+        'similarity index 90%\n'
+        'rename from rust/core/src/old.rs\n'
+        'rename to rust/core/src/new.rs\n'
+        '@@ -1 +1 @@\n'
+        '-a\n'
+        '+b\n';
+
+    test('reads each file of a git diff the way the compare API lists it', () {
+      final out = patchesFromGitDiff(diff);
+      expect(out.keys, [
+        'rust/core/src/kem.rs',
+        'rust/protocol/src/session.rs',
+        'rust/core/src/new.rs',
+      ]);
+      expect(out['rust/core/src/kem.rs']!.status, 'modified');
+      expect(
+        out['rust/core/src/kem.rs']!.patch,
+        '@@ -1,2 +1,3 @@\n fn check() {\n+    refuse_unreduced();\n }',
+      );
+      expect(out['rust/protocol/src/session.rs']!.status, 'added');
+      expect(out['rust/core/src/new.rs']!.status, 'renamed');
+      expect(out['rust/core/src/new.rs']!.previous, 'rust/core/src/old.rs');
+    });
+
+    // The shape of a 305-file range: 300 files, the bound ones listed with
+    // no patch, one past the cap not listed at all.
+    test(
+      'fills the patches the payload dropped and adds files past its cap',
+      () {
+        final json = <String, dynamic>{
+          'commits': <Object?>[],
+          'files': [
+            {'filename': 'rust/core/src/kem.rs', 'status': 'modified'},
+            for (var i = 0; i < 299; i++)
+              {'filename': 'node/f$i.ts', 'status': 'modified'},
+          ],
+        };
+        expect(needsLocalPatches(json, crates: _crates), isTrue);
+        final out = withLocalPatches(
+          json,
+          patchesFromGitDiff(diff),
+          crates: _crates,
+        );
+        final files = (out['files'] as List).cast<Map<String, dynamic>>();
+        expect(files.first['patch'], contains('refuse_unreduced'));
+        expect(
+          files.where((f) => f['filename'] == 'rust/protocol/src/session.rs'),
+          hasLength(1),
+        );
+        expect(out[boundFilesCompleteKey], isTrue);
+        // The original payload is left as it was.
+        expect((json['files'] as List).first, isNot(contains('patch')));
+
+        final patches = upstreamPatchesFrom(out, crates: _crates);
+        expect(patches, contains('refuse_reflected'));
+        expect(patches, isNot(contains('carries no patch')));
+        expect(
+          upstreamFilesFrom(out, crates: _crates),
+          startsWith(
+            'TRUNCATED — this is only part of what the range touches. Nothing '
+            'below supports a claim that some path was NOT changed — except in '
+            'the crates this package builds',
+          ),
+        );
+      },
+    );
+
+    // A diff that came back empty, or named its files otherwise, must not let
+    // the file list vouch for the bound crates.
+    test(
+      'claims the bound files complete only when the diff read them all',
+      () {
+        final json = <String, dynamic>{
+          'files': [
+            {'filename': 'rust/core/src/kem.rs'},
+            {'filename': 'rust/core/src/other.rs'},
+          ],
+        };
+        final partial = withLocalPatches(
+          json,
+          patchesFromGitDiff(diff),
+          crates: _crates,
+        );
+        expect(partial, isNot(contains(boundFilesCompleteKey)));
+        expect(
+          withLocalPatches(json, const {}, crates: _crates),
+          isNot(contains(boundFilesCompleteKey)),
+        );
+        final noPrefix = patchesFromGitDiff(
+          diff.replaceAll(' a/', ' ').replaceAll(' b/', ' '),
+        );
+        expect(
+          withLocalPatches(json, noPrefix, crates: _crates),
+          isNot(contains(boundFilesCompleteKey)),
+        );
+      },
+    );
+
+    test('a small compare with every bound patch needs nothing', () {
+      final json = <String, dynamic>{
+        'files': [
+          {'filename': 'rust/core/src/kem.rs', 'patch': '+x'},
+          {'filename': 'node/a.ts'},
+        ],
+      };
+      expect(needsLocalPatches(json, crates: _crates), isFalse);
+      expect(needsLocalPatches(json, crates: const []), isFalse);
+    });
+
+    test('tells tests and test support from shipped code', () {
+      expect(isTestPath('rust/protocol/tests/session.rs'), isTrue);
+      expect(isTestPath('rust/protocol/test-support/src/stores.rs'), isTrue);
+      expect(isTestPath('rust/core/benches/x.rs'), isTrue);
+      expect(isTestPath('rust/core/src/session_tests.rs'), isTrue);
+      expect(isTestPath('rust/protocol/src/session.rs'), isFalse);
+      expect(isTestPath('rust/protocol/src/testing_mode.rs'), isFalse);
+    });
+
+    test('ranks source, then the rest, then tests, then housekeeping', () {
+      expect(patchRank('rust/protocol/src/session.rs'), 0);
+      expect(patchRank('src/encoding.rs'), 0);
+      expect(patchRank('rust/protocol/Cargo.toml'), 1);
+      expect(patchRank('proofs/extracted/Makefile'), 1);
+      expect(patchRank('rust/protocol/tests/session.rs'), 2);
+      expect(patchRank('.github/workflows/test.yml'), 3);
+      expect(patchRank('.gitignore'), 3);
+      expect(patchRank('Cargo.lock'), 3);
+      expect(patchRank('README.md'), 3);
+    });
+
+    // A git dependency's own range is ranged over the whole repository: its
+    // workflows must not take the budget its code needs.
+    test('puts the source of a whole repository before its housekeeping', () {
+      final big = [for (var i = 0; i < 700; i++) '+ci line $i'].join('\n');
+      final out = upstreamPatchesFrom(
+        {
+          'files': [
+            for (var i = 0; i < 5; i++)
+              {'filename': '.github/workflows/w$i.yml', 'patch': big},
+            {'filename': 'src/v1/chunked.rs', 'patch': '+refuse_downgrade()'},
+          ],
+        },
+        crates: const [(name: 'ratchet', version: '1.7.0', dir: '')],
+      );
+      expect(out, startsWith('### src/v1/chunked.rs'));
+      expect(out, contains('not shown'));
+    });
+
+    test('shows the crate root first, then the smallest patches', () {
+      final ordered = orderedForPatches([
+        {'filename': 'src/encoding/gf.rs', 'patch': 'x' * 900},
+        {'filename': 'src/kdf.rs', 'patch': 'x' * 100},
+        {'filename': 'tests/t.rs', 'patch': 'x'},
+        {'filename': 'src/lib.rs', 'patch': 'x' * 5000},
+        {'filename': 'Cargo.toml', 'patch': 'x'},
+        {'filename': 'src/chain.rs', 'patch': 'x' * 100},
+      ]);
+      expect(
+        [for (final f in ordered) f['filename']],
+        [
+          'src/lib.rs',
+          'src/kdf.rs',
+          'src/chain.rs',
+          'src/encoding/gf.rs',
+          'Cargo.toml',
+          'tests/t.rs',
+        ],
+      );
+    });
+
+    // In file order the budget ran out on `src/` while tests were shown.
+    test('shows the code before its tests when the budget runs out', () {
+      final big = [for (var i = 0; i < 700; i++) '+test line $i'].join('\n');
+      final out = upstreamPatchesFrom({
+        'files': [
+          for (var i = 0; i < 5; i++)
+            {'filename': 'rust/core/tests/t$i.rs', 'patch': big},
+          {'filename': 'rust/core/src/kem.rs', 'patch': '+refuse()'},
+        ],
+      }, crates: _crates);
+      expect(
+        out.indexOf('rust/core/src/kem.rs'),
+        lessThan(out.indexOf('t0.rs')),
+      );
+      expect(out, contains('+refuse()'));
+      expect(out, contains('not shown'));
+    });
+  });
+
   group('lockfileChangesFrom', () {
     String lock(List<String> packages) =>
         '# This file is automatically @generated by Cargo.\n'
@@ -1406,6 +1657,38 @@ void _breakingContradictionTests() {
         'No third-party crate moves with it. New to the graph: `fresh` 0.1.0. '
         'Gone from it: `gone` 1.0.0. `ratchet` moves from 1.5.3 (`ccccccc`) '
         'to 1.6.0 (`06959b4`).',
+      );
+    });
+
+    // A new major beside one a dependent still uses is not a move: "move with
+    // it: `macro-lib` 0.5.0 … None is added or removed" read as 0.3.7 gone.
+    test('says a version joined beside one that stays', () {
+      final before = lock([reg('macro-lib', '0.3.7'), reg('libc', '0.2.189')]);
+      final after = lock([
+        reg('macro-lib', '0.3.7'),
+        reg('macro-lib', '0.5.0'),
+        reg('libc', '0.2.191'),
+      ]);
+      expect(
+        thirdPartyParagraphFrom(before, after, upstreamRepo: 'owner/upstream'),
+        'Third-party crates move with it: `libc` 0.2.191. A second version '
+        'joins the graph beside one that stays: `macro-lib` 0.5.0 beside 0.3.7.',
+      );
+      final out = lockfileChangesFrom(before, after);
+      expect(out, contains('- `macro-lib` 0.5.0 added beside 0.3.7'));
+      expect(out, contains('- `libc` 0.2.189 → 0.2.191'));
+    });
+
+    test('only a version beside another: nothing moved, nothing else said', () {
+      final before = lock([reg('macro-lib', '0.3.7')]);
+      final after = lock([
+        reg('macro-lib', '0.3.7'),
+        reg('macro-lib', '0.5.0'),
+      ]);
+      expect(
+        thirdPartyParagraphFrom(before, after, upstreamRepo: 'owner/upstream'),
+        'No third-party crate moves with it. A second version joins the graph '
+        'beside one that stays: `macro-lib` 0.5.0 beside 0.3.7.',
       );
     });
 

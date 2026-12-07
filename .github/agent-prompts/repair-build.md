@@ -41,6 +41,15 @@ on every run, and one that is absent simply did not apply.
 2. **`.agent-scratch/build-failure.summary`** — the error lines and their
    surroundings, cut from the full log of the failing CI run. On a typical
    failure this is the whole story in about a twentieth of the bytes.
+
+   **The cause is an error, never a warning.** Tools print both, and a
+   warning sits beside the error that failed the job more often than not.
+   Read the cause off the lines that say they are errors — `error:`,
+   `error[...]`, `##[error]`, `FAILED`, a non-zero exit — and treat every
+   `warning` as context at most. A run repaired by acting on a warning stays
+   red: one such repair deleted a policy exception a tool had reported as
+   `warning[advisory-not-detected]`, while the job had failed on an
+   `error[yanked]` two lines above it, which it never touched.
 3. **`.agent-scratch/build-failure.log`** — the complete log of the failing job.
    Read it when the summary leaves you guessing: an error you cannot place, a
    cause you suspect lies earlier in the run, or a summary that looks truncated
@@ -330,6 +339,13 @@ you rather than assumed:
    references to the Dart surface in plain backticks with the Dart name.
 8. `make rust-doc` succeeds — the same gate for the Rust side, where intra-doc
    links are checked properly and warnings are errors.
+
+9. **The command that failed in CI** succeeds, run here, when it is not
+   already one of the above — `make rust-deny`, `make rust-audit`,
+   `make verify-third-party-notices`, whatever the failing step ran. The list
+   above checks that the code builds; it says nothing about whether the job
+   that was red is green, and a repair that never re-ran it has not shown it
+   fixed anything. Name the command in `verified`.
 
 These are necessary, not sufficient: the pull request you produce is checked
 again on several platforms, and a change that compiles is not the same as a

@@ -97,6 +97,8 @@ class UpdateEvidence {
     required this.upstreamFiles,
     required this.upstreamPatches,
     required this.compareJson,
+    this.otherGitDeps = const [],
+    this.unrangedGitDeps = const [],
   });
 
   /// The pin updated to, and the one updated from, when there is one.
@@ -139,6 +141,21 @@ class UpdateEvidence {
 
   /// The decoded compare payload, for [mergeEligibilityFrom].
   final Map<String, dynamic>? compareJson;
+
+  /// Each git dependency from another repository that moved, with its own
+  /// range rendered by [gitDepRangeEvidenceFrom], or why it could not be
+  /// fetched. The upstream compare shows such a dependency only as a version
+  /// in a manifest, and the entry missed what one changed inside it.
+  final List<({GitDepRange range, String? text, String? error})> otherGitDeps;
+
+  /// The git dependencies that moved but name no range that can be fetched.
+  final List<String> unrangedGitDeps;
+
+  /// [otherGitDeps] for the prompt: every range that was fetched.
+  String get otherGitDepsPrompt => [
+    for (final d in otherGitDeps)
+      if (d.text != null) d.text!,
+  ].join('\n\n');
 
   /// Whether a release in the range was published from uncommitted changes,
   /// so the range is of the nearest commits rather than exactly of it.
@@ -205,6 +222,59 @@ Future<UpdateEvidence> gatherUpdateEvidence({
   logInfo('Got ${lock.prompt.length} characters of lockfile changes');
   final manifest = await _readManifestChanges(packageDir, readBase: base);
 
+  // The git dependencies from other repositories that moved, each with its own
+  // range: the upstream compare holds only their version.
+  final otherGitDeps = <({GitDepRange range, String? text, String? error})>[];
+  var unrangedGitDeps = const <String>[];
+  if (lock.before != null && lock.after != null) {
+    final deps = otherGitDepRangesFrom(
+      lock.before!,
+      lock.after!,
+      upstreamRepo: upstreamSource.repo,
+    );
+    unrangedGitDeps = deps.unranged;
+    for (final range in deps.ranges) {
+      try {
+        final json =
+            jsonDecode(
+                  await upstreamHttp.getJson(
+                    Uri.parse(
+                      'https://api.github.com/repos/${range.repo}/compare/'
+                      '${range.was}...${range.now}?per_page=250',
+                    ),
+                  ),
+                )
+                as Map<String, dynamic>;
+        // Its own compare drops patches on a large range the same way.
+        const whole = <UpstreamCrate>[(name: '', version: '', dir: '')];
+        var ranged = json;
+        if (needsLocalPatches(json, crates: whole)) {
+          final diff = await _localUpstreamDiff(
+            range.was,
+            range.now,
+            crates: whole,
+            repo: range.repo,
+          );
+          if (diff != null) {
+            ranged = withLocalPatches(
+              json,
+              patchesFromGitDiff(diff),
+              crates: whole,
+            );
+          }
+        }
+        otherGitDeps.add((
+          range: range,
+          text: gitDepRangeEvidenceFrom(range, ranged),
+          error: null,
+        ));
+      } on Object catch (e) {
+        otherGitDeps.add((range: range, text: null, error: '$e'));
+      }
+    }
+    logInfo('Fetched ${otherGitDeps.length} other git dependency range(s)');
+  }
+
   // Step 2: The upstream commits the two pins denote. For a tag they are the
   // tags themselves and cost nothing; a registry source reads them out of the
   // published crates, and when that fails the steps that need a commit are
@@ -241,6 +311,22 @@ Future<UpdateEvidence> gatherUpdateEvidence({
       upstreamFiles = compare.files;
       upstreamPatches = compare.patches;
       compareJson = compare.json;
+      if (needsLocalPatches(compare.json, crates: crates)) {
+        logStep(
+          'The compare is capped or carries no patch for a bound file; '
+          'diffing the bound crates locally...',
+        );
+        final diff = await _localUpstreamDiff(from.ref, to.ref, crates: crates);
+        if (diff != null) {
+          compareJson = withLocalPatches(
+            compare.json,
+            patchesFromGitDiff(diff),
+            crates: crates,
+          );
+          upstreamFiles = upstreamFilesFrom(compareJson, crates: crates);
+          upstreamPatches = upstreamPatchesFrom(compareJson, crates: crates);
+        }
+      }
       logInfo('Got ${upstreamCommits.length} characters of commit history');
       logInfo('Got ${upstreamFiles.length} characters of changed-file list');
       logInfo(
@@ -271,6 +357,8 @@ Future<UpdateEvidence> gatherUpdateEvidence({
     upstreamFiles: upstreamFiles,
     upstreamPatches: upstreamPatches,
     compareJson: compareJson,
+    otherGitDeps: otherGitDeps,
+    unrangedGitDeps: unrangedGitDeps,
   );
 }
 
@@ -342,6 +430,7 @@ Future<ChangelogUpdate> updateChangelog({
     upstreamCommits: evidence.upstreamCommits,
     upstreamFiles: evidence.upstreamFiles,
     upstreamPatches: evidence.upstreamPatches,
+    otherGitDeps: evidence.otherGitDepsPrompt,
     crates: crates,
     lockChanges: lock.prompt,
     currentChangelog: currentChangelog,
@@ -782,10 +871,14 @@ String upstreamFilesFrom(
   // `files` is capped at 300 by the API; a payload at that ceiling is assumed
   // incomplete even when no count says so.
   final complete = !capped && total < 300;
+  final boundComplete = json[boundFilesCompleteKey] == true;
   final header = complete
       ? 'COMPLETE — every file the range touches is listed below ($total).'
       : 'TRUNCATED — this is only part of what the range touches. Nothing '
-            'below supports a claim that some path was NOT changed.';
+            'below supports a claim that some path was NOT changed'
+            '${boundComplete && crates.isNotEmpty ? ' — except in the '
+                      'crates this package builds, whose files come from a '
+                      'diff of the two revisions and are all listed' : ''}.';
   if (crates.isEmpty) return '$header\n$listing';
 
   return '$header\n'
@@ -829,10 +922,22 @@ String upstreamPatchesFrom(
   final out = <String>[];
   var used = 0;
   var notShown = 0;
-  for (final file in files) {
-    if (file is! Map<String, dynamic>) continue;
-    final name = file['filename'];
-    if (name is! String || !_inAnyCrate(name, crates)) continue;
+  // The code first, then its tests, then the repository's housekeeping — see
+  // [patchRank]: when the budget runs out it is a test or a workflow that goes
+  // unshown, not the change it tests. On a 305-file range the bound crates'
+  // patches came to 33 609 characters, and in file order the cut fell on
+  // `src/` files while 10 000 characters of tests were shown; in a git
+  // dependency's own range, CI files and proofs took the whole budget.
+  final bound = [
+    for (final file in files)
+      if (file is Map<String, dynamic> &&
+          file['filename'] is String &&
+          _inAnyCrate(file['filename'] as String, crates))
+        file,
+  ];
+  final ordered = orderedForPatches(bound);
+  for (final file in ordered) {
+    final name = file['filename'] as String;
     if (used >= total) {
       notShown++;
       continue;
@@ -867,6 +972,247 @@ String upstreamPatchesFrom(
     out.add('($notShown more changed file(s) in those crates; not shown)');
   }
   return out.join('\n\n');
+}
+
+/// Whether [path] is a test, a benchmark or test support rather than code a
+/// build ships. Pure; exposed for testing.
+bool isTestPath(String path) => RegExp(
+  r'(^|/)(tests?|test-support|benches|testdata|fuzz)(/|$)|_tests?\.rs$',
+).hasMatch(path);
+
+/// [files], compare `files` entries, in the order [upstreamPatchesFrom] shows
+/// their patches: by [patchRank]; within a rank a crate's root (`lib.rs`,
+/// `main.rs`) first — its public items are declared there — and then the
+/// smallest patch first, so a budget spent spends on as many files as it can
+/// rather than on one rewrite. In one git dependency's range, file order
+/// showed five files of encoding and proof machinery, and the change that mattered, a
+/// refused downgrade, sat in `src/lib.rs` unshown. Pure; exposed for testing.
+List<Map<String, dynamic>> orderedForPatches(List<Map<String, dynamic>> files) {
+  int root(Map<String, dynamic> f) =>
+      RegExp(r'(^|/)src/(lib|main)\.rs$').hasMatch(f['filename'] as String)
+      ? 0
+      : 1;
+  int size(Map<String, dynamic> f) =>
+      f['patch'] is String ? (f['patch'] as String).length : 0;
+  final indexed = [for (var i = 0; i < files.length; i++) (i, files[i])];
+  indexed.sort((a, b) {
+    final x = a.$2;
+    final y = b.$2;
+    for (final c in [
+      patchRank(
+        x['filename'] as String,
+      ).compareTo(patchRank(y['filename'] as String)),
+      root(x).compareTo(root(y)),
+      size(x).compareTo(size(y)),
+      a.$1.compareTo(b.$1),
+    ]) {
+      if (c != 0) return c;
+    }
+    return 0;
+  });
+  return [for (final e in indexed) e.$2];
+}
+
+/// The order [upstreamPatchesFrom] shows a file's patch in: 0 for source
+/// under a `src/` directory, 1 for anything else a build reads (a manifest, a
+/// build script), 2 for tests ([isTestPath]), 3 for the repository's
+/// housekeeping — workflows, documentation, the lock file, dotfiles. Pure;
+/// exposed for testing.
+int patchRank(String path) {
+  if (RegExp(
+    r'(^|/)\.[^/]+(/|$)|\.md$|(^|/)Cargo\.lock$|(^|/)(LICENSE|COPYING)',
+  ).hasMatch(path)) {
+    return 3;
+  }
+  if (isTestPath(path)) return 2;
+  if (RegExp(r'(^|/)src/').hasMatch(path)) return 0;
+  return 1;
+}
+
+/// The key [withLocalPatches] sets on a compare payload whose files in the
+/// bound crates all come from a diff of the two revisions.
+const boundFilesCompleteKey = 'x-bound-files-complete';
+
+/// Each file of a `git diff` (plain, no colour, no renames detection needed)
+/// with what the compare API's `files` entries carry: its status, the patch
+/// from the first hunk on, and the old path of a rename. Pure; exposed for
+/// testing.
+///
+/// The compare API drops `patch` from every file once a range is large: on
+/// a range of 305 files none of the 13 files in the bound crates
+/// carried one, and the entry was written from their names alone — it missed
+/// two refusals the release added there. A diff of the two revisions has no
+/// such limit.
+Map<String, ({String status, String patch, String? previous})>
+patchesFromGitDiff(String diff) {
+  final out = <String, ({String status, String patch, String? previous})>{};
+  final header = RegExp(r'^diff --git a/(.+) b/(.+)$');
+  String? name;
+  String? previous;
+  var status = 'modified';
+  final body = <String>[];
+  var inHunks = false;
+  void flush() {
+    if (name == null) return;
+    out[name!] = (
+      status: status,
+      patch: body.join('\n').trimRight(),
+      previous: previous,
+    );
+  }
+
+  for (final line in diff.split('\n')) {
+    final h = header.firstMatch(line);
+    if (h != null) {
+      flush();
+      previous = h[1] == h[2] ? null : h[1];
+      name = h[2];
+      status = previous == null ? 'modified' : 'renamed';
+      body.clear();
+      inHunks = false;
+      continue;
+    }
+    if (name == null) continue;
+    if (!inHunks) {
+      if (line.startsWith('new file mode')) status = 'added';
+      if (line.startsWith('deleted file mode')) status = 'removed';
+      if (line.startsWith('rename from ')) {
+        previous = line.substring('rename from '.length);
+        status = 'renamed';
+      }
+      if (line.startsWith('@@')) inHunks = true;
+    }
+    if (inHunks) body.add(line);
+  }
+  flush();
+  return out;
+}
+
+/// [json], a decoded compare payload, with every file inside [crates] given
+/// its patch from [local] (see [patchesFromGitDiff]): a file the payload lists
+/// without a patch gains it, and one it does not list at all — past its
+/// 300-file cap — is added. Marked with [boundFilesCompleteKey] only when every
+/// bound file the payload lists is in [local]: a diff that came back empty, or
+/// read its paths differently, must not let the file list claim the bound
+/// crates are complete. Pure; exposed for testing.
+Map<String, dynamic> withLocalPatches(
+  Map<String, dynamic> json,
+  Map<String, ({String status, String patch, String? previous})> local, {
+  required List<UpstreamCrate> crates,
+}) {
+  final files = [
+    for (final f in (json['files'] as List?) ?? const [])
+      if (f is Map<String, dynamic>) Map<String, dynamic>.of(f),
+  ];
+  final listed = <String>{};
+  var everyBoundFileRead = true;
+  for (final f in files) {
+    final name = f['filename'];
+    if (name is! String) continue;
+    listed.add(name);
+    final found = local[name];
+    if (found != null && found.patch.isNotEmpty) f['patch'] = found.patch;
+    if (found == null && _inAnyCrate(name, crates)) everyBoundFileRead = false;
+  }
+  for (final MapEntry(key: name, value: found) in local.entries) {
+    if (listed.contains(name) || !_inAnyCrate(name, crates)) continue;
+    files.add({
+      'filename': name,
+      'status': found.status,
+      if (found.patch.isNotEmpty) 'patch': found.patch,
+      if (found.previous != null) 'previous_filename': found.previous,
+    });
+  }
+  return {
+    ...json,
+    'files': files,
+    if (everyBoundFileRead && local.isNotEmpty) boundFilesCompleteKey: true,
+  };
+}
+
+/// Whether [json] needs [withLocalPatches]: it is at the compare API's file
+/// cap, or a file inside [crates] came without a patch. Pure; exposed for
+/// testing.
+bool needsLocalPatches(
+  Map<String, dynamic> json, {
+  required List<UpstreamCrate> crates,
+}) {
+  if (crates.isEmpty) return false;
+  final files = json['files'];
+  if (files is! List) return false;
+  if (files.length >= 300) return true;
+  return files.any(
+    (f) =>
+        f is Map<String, dynamic> &&
+        f['filename'] is String &&
+        _inAnyCrate(f['filename'] as String, crates) &&
+        (f['patch'] is! String || (f['patch'] as String).trim().isEmpty),
+  );
+}
+
+/// The diff of [crates] between the upstream revisions [from] and [to], read
+/// from a blobless fetch of the two into a temporary repository; null when any
+/// step fails, which leaves the compare payload as it was.
+Future<String?> _localUpstreamDiff(
+  String from,
+  String to, {
+  required List<UpstreamCrate> crates,
+  String repo = 'openmls/openmls',
+}) async {
+  final tmp = await Directory.systemTemp.createTemp('upstream-diff-');
+  try {
+    Future<ProcessResult> git(List<String> args) =>
+        Process.run('git', args, workingDirectory: tmp.path);
+    for (final args in [
+      ['init', '--quiet', '--bare'],
+      ['remote', 'add', 'origin', 'https://github.com/$repo.git'],
+      [
+        'fetch',
+        '--quiet',
+        '--depth=1',
+        '--filter=blob:none',
+        'origin',
+        '+$from:refs/range/from',
+        '+$to:refs/range/to',
+      ],
+    ]) {
+      final r = await git(args);
+      if (r.exitCode != 0) {
+        logWarning('git ${args.first} failed: ${(r.stderr as String).trim()}');
+        return null;
+      }
+    }
+    final paths = crates.any((c) => c.dir.isEmpty)
+        ? const <String>[]
+        : [for (final c in crates) c.dir];
+    // The prefixes and the quoting forced: a user's `diff.noprefix`,
+    // `diff.mnemonicPrefix` or quoted paths would make [patchesFromGitDiff]
+    // read no file at all.
+    final diff = await git([
+      '-c',
+      'core.quotePath=false',
+      'diff',
+      '--no-color',
+      '--no-ext-diff',
+      '--src-prefix=a/',
+      '--dst-prefix=b/',
+      '-M',
+      'refs/range/from',
+      'refs/range/to',
+      '--',
+      ...paths,
+    ]);
+    if (diff.exitCode != 0) {
+      logWarning('git diff failed: ${(diff.stderr as String).trim()}');
+      return null;
+    }
+    return diff.stdout as String;
+  } on Object catch (e) {
+    logWarning('Could not diff the upstream range locally: $e');
+    return null;
+  } finally {
+    await tmp.delete(recursive: true);
+  }
 }
 
 /// A quoted version string such as `"0.105.4"`: what a crate's version
@@ -998,8 +1344,7 @@ MergeEligibility mergeEligibilityFrom({
     final diff = diffLockfiles(lockBefore, lockAfter);
     final thirdParty = [
       for (final m in diff.moved)
-        if (!upstream.contains(m.name))
-          '`${m.name}` ${m.was.join(', ')} → ${m.now.join(', ')}',
+        if (!upstream.contains(m.name)) '`${m.name}` ${_movedLabel(m)}',
       for (final a in diff.added)
         if (!upstream.contains(a.name)) '`${a.name}` added',
       for (final r in diff.removed)
@@ -1219,8 +1564,7 @@ String lockfileChangesFrom(
   if (_isStill(diff)) return '';
   final fromUpstream = [
     for (final m in diff.moved)
-      if (upstream.contains(m.name))
-        '- `${m.name}` ${m.was.join(', ')} → ${m.now.join(', ')}',
+      if (upstream.contains(m.name)) '- `${m.name}` ${_movedLabel(m)}',
     for (final a in diff.added)
       if (upstream.contains(a.name))
         '- `${a.name}` ${a.versions.join(', ')}, added',
@@ -1248,8 +1592,7 @@ String lockfileChangesFrom(
       'Upstream crates, from the registry:\n${fromUpstream.join('\n')}',
     block('Registry crates that moved', [
       for (final m in diff.moved)
-        if (!upstream.contains(m.name))
-          '- `${m.name}` ${m.was.join(', ')} → ${m.now.join(', ')}',
+        if (!upstream.contains(m.name)) '- `${m.name}` ${_movedLabel(m)}',
     ]),
     block('Registry crates added', [
       for (final a in diff.added)
@@ -1302,15 +1645,31 @@ String thirdPartyParagraphFrom(
 
   String named(String name, List<String> versions) =>
       '`$name` ${_inProse(versions)}';
+  final replaced = [
+    for (final m in diff.moved)
+      if (!_keepsEveryVersion(m)) m,
+  ];
+  final beside = [
+    for (final m in diff.moved)
+      if (_keepsEveryVersion(m)) m,
+  ];
+  final besideNames = [
+    for (final m in beside)
+      '${named(m.name, _newIn(m))} beside ${_inProse(m.was)}',
+  ];
   final sentences = <String>[
-    if (diff.moved.isEmpty)
+    if (replaced.isEmpty)
       'No third-party crate moves with it.'
     else
       'Third-party crates move with it: ${_inProse([
-        for (final m in diff.moved) named(m.name, [for (final v in m.now)
+        for (final m in replaced) named(m.name, [for (final v in m.now)
             if (!m.was.contains(v)) v].ifEmpty(m.now)),
       ])}.',
-    if (diff.added.isEmpty && diff.removed.isEmpty) 'None is added or removed.',
+    if (beside.isNotEmpty)
+      'A second version joins the graph beside one that stays: '
+          '${_inProse(besideNames)}.',
+    if (diff.added.isEmpty && diff.removed.isEmpty && beside.isEmpty)
+      'None is added or removed.',
     if (diff.added.isNotEmpty)
       'New to the graph: ${_inProse([for (final a in diff.added) named(a.name, a.versions)])}.',
     if (diff.removed.isNotEmpty)
@@ -1347,6 +1706,28 @@ String _pinned(List<LockedPackage> packages) => _inProse([
 String _inProse(List<String> items) => items.length < 2
     ? items.join()
     : '${items.sublist(0, items.length - 1).join(', ')} and ${items.last}';
+
+/// Whether a registry crate that moved kept every version it had: a new
+/// version joined beside the old ones, which a dependent still uses, rather
+/// than replacing one. "Moves to 0.5.0" would say the old version is gone.
+bool _keepsEveryVersion(
+  ({String name, List<String> was, List<String> now}) m,
+) => m.was.every(m.now.contains);
+
+/// The versions of [m] that were not in the graph before.
+List<String> _newIn(({String name, List<String> was, List<String> now}) m) => [
+  for (final v in m.now)
+    if (!m.was.contains(v)) v,
+];
+
+/// `0.3.7 → 0.3.8` for a version that replaced another, and
+/// `0.5.0 added beside 0.3.7` for one that joined while the old one stays —
+/// written as `0.3.7 → 0.3.7, 0.5.0`, the second read as a move, and an
+/// entry copied it as one.
+String _movedLabel(({String name, List<String> was, List<String> now}) m) =>
+    _keepsEveryVersion(m)
+    ? '${_newIn(m).join(', ')} added beside ${m.was.join(', ')}'
+    : '${m.was.join(', ')} → ${m.now.join(', ')}';
 
 extension on List<String> {
   /// This list, or [fallback] when it is empty.
@@ -1644,6 +2025,8 @@ const changelogScopePath = '.github/agent-prompts/changelog-scope.md';
 /// answer and split for the long one, and the template source can only be
 /// correct for one of them.
 const boundCrateNames = <String>[
+  // One per line however short they are: this comment keeps `dart format`
+  // from joining them, which it would do for some answers and not others.
   '`openmls`',
   '`openmls_rust_crypto`',
   '`openmls_basic_credential`',
@@ -1843,6 +2226,35 @@ String composeChangedEntry(String entry, String paragraph) {
   return paragraph.isEmpty ? text : '$text\n\n  $paragraph';
 }
 
+/// [changed] with [version] in its summary, the bold text it opens with.
+/// Pure; exposed for testing.
+///
+/// Each update since the last release keeps a bullet of its own under one
+/// `#### Changed`, and two that did not name their versions have read the same
+/// word for word, side by side: "The native update leaves the exposed protocol
+/// behavior unchanged", twice. Rule 1 asks for the version. A summary still
+/// without it gets it here, at its end, so that what it says stays the
+/// model's. A leading `**BREAKING:**` is not the summary, and an entry that
+/// does not open with one is left as it is.
+String withVersionInSummary(
+  String changed, {
+  required String library,
+  required String version,
+}) {
+  final opening = RegExp(
+    r'^- (\*\*BREAKING:\*\* )?\*\*(.+?)\*\*',
+  ).firstMatch(changed);
+  if (opening == null) return changed;
+  final summary = opening.group(2)!;
+  final bare = version.startsWith('v') ? version.substring(1) : version;
+  if (summary.contains(bare)) return changed;
+  return changed.replaceRange(
+    opening.start,
+    opening.end,
+    '- ${opening.group(1) ?? ''}**$summary ($library $version)**',
+  );
+}
+
 /// The fields the model must return, and what each one is.
 ///
 /// Doubles as the schema every provider enforces natively, so the JSON contract
@@ -1870,6 +2282,7 @@ _generateChangelogEntry({
   required String upstreamCommits,
   required String upstreamFiles,
   required String upstreamPatches,
+  required String otherGitDeps,
   required List<UpstreamCrate> crates,
   required String lockChanges,
   required String currentChangelog,
@@ -1899,16 +2312,18 @@ _generateChangelogEntry({
 
 ## Binding regeneration result (a real result from this run, not an inference)
 `make codegen` ran after the dependency bump and produced NO change to
-`lib/src/rust/`: the FFI surface did not move. You may state this.
+`lib/src/rust/`: the FFI surface did not move. You may state this, in the words
+rule 8 gives.
 ''',
     'changed' =>
       '''
 
 ## Binding regeneration result (a real result from this run, not an inference)
 `make codegen` ran after the dependency bump and DID change `lib/src/rust/`:
-the FFI surface moved. State it plainly and prefix that bullet with
-"**BREAKING:**" if the change is visible to users of this package. On a plain
-dependency bump this is unexpected and a reviewer needs to see it.
+the FFI surface moved. State it plainly, in the words rule 8 gives, and prefix
+that bullet with "**BREAKING:**" if the change is visible to users of this
+package. On a plain dependency bump this is unexpected and a reviewer needs to
+see it.
 ''',
     _ => '',
   };
@@ -1974,7 +2389,7 @@ ${upstreamFiles.isEmpty ? '' : '''
 ## Files the upstream range changed
 $upstreamFiles
 
-This is the compare API's own file list, and it is the ONLY evidence here about
+This is the range's own file list, and it is the ONLY evidence here about
 WHERE a change landed. A commit subject is not: many name a change and no place
 at all, and an entry that inferred the place from one put an upstream commit in
 the wrong crate. Read the location off this list.
@@ -1984,7 +2399,9 @@ nothing else, so you may reason from a path's ABSENCE — "the crates we bind
 changed only <file>" is then a checkable statement, and it is a better one than
 any verdict. TRUNCATED means the opposite: the list still proves that what it
 names DID change, and proves nothing at all about what it does not name, so
-write no negative claim from it.
+write no negative claim from it — except about the crates this package
+builds when the first line says their files are all listed: they were read
+from a diff of the two revisions, so their list is complete.
 
 What this list does NOT carry is which commit changed which file. It is flat
 across the whole range, and the commit list above carries no file list of its
@@ -1996,7 +2413,7 @@ changes <file>"; where its patch is given below, say what the patch shows, and
 otherwise stop there. Never write that the reason is unknown — leave it out.'''}
 ${upstreamPatches.isEmpty ? '' : '''
 
-## What the range changed inside the crates this package builds (the compare API's own patches)
+## What the range changed inside the crates this package builds
 $upstreamPatches
 
 These are the changes themselves. Describe them from what they show — a type or
@@ -2009,6 +2426,19 @@ scope section names its file as out of reach: these patches show no callers,
 and the surface runs through code it never names (rule 2). Go no further than a
 patch shows: a file with no patch, or a hunk that is cut, is named and not
 explained.'''}
+${otherGitDeps.isEmpty ? '' : '''
+
+## Git dependencies from other repositories that moved, each with its own range
+$otherGitDeps
+
+Each of these is its own repository, so the upstream material above shows it
+only as a version in a manifest; this is that repository's own compare. The
+upstream crates pull it in, so a change here runs inside them. Read it by the
+same rules as the patches above: describe what a patch shows, say for a changed
+body whether it still gives the same result for every input, and go no further
+than the patches go. Where the scope section says what such a dependency
+reaches in this package, tie the change to that; never present it as a change
+this package made.'''}
 ${lockChanges.isEmpty ? '' : '''
 
 ## How the resolved dependency graph moved (`rust/Cargo.lock`, before → after — a real result of this run)
@@ -2056,7 +2486,10 @@ Return a JSON object with EXACTLY two string fields:
    follows: "- **<summary>** — <detail>". The summary is a short sentence
    saying what this update means FOR THIS PACKAGE, written fresh each release;
    it is never a fixed string, and "Update <library> to <version>" is a title,
-   not a summary. Put $sourceLink in the detail so a reader can reach the range.
+   not a summary. It names $shown: every update since the last release keeps a
+   bullet of its own under this one heading, and two summaries that did not
+   name their versions have read the same word for word, side by side. Put
+   $sourceLink in the detail so a reader can reach the range.
    Longer entries continue in paragraphs indented two spaces and separated by a
    blank line — use those, not nested sub-bullets.
 2. Classify EVERY upstream change against the scope section above:
@@ -2158,6 +2591,13 @@ Return a JSON object with EXACTLY two string fields:
    truncated, so it cannot establish" have all reached a pull request, and a
    reader of the CHANGELOG has no list and no material. Say what is known in
    terms of the release, and leave out what is not.
+8. For the same reason the entry never names an input or what this script
+   ran: not the scope section, by any name ("the scope map" has reached a pull
+   request), and not `make codegen`. Write what they establish instead. A file
+   the scope section names as out of reach is out of reach for the reason it
+   gives there ("which this package does not bind"), and a binding
+   regeneration result above means the generated Dart bindings did or did not
+   change.
 
 ## The shape of "changed" (the SHAPE is fixed; the wording is yours every time)
 
@@ -2251,7 +2691,11 @@ code blocks.
 
   return (
     highlight: asOneLine(withStraightQuotes(stripLeadingListMarker(highlight))),
-    changed: withStraightQuotes(changed.trimRight()),
+    changed: withVersionInSummary(
+      withStraightQuotes(changed.trimRight()),
+      library: 'openmls',
+      version: shown,
+    ),
     model: response.model,
   );
 }

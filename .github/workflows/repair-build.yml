@@ -72,9 +72,12 @@ on:
     # change would otherwise wait until 05:00 the following day — twenty hours
     # in which nobody is told. The extra run costs nothing on a quiet day: it
     # exits in `detect`, and the concurrency group below means the two can never
-    # overlap.
+    # overlap. The update workflow's `repair-on-red` job now dispatches this as
+    # soon as an update's Tests run stays red; this run is the fallback for when
+    # that job gave up waiting.
     - cron: '0 11 * * *'
-  # Manual runs only. There is deliberately no issue, comment or pull_request
+  # Manual runs, and the update workflow's `repair-on-red` dispatch, which
+  # names no run and so searches like the schedule. There is deliberately no issue, comment or pull_request
   # trigger: those carry text written by whoever opened them straight into an
   # agent's context. `workflow_dispatch` is the one manual trigger that requires
   # write access to the repository, so its inputs come from someone who could
@@ -1026,7 +1029,7 @@ jobs:
           # grep rather than awk: `IGNORECASE` is a GNU extension, and the
           # runner's awk is mawk.
           grep -iE -B15 -A15 \
-            '##\[error\]|##\[group\]❌|panicked|Exception|tests passed|[0-9]+ tests? failed' \
+            '##\[error\]|##\[group\]❌|panicked|Exception|tests passed|[0-9]+ tests? failed|(^|[[:space:]]|\[[0-9;]*m)error(.\[[0-9;]*m)?(\[[A-Za-z0-9_-]+\])?:' \
             .agent-scratch/build-failure.log > .agent-scratch/build-failure.summary || true
 
           # An empty summary means none of the anchors matched — an unfamiliar
@@ -1106,6 +1109,17 @@ jobs:
       # request was on `main`.
       - name: Install the binding generator
         run: make setup-frb-codegen
+
+      # The agent's done list ends with re-running the command that failed in
+      # CI, and cargo-deny and cargo-audit are not on the runner. Installed only
+      # when the failing log ran one: a compile failure, the common case, needs
+      # neither, and building them costs minutes.
+      - name: Install the dependency-policy tools when the failure ran them
+        run: |
+          if [ -f .agent-scratch/build-failure.log ] &&
+             grep -qE 'cargo[ -](deny|audit)' .agent-scratch/build-failure.log; then
+            make setup-rust-tools
+          fi
 
       # Everything below is mode=pr only and deterministic. It exists so that
       # the agent — if it is reached at all — starts from the generator's own
@@ -2327,7 +2341,7 @@ jobs:
           } > "$RUNNER_TEMP/pr-body.md"
 
       - name: Create Pull Request
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        uses: peter-evans/create-pull-request@15733dbdfeedb4f7fdb73d13c6f5ac83b710fab8 # v8.1.2
         with:
           token: ${{ steps.app-token.outputs.token }}
           # Required: the Signing commit ruleset applies to ~ALL branches with
@@ -2711,6 +2725,7 @@ jobs:
           PR_NUMBER: ${{ needs.detect.outputs.pr_number }}
           SURFACE: ${{ needs.repair.outputs.surface }}
           CODEGEN_FAILED: ${{ needs.detect.outputs.codegen_failed }}
+          RECOVERED: ${{ needs.repair.outputs.recovered }}
         run: |
           set -euo pipefail
 
@@ -2735,6 +2750,17 @@ jobs:
           # had regenerated.
           if [ "$CODEGEN_FAILED" = "true" ]; then
             ADD+=(--remove-label codegen-failed)
+          fi
+
+          # The update workflow's `make rust-check` failed before the pull
+          # request opened. The agent's commit passed the same build among its
+          # gates, and the update workflow keeps older pull requests open while
+          # this label stands, so it goes with the commit; Tests on the new
+          # head is the check of record either way. Not after the
+          # regenerate-only route, which built nothing.
+          if [ "$RECOVERED" != "true" ] && gh pr view "$PR_NUMBER" --repo "$GH_REPO" --json labels \
+               --jq '[.labels[].name] | index("compile-failed") != null' | grep -qx true; then
+            ADD+=(--remove-label compile-failed)
           fi
 
           gh pr edit "$PR_NUMBER" --repo "$GH_REPO" "${ADD[@]}"

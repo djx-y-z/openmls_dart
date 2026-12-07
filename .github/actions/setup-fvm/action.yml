@@ -115,6 +115,34 @@ runs:
       run: fvm install
       shell: pwsh
 
+    # What `fvm install` leaves is not a whole SDK yet. The packages that come
+    # with the engine — sky_engine first among them — are downloaded by the
+    # first `flutter` command that runs, "so that the sky_engine package is
+    # available in the flutter cache for pub to find", as the tool's own source
+    # puts it; `dart pub get` is not such a command and downloads none of them.
+    # So a job whose first use of the SDK was `dart pub get` on a package that
+    # depends on `flutter: sdk: flutter` stopped at "could not find package
+    # sky_engine in the Flutter SDK" on every runner that had no cache entry,
+    # and passed on every runner that had one — provided the job that saved the
+    # entry had run a `flutter` command before its post step. What the entry
+    # held depended on which job got to save it, and the failure showed only
+    # after an eviction, as two red jobs that a re-run turned green.
+    #
+    # Fetching them here makes the SDK, and so the entry, the same whichever
+    # job that is. `--universal` alone names exactly that set: with any
+    # artifact flag given, `precache` downloads the named ones and not the
+    # per-platform ones it would otherwise add. It downloads nothing when they
+    # are already there.
+    - name: Fetch the packages the Flutter SDK resolves its own from (Unix)
+      if: runner.os != 'Windows'
+      run: fvm flutter precache --universal
+      shell: bash
+
+    - name: Fetch the packages the Flutter SDK resolves its own from (Windows)
+      if: runner.os == 'Windows'
+      run: fvm flutter precache --universal
+      shell: pwsh
+
     # A cache whose `path` does not exist is not an error to actions/cache: it
     # warns in the post step and reports success, so a cache that never saves
     # anything is indistinguishable from a healthy one in the job summary. That

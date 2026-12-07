@@ -36,7 +36,6 @@ import 'dart:io';
 
 import 'src/common.dart';
 import 'src/update_changelog.dart';
-import 'src/upstream_source.dart';
 
 Future<void> main(List<String> args) async {
   if (args.contains('--help') || args.contains('-h')) {
@@ -150,7 +149,8 @@ Future<void> main(List<String> args) async {
       write(
         'upstream-compare.json',
         const JsonEncoder.withIndent('  ').convert(compare),
-        'the compare payload as the API returned it',
+        'the compare payload, with any patch the API left out of the crates '
+            'this package builds filled in from a diff of the two revisions',
       );
     }
 
@@ -170,35 +170,21 @@ Future<void> main(List<String> args) async {
             '${evidence.lock.paragraph.isEmpty ? '(no paragraph)' : evidence.lock.paragraph}',
         'how the resolved graph moved, and the sentence the entry gains',
       );
-      final deps = otherGitDepRangesFrom(
-        lockBefore,
-        lockAfter,
-        upstreamRepo: upstreamSource.repo,
-      );
-      for (final range in deps.ranges) {
+      for (final dep in evidence.otherGitDeps) {
+        final range = dep.range;
         final name = range.crates.first;
-        try {
-          final json =
-              jsonDecode(
-                    await upstreamHttp.getJson(
-                      Uri.parse(
-                        'https://api.github.com/repos/${range.repo}/compare/'
-                        '${range.was}...${range.now}?per_page=250',
-                      ),
-                    ),
-                  )
-                  as Map<String, dynamic>;
+        if (dep.text != null) {
           write(
             'other-git-deps/$name.md',
-            gitDepRangeEvidenceFrom(range, json),
+            dep.text!,
             'the range of `$name`, a git dependency from `${range.repo}` that '
                 'moved ${range.wasVersion} → ${range.nowVersion}',
           );
-        } on Object catch (e) {
-          missing.add('The range of `$name` (`${range.repo}`): $e');
+        } else {
+          missing.add('The range of `$name` (`${range.repo}`): ${dep.error}');
         }
       }
-      for (final reason in deps.unranged) {
+      for (final reason in evidence.unrangedGitDeps) {
         missing.add('$reason.');
       }
     }
