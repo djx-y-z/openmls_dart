@@ -41,13 +41,25 @@ on every run, and one that is absent simply did not apply.
 2. **`.agent-scratch/build-failure.summary`** — the error lines and their
    surroundings, cut from the full log of the failing CI run. On a typical
    failure this is the whole story in about a twentieth of the bytes.
-3. **`.agent-scratch/build-failure.log`** — the complete log of the failing job.
-   Read it when the summary leaves you guessing: an error you cannot place, a
-   cause you suspect lies earlier in the run, or a summary that looks truncated
-   mid-thought.
+
+   **The cause is an error, never a warning.** Tools print both, and a
+   warning sits beside the error that failed the job more often than not.
+   Read the cause off the lines that say they are errors — `error:`,
+   `error[...]`, `##[error]`, `FAILED`, a non-zero exit — and treat every
+   `warning` as context at most. A run repaired by acting on a warning stays
+   red: one such repair deleted a policy exception a tool had reported as
+   `warning[advisory-not-detected]`, while the job had failed on an
+   `error[yanked]` two lines above it, which it never touched.
+3. **`.agent-scratch/build-failure.log`** — the logs of the failed jobs, one
+   after another, the job this runner can reproduce first (Linux x86_64, then
+   the jobs that name no platform), cut at a size bound; each job's whole log
+   is also `.agent-scratch/job-<id>.log`. Read it when the summary leaves you
+   guessing: an error you cannot place, a cause you suspect lies earlier in the
+   run, or a summary that looks truncated mid-thought.
 4. **`.agent-scratch/run-context.md`** — how every other job in the same run
-   concluded, and how this workflow has fared lately. Read it before you
-   conclude anything. A leg that passed on the same commit is evidence the tree
+   concluded, the first error each failed job printed, and how this workflow
+   has fared lately. Read it before you conclude anything. Jobs that failed
+   with the same error are one failure, whatever platforms they ran on. A leg that passed on the same commit is evidence the tree
    is fine, and a symptom that strikes a different test each time is a flaky
    runner rather than a regression — neither fact appears anywhere in the
    failing job's own log.
@@ -331,6 +343,21 @@ you rather than assumed:
 8. `make rust-doc` succeeds — the same gate for the Rust side, where intra-doc
    links are checked properly and warnings are errors.
 
+9. **The recorded error is gone, shown by a command you may run.** The list
+   above checks that the code builds; it says nothing about whether the error
+   that turned the job red is gone, and a repair that never met that error has
+   not shown it fixed anything. So use a command you are allowed to run that
+   PRODUCES the recorded error: the failing step's own command when it is one
+   of the above, otherwise the one of the above that builds or tests the same
+   code (`make rust-check` or `make build` for an error the compiler gave on
+   another target). Run it before your change and see that error — the same
+   code or message, at the same place — and after your change, succeeding.
+   Name it in `verified`, and say in `notes` which job's command it stood in
+   for. Jobs that failed with the same error are one failure, and one such
+   command covers them all. When no command you may run produces the recorded
+   error, this item cannot be met, and the verdict is `cannot-fix`, naming the
+   job's command.
+
 These are necessary, not sufficient: the pull request you produce is checked
 again on several platforms, and a change that compiles is not the same as a
 change that is right. In `MODE=pr`, what "When it compiles again, ask what moved
@@ -347,9 +374,9 @@ plausibly behave differently on another target — a platform-specific API, a
 type whose width differs, anything conditional on the target — say so in
 `notes`. That sentence is worth more to a reviewer than a green local run.
 
-If you cannot run one of these commands at all — a missing toolchain, a target
-that is not available on this runner — that is a `cannot-fix` verdict naming
-the command. Do not report success on the strength of the ones that did run.
+If you cannot run one of the commands in 1–8 at all — a missing toolchain, a
+target that is not available on this runner — that is a `cannot-fix` verdict
+naming the command. Do not report success on the strength of the ones that did run.
 
 ## Your verdict
 

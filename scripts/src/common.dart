@@ -45,10 +45,14 @@ void logPlatform(String platform, String message) =>
     print(Colors.colorize('[$platform] $message', Colors.cyan));
 
 void printBuildHeader(String platform) {
+  // The name through a constant, not inline: inline, whether the line fits
+  // depends on the package name's length, and `dart format` then lays the
+  // rendered file out differently from this source in some projects.
+  const package = 'openmls';
   final separator = '=' * 60;
   print('');
   print(Colors.colorize(separator, Colors.bold));
-  print(Colors.colorize('  Building openmls for $platform', Colors.bold));
+  print(Colors.colorize('  Building $package for $platform', Colors.bold));
   print(Colors.colorize(separator, Colors.bold));
   print('');
 }
@@ -517,6 +521,34 @@ Future<String> githubApiGet(
   }
 }
 
+/// A `GET` of [url] from the GitHub API, authenticated whenever a token is
+/// available, answered with its status and body whatever the status: for a
+/// caller that tells "no such file" (404) apart from a failure itself.
+/// [githubApiGet] is the one that throws on anything but 200.
+Future<({int status, String body})> githubApiFetch(
+  Uri url, {
+  required String accept,
+  required String userAgent,
+}) async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 30);
+  try {
+    final request = await client.getUrl(url);
+    request.headers.set('Accept', accept);
+    request.headers.set('User-Agent', userAgent);
+    final token = githubToken();
+    if (token != null) {
+      request.headers.set('Authorization', 'Bearer $token');
+    }
+    final response = await request.close();
+    final body = await response
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .join();
+    return (status: response.statusCode, body: body);
+  } finally {
+    client.close();
+  }
+}
+
 /// The first value of header [name], or `null` when it is absent.
 ///
 /// Not `HttpHeaders.value`, which *throws* when a header arrives more than
@@ -617,4 +649,181 @@ String? _formatEpochSeconds(String? value) {
     seconds * 1000,
     isUtc: true,
   ).toIso8601String();
+}
+
+// =============================================================================
+// Markdown list items, wrapped to the house width
+// =============================================================================
+
+/// The width CHANGELOG entries are wrapped to.
+const changelogWidth = 80;
+
+/// A whole token that must not open a line: one that would turn it into a
+/// list item (`-`, `+`, `*`, `1.`, `1)`), a heading (`#`) or a quote (`>`),
+/// and a dash, which reads as a stray mark there and belongs after the bold
+/// summary it follows.
+final _markdownLeader = RegExp(r'^(?:[-+*]|\d+[.)]|#+|>|—|–)$');
+
+/// [item], a Markdown list item, wrapped to [width] columns. Pure; exposed for
+/// testing.
+///
+/// A model asked to wrap at 80 does not: the adoption entry's prompt asks for
+/// it in so many words, and an entry came back as one line per paragraph, up to
+/// 400 columns. Wrapped here, in code, whatever wrote the text.
+///
+/// - Each paragraph is reflowed. A list item keeps its marker on its first line
+///   and continues two columns past the marker's start (`- ` → two spaces, a
+///   nested `  - ` → four); any other paragraph keeps its own indent. Blank
+///   lines are kept, and a fenced code block is left exactly as it is.
+/// - Never broken: a code span, a link or image (`[text](url)`), an autolink
+///   (`<url>`). A token wider than [width] stands on a line of its own rather
+///   than being cut.
+/// - A line never begins with a token that would make it a list item, a heading
+///   or a quote, nor with a lone dash; such a token stays with the word before
+///   it.
+/// - Widths count code points, as an editor shows them: an em-dash is one
+///   column, not three bytes.
+/// - Wrapping a wrapped item changes nothing.
+String wrapListItem(String item, {int width = changelogWidth}) {
+  final out = <String>[];
+  final lines = item.split('\n');
+  var inFence = false;
+  // The paragraph being collected: its first line's prefix, the indent of its
+  // other lines, and its words so far.
+  String? prefix;
+  var indent = '';
+  final words = <String>[];
+
+  void flush() {
+    if (prefix == null) return;
+    final tokens = _wrapTokens(words.join(' '));
+    var line = prefix!;
+    var empty = true;
+    for (final token in tokens) {
+      final fits =
+          line.runes.length + (empty ? 0 : 1) + token.runes.length <= width;
+      if (empty || fits) {
+        line = empty ? '$line$token' : '$line $token';
+      } else {
+        out.add(line);
+        line = '$indent$token';
+      }
+      empty = false;
+    }
+    out.add(line);
+    prefix = null;
+    words.clear();
+  }
+
+  final listItem = RegExp(r'^(\s*)([-+*]|\d+[.)])\s+(.*)$');
+  for (final raw in lines) {
+    final line = raw.trimRight();
+    if (inFence || line.trimLeft().startsWith('```')) {
+      flush();
+      out.add(raw);
+      if (line.trimLeft().startsWith('```')) inFence = !inFence;
+      continue;
+    }
+    if (line.trim().isEmpty) {
+      flush();
+      out.add('');
+      continue;
+    }
+    final start = listItem.firstMatch(line);
+    if (start != null) {
+      flush();
+      final lead = start.group(1)!;
+      final marker = start.group(2)!;
+      prefix = '$lead$marker ';
+      indent = ' ' * (lead.length + marker.length + 1);
+      words.add(start.group(3)!.trim());
+      continue;
+    }
+    if (prefix == null) {
+      final lead = line.substring(0, line.length - line.trimLeft().length);
+      prefix = lead;
+      indent = lead;
+    }
+    words.add(line.trim());
+  }
+  flush();
+  return out.join('\n');
+}
+
+/// [text] split into the tokens [wrapListItem] may break between: at spaces,
+/// except inside a code span, a link or image, or an autolink. A token that
+/// must not open a line is joined to the one before it.
+List<String> _wrapTokens(String text) {
+  final tokens = <String>[];
+  final current = StringBuffer();
+  var i = 0;
+
+  // The index just past the construct opening at [at], or -1 if none does.
+  int skipConstruct(int at) {
+    final c = text[at];
+    if (c == '`') {
+      var ticks = 0;
+      while (at + ticks < text.length && text[at + ticks] == '`') {
+        ticks++;
+      }
+      final fence = '`' * ticks;
+      final close = text.indexOf(fence, at + ticks);
+      return close < 0 ? -1 : close + ticks;
+    }
+    if (c == '<') {
+      final close = text.indexOf('>', at + 1);
+      if (close < 0) return -1;
+      final inner = text.substring(at + 1, close);
+      return inner.contains(' ') || !inner.contains(':') ? -1 : close + 1;
+    }
+    if (c == '[' || (c == '!' && at + 1 < text.length && text[at + 1] == '[')) {
+      final open = c == '!' ? at + 1 : at;
+      var depth = 0;
+      for (var j = open; j < text.length; j++) {
+        if (text[j] == '[') depth++;
+        if (text[j] == ']') {
+          depth--;
+          if (depth == 0) {
+            if (j + 1 < text.length && text[j + 1] == '(') {
+              final close = text.indexOf(')', j + 2);
+              return close < 0 ? -1 : close + 1;
+            }
+            return -1;
+          }
+        }
+      }
+      return -1;
+    }
+    return -1;
+  }
+
+  void push() {
+    if (current.isEmpty) return;
+    final token = current.toString();
+    current.clear();
+    if (tokens.isNotEmpty && _markdownLeader.hasMatch(token)) {
+      tokens[tokens.length - 1] = '${tokens.last} $token';
+    } else {
+      tokens.add(token);
+    }
+  }
+
+  while (i < text.length) {
+    final c = text[i];
+    if (c == ' ') {
+      push();
+      i++;
+      continue;
+    }
+    final end = skipConstruct(i);
+    if (end > i) {
+      current.write(text.substring(i, end));
+      i = end;
+      continue;
+    }
+    current.write(c);
+    i++;
+  }
+  push();
+  return tokens;
 }

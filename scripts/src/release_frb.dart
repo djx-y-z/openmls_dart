@@ -158,7 +158,7 @@ Future<void> releaseFrb({
     logStep('Syncing rust/Cargo.lock crate version...');
     _bumpCargoLockVersion(packageDir, getCrateName(), version);
 
-    logStep('Stamping openmls_frb highlight into CHANGELOG [Unreleased]...');
+    logStep('Stamping ${getCrateName()} highlight into CHANGELOG...');
     _stampFrbHighlight(packageDir, version);
 
     logStep('Changes to be committed:');

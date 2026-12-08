@@ -203,6 +203,68 @@ void main() {
     });
   });
 
+  group('actionsSettings', () {
+    ActionsSetting named(String path) =>
+        actionsSettings.singleWhere((s) => s.path == path);
+
+    test("makes every outside contributor's fork pull request wait", () {
+      // GitHub's default, `first_time_contributors`, stops asking once an
+      // author has had one pull request merged.
+      expect(named('fork-pr-contributor-approval').body, {
+        'approval_policy': 'all_external_contributors',
+      });
+    });
+
+    test('gives a workflow without permissions a read-only token', () {
+      expect(named('workflow').body, {
+        'default_workflow_permissions': 'read',
+        'can_approve_pull_request_reviews': false,
+      });
+    });
+
+    test('sends each endpoint once', () {
+      final paths = [for (final s in actionsSettings) s.path];
+      expect(paths.toSet(), hasLength(paths.length));
+    });
+  });
+
+  group('actionsSettingMismatches', () {
+    final workflow = actionsSettings.singleWhere((s) => s.path == 'workflow');
+
+    test('is empty when the read-back holds every field', () {
+      expect(
+        actionsSettingMismatches(workflow, {
+          'default_workflow_permissions': 'read',
+          'can_approve_pull_request_reviews': false,
+          'extra': 'ignored',
+        }),
+        isEmpty,
+      );
+    });
+
+    test('names each field that differs, with both values', () {
+      expect(
+        actionsSettingMismatches(workflow, {
+          'default_workflow_permissions': 'write',
+          'can_approve_pull_request_reviews': true,
+        }),
+        [
+          'default_workflow_permissions is "write", not "read"',
+          'can_approve_pull_request_reviews is true, not false',
+        ],
+      );
+    });
+
+    test('takes a field GitHub left out for a difference', () {
+      final approval = actionsSettings.singleWhere(
+        (s) => s.path == 'fork-pr-contributor-approval',
+      );
+      expect(actionsSettingMismatches(approval, {}), [
+        'approval_policy is null, not "all_external_contributors"',
+      ]);
+    });
+  });
+
   group('pushTagPatterns', () {
     test('reads the tags under on: push:, quoted or not, comments dropped', () {
       const workflow = '''

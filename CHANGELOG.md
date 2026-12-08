@@ -4,6 +4,46 @@
 
 #### Changed
 
+- **copier template adopted: v4.22.0 → v4.26.0** — CI and build safeguards.
+  `scripts/setup_repo_protections.dart` now sets fork-workflow approval to
+  `all_external_contributors` and default workflow-token permissions to `read`,
+  with pull-request approval disabled; it reads the settings back and warns on
+  mismatches. `.github/rulesets/README.md` documents these settings and why
+  outside contributors' workflow code should be read before approval.
+  `.github/actions/setup-fvm/action.yml` fetches Flutter's universal packages
+  after installation, so jobs resolving `flutter: sdk: flutter` do not depend
+  on which job populated a cache entry. Both
+  `.github/workflows/test-reusable.yml` and
+  `.github/workflows/build-openmls.yml` retry NDK installation up to three
+  times and set `ANDROID_NDK_HOME` before the attempts begin.
+
+  `.github/workflows/check-openmls-updates.yml` now runs `make rust-check`
+  before opening an update pull request when lockfile and code generation
+  steps succeeded. A compile failure adds `compile-failed`, and
+  `CONTRIBUTING.md` documents the label and the new `repair-on-red` job. The
+  job waits for Tests on the pushed commit; `.github/workflows/repair-build.yml`
+  now orders failed-job logs with this runner's platform first and includes
+  each job's first error in the run context. Its prompt requires a permitted
+  command to reproduce the recorded error before and after a repair. The
+  update workflow also triggers `.github/workflows/refresh-notices.yml` after
+  failed Tests runs on this repository's Dependabot cargo branches.
+
+  `lib/src/platform/platform_io.dart` now counts an isolate separately for
+  each native library, keyed by the library's counting-function address.
+  `Makefile` pins cargo-deny to `0.22.3`, installs that version through
+  `make setup-rust-tools`, and refuses to run `make rust-deny` with another
+  version. `make rust-update` now uses `scripts/update_lockfile.dart`, which
+  unlocks up to three crates when Cargo reports a version-selection conflict.
+  Build stamping now asks `cargo metadata` where the target directory is,
+  handles cargo-ndk's `-t` forms, and removes web build stamps before
+  `wasm-pack` runs. `scripts/src/common.dart` and
+  `scripts/src/update_template.dart` wrap inserted CHANGELOG list items to 80
+  columns. The `create-pull-request` action is pinned to v8.1.2 in the shown
+  update, template-update and repair workflows.
+
+  `test/scripts/release_frb_test.dart` remains conflicted and needs manual
+  resolution; the template side offers constants for the crate and library
+  names and a shorter highlight lookup.
 - **copier template adopted: v4.21.0 -> v4.22.0** — integration CI now filters
   pull-request and main-push runs to changes the tests read, with the matching
   guidance in `.github/rulesets/README.md`, `CLAUDE.md` and `CONTRIBUTING.md`.

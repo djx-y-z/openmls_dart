@@ -470,6 +470,149 @@ void main() {
       expect(requests, equals(1));
     });
 
+    group('from a server that stops answering', () {
+      // Each connection the server took, done once the hook has closed it.
+      late List<Future<void>> closed;
+
+      // A server that answers each connection with the headers of [status]
+      // and part of a body, or with nothing at all, and never closes it.
+      Future<void> serveStalling(String? status) async {
+        requests = 0;
+        closed = [];
+        final sockets = <Socket>[];
+        final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        addTearDown(() {
+          for (final socket in sockets) {
+            socket.destroy();
+          }
+          return s.close();
+        });
+        base = 'http://${s.address.address}:${s.port}';
+        s.listen((socket) {
+          requests++;
+          sockets.add(socket);
+          if (status != null) {
+            socket.write(
+              'HTTP/1.1 $status\r\nContent-Length: 1000\r\n\r\npart of it',
+            );
+          }
+          closed.add(socket.drain<void>().catchError((Object _) {}));
+        });
+      }
+
+      // Three attempts, and every connection closed by the time the hook
+      // gives up. One left open to a server that never answered kept the
+      // process of a build that had given up alive: still there 36 seconds
+      // on, when it was stopped.
+      Future<void> expectEveryAttemptClosed() async {
+        expect(requests, equals(3));
+        await Future.wait(closed).timeout(const Duration(seconds: 5));
+      }
+
+      const stall = Duration(milliseconds: 200);
+      const answers = {
+        'before its answer': null,
+        'halfway through the file': '200 OK',
+        'halfway through a 503': '503 Service Unavailable',
+      };
+      for (final when in answers.keys) {
+        test('$when: the library is tried again, then given up', () async {
+          await serveStalling(answers[when]);
+          await expectLater(
+            build_hook.downloadWithRetry(
+              '$base/archive',
+              File('${dir.path}/archive'),
+              delays: [Duration.zero, Duration.zero],
+              stall: stall,
+            ),
+            failsWith('after 3 attempts'),
+          );
+          await expectEveryAttemptClosed();
+        });
+
+        // The first request of every build, so the first to meet a stall.
+        test('$when: the checksums are tried again, then given up', () async {
+          await serveStalling(answers[when]);
+          await expectLater(
+            build_hook.resolveExpectedChecksum(
+              base,
+              '8.0.0',
+              'crate-8.0.0-macos-arm64.tar.gz',
+              delays: [Duration.zero, Duration.zero],
+              stall: stall,
+            ),
+            failsWith('Refusing to use an unverified native library'),
+          );
+          await expectEveryAttemptClosed();
+        });
+      }
+
+      test('wait a minute for each answer and each piece of the file', () {
+        expect(build_hook.downloadStallTimeout, const Duration(minutes: 1));
+      });
+    });
+
+    group('a certificate this machine does not trust', () {
+      test('is not tried again', () async {
+        // A server with a certificate of its own making, as a proxy would
+        // show: the real exception, not one made up to match the check.
+        final certificate = await _selfSignedCertificate(dir);
+        if (certificate == null) {
+          markTestSkipped('openssl is not on this machine');
+          return;
+        }
+        final context = SecurityContext()
+          ..useCertificateChain(certificate.chain)
+          ..usePrivateKey(certificate.key);
+        final s = await HttpServer.bindSecure(
+          InternetAddress.loopbackIPv4,
+          0,
+          context,
+        );
+        addTearDown(() => s.close(force: true));
+        s.listen((request) => request.response.close());
+
+        // A retry would first wait out the half minute.
+        final clock = Stopwatch()..start();
+        await expectLater(
+          build_hook.downloadWithRetry(
+            'https://localhost:${s.port}/archive',
+            File('${dir.path}/archive'),
+            delays: const [Duration(seconds: 30)],
+          ),
+          failsWith('is not one this machine trusts'),
+        );
+        expect(clock.elapsed, lessThan(const Duration(seconds: 20)));
+      });
+
+      test('is told apart from a handshake the network broke off', () {
+        expect(
+          build_hook.isCertificateFailure(
+            const HandshakeException(
+              'Handshake error in client',
+              OSError(
+                'CERTIFICATE_VERIFY_FAILED: application verification '
+                'failure(handshake.cc:298)',
+              ),
+            ),
+          ),
+          isTrue,
+        );
+        expect(
+          build_hook.isCertificateFailure(
+            const HandshakeException('Connection terminated during handshake'),
+          ),
+          isFalse,
+        );
+        expect(
+          build_hook.isCertificateFailure(
+            const SocketException('Failed host lookup: github.com'),
+          ),
+          isFalse,
+        );
+      });
+    });
+
     group('checksum', () {
       const hash =
           '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -611,6 +754,141 @@ void main() {
         expect(requests, equals(1));
       });
 
+      test('loses its completeness marker before a new download', () async {
+        // A complete entry that lost a file is downloaded again. Should that
+        // be cut off, the marker it had must not vouch for what is left.
+        await provision();
+        final marker = File('${dir.path}/cache/.download-complete');
+        expect(marker.existsSync(), isTrue);
+        cached('module_bg.wasm').deleteSync();
+        await server?.close(force: true);
+        final s = server = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        url = 'http://${s.address.address}:${s.port}/module.tar.gz';
+        s.listen((request) async {
+          request.response.statusCode = 404;
+          await request.response.close();
+        });
+
+        await expectLater(
+          provision(),
+          throwsA(isA<build_hook.HookException>()),
+        );
+        expect(marker.existsSync(), isFalse);
+      });
+
+      group('web/pkg/', () {
+        late Directory pkg;
+        File marker() => File('${pkg.path}/.wasm-version');
+
+        setUp(() async {
+          await provision();
+          pkg = Directory('${dir.path}/app/web/pkg')
+            ..createSync(recursive: true);
+        });
+
+        test('gets the files, then a marker naming their source', () async {
+          await build_hook.refreshWebPkg(
+            Directory('${dir.path}/cache/').uri,
+            pkg,
+            '2.0.0',
+            files: files,
+          );
+          expect(
+            File('${pkg.path}/module_bg.wasm').readAsStringSync(),
+            'the module',
+          );
+          expect(marker().readAsStringSync(), '2.0.0\n');
+        });
+
+        test('loses its old marker before a file is replaced', () async {
+          // The marker of the version this build provisions is what lets the
+          // next one skip it. Left in place through a copy that fails, it
+          // would vouch for whatever the copy left.
+          marker().writeAsStringSync('2.0.0\n');
+          // A file the copy cannot write over.
+          Directory('${pkg.path}/module_bg.wasm').createSync();
+          await expectLater(
+            build_hook.refreshWebPkg(
+              Directory('${dir.path}/cache/').uri,
+              pkg,
+              '2.0.0',
+              files: files,
+            ),
+            throwsA(isA<FileSystemException>()),
+          );
+          expect(marker().existsSync(), isFalse);
+        });
+
+        Future<void> refresh({File? derivedFrom}) => build_hook.refreshWebPkg(
+          Directory('${dir.path}/cache/').uri,
+          pkg,
+          '2.0.0',
+          files: files,
+          derivedFrom: derivedFrom,
+        );
+        File copied(String name) => File('${pkg.path}/$name');
+        // A time no write of these tests can leave on a file.
+        final longAgo = DateTime(2001);
+
+        test('is left untouched when it holds all of it already', () async {
+          // hooks_runner takes a dependency written while the hook ran for
+          // one that changed under it, and holds the hook's result for stale.
+          // The marker is such a dependency, and a local build was laid out
+          // on every run of the hook, so one run reported that way led to
+          // the next.
+          await refresh();
+          final all = [marker(), ...files.map(copied)];
+          for (final file in all) {
+            file.setLastModifiedSync(longAgo);
+          }
+
+          await refresh();
+
+          for (final file in all) {
+            expect(file.lastModifiedSync(), longAgo, reason: file.path);
+          }
+        });
+
+        test('is laid out again when a file differs', () async {
+          // A local build's marker is the same sentinel after every rebuild,
+          // so it cannot say the copy is the build that is there now, and
+          // neither can a length: this one is the same.
+          await refresh();
+          copied('module_bg.wasm').writeAsStringSync('THE MODULE');
+
+          await refresh();
+
+          expect(copied('module_bg.wasm').readAsStringSync(), 'the module');
+          expect(marker().readAsStringSync(), '2.0.0\n');
+        });
+
+        test('is laid out again when a file is gone', () async {
+          await refresh();
+          copied('module.js').deleteSync();
+
+          await refresh();
+
+          expect(copied('module.js').readAsStringSync(), 'loader');
+        });
+
+        test('gets a marker as old as its source', () async {
+          // A file the hook has just written is newer than the moment
+          // hooks_runner started the hook, which is all it takes to be
+          // reported as modified during the build.
+          final manifest = File('${dir.path}/Cargo.toml')
+            ..writeAsStringSync('version = "2.0.0"\n')
+            ..setLastModifiedSync(longAgo);
+
+          await refresh(derivedFrom: manifest);
+
+          expect(marker().readAsStringSync(), '2.0.0\n');
+          expect(marker().lastModifiedSync(), longAgo);
+        });
+      });
+
       test('fails when the archive lacks a file', () async {
         await expectLater(
           build_hook.provisionWasmCache(
@@ -631,4 +909,34 @@ void main() {
       });
     });
   });
+}
+
+/// A certificate for `localhost` that nothing trusts, made in [dir] with
+/// openssl; null where there is no openssl.
+Future<({String chain, String key})?> _selfSignedCertificate(
+  Directory dir,
+) async {
+  final chain = '${dir.path}/cert.pem';
+  final key = '${dir.path}/key.pem';
+  try {
+    final made = await Process.run('openssl', [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-keyout',
+      key,
+      '-out',
+      chain,
+      '-days',
+      '1',
+      '-subj',
+      '/CN=localhost',
+    ]);
+    if (made.exitCode != 0) return null;
+  } on ProcessException {
+    return null;
+  }
+  return (chain: chain, key: key);
 }

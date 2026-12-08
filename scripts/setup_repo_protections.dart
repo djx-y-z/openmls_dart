@@ -1,12 +1,14 @@
 #!/usr/bin/env dart
 
-/// Apply the repository rulesets, repo settings and the two release
-/// environments to the GitHub repo.
+/// Apply the repository rulesets, repo and Actions settings and the two
+/// release environments to the GitHub repo.
 ///
 /// The `.github/rulesets/*.json` files are the committed source of truth. This
 /// script applies each to GitHub via `gh api`, idempotent by ruleset name
 /// (existing rulesets are skipped unless `--update`), turns on automatic
-/// head-branch deletion, and configures the environments the release jobs run
+/// head-branch deletion, sets the two Actions settings in `actionsSettings`
+/// (fork pull requests wait for approval; a workflow's default token is
+/// read-only), and configures the environments the release jobs run
 /// in, `native-build` (the native binaries) and `pub.dev` (the package): you as
 /// the required reviewer, no admin bypass, and entry only from the release tags
 /// their workflows are pushed by. What it sends is in `src/repo_protections.dart`.
@@ -65,6 +67,9 @@ void main(List<String> args) async {
     logInfo('Repository:  $slug');
     logInfo('Rulesets:    ${files.map((f) => _basename(f.path)).join(', ')}');
     logInfo('Settings:    delete_branch_on_merge = true');
+    for (final setting in actionsSettings) {
+      logInfo('Actions:     ${setting.summary}');
+    }
     if (skipEnv) {
       logInfo('Environments: skipped (--no-environment)');
     }
@@ -124,6 +129,7 @@ void main(List<String> args) async {
     } else {
       await _setupRepoSettings(slug);
     }
+    await _setupActionsSettings(slug, dryRun: dryRun);
 
     if (environments.isNotEmpty) {
       await _setupEnvironments(slug, environments, dryRun: dryRun);
@@ -283,6 +289,74 @@ Future<void> _setupRepoSettings(String slug) async {
   }
 }
 
+/// Sends each of [actionsSettings], then reads it back and reports whatever
+/// still differs. Warns (does not fail the run) when GitHub refuses or cannot
+/// be read: an organization's policy can fix a setting for its repositories,
+/// and a private repository may not offer one. With [dryRun] it only reads,
+/// and prints what it would send.
+Future<void> _setupActionsSettings(String slug, {required bool dryRun}) async {
+  for (final setting in actionsSettings) {
+    final path = 'repos/$slug/actions/permissions/${setting.path}';
+    print('');
+    logStep('Actions: ${setting.summary}.');
+    if (dryRun) {
+      final state = await _actionsSettingState(path, setting);
+      if (state.isEmpty) {
+        logInfo('It already matches; the request below changes nothing.');
+      }
+      for (final line in state) {
+        logInfo(line);
+      }
+      logInfo('Would send: PUT $path');
+      print('    ${jsonEncode(setting.body)}');
+      continue;
+    }
+    final put = await _ghWithBody([
+      'api',
+      '--method',
+      'PUT',
+      path,
+    ], setting.body);
+    if (put.exitCode != 0) {
+      logWarn(
+        'GitHub refused it (${(put.stderr as String).trim()}). '
+        'Set it at ${setting.where}.',
+      );
+      continue;
+    }
+    // Read back what GitHub now holds, rather than trusting the answer.
+    final state = await _actionsSettingState(path, setting);
+    if (state.isEmpty) {
+      logSuccess('Set: ${setting.summary}.');
+    }
+    for (final line in state) {
+      logWarn('$line — set it at ${setting.where}.');
+    }
+  }
+}
+
+/// What GitHub holds for [setting] at [path], as lines saying how it differs:
+/// empty when it matches, one line when it cannot be read.
+Future<List<String>> _actionsSettingState(
+  String path,
+  ActionsSetting setting,
+) async {
+  final Object? live;
+  try {
+    live = await _apiGet(path);
+  } on Object catch (e) {
+    return ['It could not be read: $e'];
+  }
+  if (live is! Map) return ['It could not be read: GitHub answered 404'];
+  return [
+    for (final change in actionsSettingMismatches(
+      setting,
+      live.cast<String, Object?>(),
+    ))
+      'Now: $change',
+  ];
+}
+
 /// Configures each release environment with [environmentBody], adds the tag
 /// policy [planTagPolicy] calls for, then reads the environment back and
 /// reports whatever still differs. Warns (does not fail the run) when GitHub
@@ -401,8 +475,8 @@ String _basename(String path) => path.split(Platform.pathSeparator).last;
 
 void _printUsage() {
   print('''
-Apply repository rulesets, repo settings and the two release environments
-(native-build, pub.dev) to the GitHub repo.
+Apply repository rulesets, repo and Actions settings and the two release
+environments (native-build, pub.dev) to the GitHub repo.
 
 The .github/rulesets/*.json files are the committed source of truth. Run this
 AFTER the GitHub repo exists (rulesets/environments live on GitHub).
@@ -423,6 +497,10 @@ Notes:
   - Idempotent by ruleset name: existing rulesets are skipped unless --update.
   - Always sets delete_branch_on_merge=true (merged PRs delete their branch);
     --no-environment does not skip it, and re-running is harmless.
+  - Always sets two Actions settings, and --no-environment does not skip them:
+    a fork pull request from any outside contributor waits for approval
+    before its workflows run, and a workflow that declares no permissions gets
+    a read-only token that cannot approve pull requests.
   - Each environment gets you as its one required reviewer, no admin bypass and
     a single deployment policy for its release tags: native-build for
     <crate>-* (rust/Cargo.toml's name), pub.dev for v*. Re-running converges on

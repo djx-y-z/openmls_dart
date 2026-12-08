@@ -233,10 +233,29 @@ jobs:
         with:
           packages: platform-tools
 
+      # Up to three tries, each from nothing: an NDK download has come back
+      # broken before (Gradle's, in the integration tests: "Archive is not a ZIP
+      # archive"), and one try was all this step had. The path goes to
+      # GITHUB_ENV first, while a failure still stops the step: without it
+      # cargo-ndk takes the image's own NDK, and nothing after it would notice.
+      # The same step as in `build-openmls.yml`, which a test holds.
       - name: Install NDK
+        timeout-minutes: 20
         run: |
-          sdkmanager --install "ndk;28.2.13676358"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          set -euo pipefail
+          ndk="$ANDROID_SDK_ROOT/ndk/28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          # Not -e from here on: a try that fails is what the loop is for.
+          set +e
+          for try in 1 2 3; do
+            sdkmanager --install "ndk;28.2.13676358"
+            [ -f "$ndk/source.properties" ] && exit 0
+            echo "::warning::Not installed in try $try of 3: ndk;28.2.13676358. Its directory and the SDK manager's downloads go, and it starts again."
+            rm -rf "${ndk:?}" "${ANDROID_SDK_ROOT:?}/.temp"
+            [ "$try" = 3 ] || sleep 30
+          done
+          echo "::error::sdkmanager could not install ndk;28.2.13676358 in three tries."
+          exit 1
 
       # ⚠ The cargo-ndk version is pinned here to exactly what
       # `build-openmls.yml` pins, and the two move together: a gate
