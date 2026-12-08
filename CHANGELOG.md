@@ -1,5 +1,60 @@
 ## [Unreleased]
 
+### For Users
+
+#### Changed
+
+- **Third-party crates in the native libraries move to their current patch
+  releases** — eighteen crates the released libraries link (`rust/Cargo.lock`).
+  Those with security content are under *Security*. The others, in every library
+  and the WebAssembly module: `anyhow` 1.0.105, `byteorder` 1.5.1, `const-oid`
+  0.10.3 (its BER decoder now refuses an arc over 32 bits instead of truncating
+  it), `hashbrown` 0.17.2, `itoa` 1.0.19, `pin-project-lite` 0.2.19 (0.2.17 was
+  yanked: its macro accepted input that broke the drop guarantee), `rand`
+  0.10.4, `sha2` 0.11.3, `smallvec` 1.16.6 and `zerocopy` 0.8.66; in the Android
+  libraries alone, `regex` 1.13.2 with `regex-automata` 0.4.19 and
+  `regex-syntax` 0.8.12. Twelve more crates that move are used only to build the
+  libraries and are in none of them: `bumpalo`, `cc`, `find-msvc-tools`,
+  `form_urlencoded`, `rustc-hash`, `syn`, `toml`, `toml_parser`, `url`, `uuid`,
+  `walkdir` and `zerocopy-derive`.
+- **`zeroize` 1.9.2 clears memory another way** — the crate that wipes keys
+  and plaintext on drop no longer writes one volatile element at a time. On
+  the native targets it fills the buffer and then passes it through an
+  inline-assembly optimization barrier; on WebAssembly, where there is no
+  inline assembly, it writes volatile chunks.
+
+#### Security
+
+- **`ml-kem` 0.3.5 and `ml-dsa` 0.1.2** — the RustCrypto implementations
+  every post-quantum suite but X-Wing (0x004D) runs. Both releases carry
+  changes their authors file under security; neither has an advisory. In
+  `ml-kem`: `Debug` on a decapsulation key no longer prints secret material,
+  comparing two decapsulation keys takes constant time, the buffer a key is
+  decoded from is zeroized, and the core arithmetic is rewritten. In
+  `ml-dsa`: two branches on secret values in signing are replaced with
+  constant-time selection, and signing returns an error where it could
+  reach an `unreachable!` once rejection sampling was exhausted.
+- **`serde_json` 1.0.157** — closes three advisories against 1.0.154.
+  RUSTSEC-2026-0659: reading JSON text into a map keyed by `bool` could
+  build an error message that is not UTF-8. RUSTSEC-2026-0649 and
+  RUSTSEC-2026-0650: `RawValue` could hold text that is not one JSON value,
+  and nesting it overflowed the stack. The code of the last two is behind
+  the crate's `raw_value` feature, which nothing in this package's graph
+  enables. This package uses `serde_json` for the state it stores, which it
+  reads back from its own encrypted database.
+- **`curve25519-dalek`: 5.1.0 replaces 5.0.0, and 4.1.3 stays with its
+  advisory accepted** (RUSTSEC-2026-0620) — on the crate's AVX-512 backend,
+  a scalar multiplication on an attacker-chosen point could give a wrong
+  result. No released library of this package contains that backend: 5.0.0
+  compiles it only when the build enables AVX-512 target features, which
+  this package's builds do not, and 4.1.3 only under a nightly compiler,
+  while the libraries are built with stable Rust. Measured on the x86_64
+  libraries of `openmls_frb` 2.5.0 as well. The fix exists only in 5.1.0;
+  OpenMLS 0.9.2 still requires 4.1.3 through `ed25519-dalek` 2 and
+  `x25519-dalek` 2, so the advisory is accepted in `.cargo/audit.toml` and
+  `rust/deny.toml` until an OpenMLS release leaves it. See `SECURITY.md`,
+  Known Limitations #19.
+
 ### For Contributors
 
 #### Changed
