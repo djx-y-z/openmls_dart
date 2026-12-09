@@ -1223,6 +1223,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_opt_box_autoadd_mls_proposal_type(raw.proposalType),
       cst_encode_opt_box_autoadd_mls_sender_info(raw.sender),
       cst_encode_opt_box_autoadd_staged_proposal_info(raw.proposalInfo),
+      cst_encode_opt_box_autoadd_u_64(raw.messageEpoch),
+      cst_encode_opt_list_prim_u_8_strict(raw.senderCredential),
     ].jsify()!;
   }
 
@@ -1237,6 +1239,8 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_bool(raw.hasStagedCommit),
       cst_encode_bool(raw.hasProposal),
       cst_encode_opt_box_autoadd_mls_proposal_type(raw.proposalType),
+      cst_encode_opt_box_autoadd_u_64(raw.messageEpoch),
+      cst_encode_opt_list_prim_u_8_strict(raw.senderCredential),
     ].jsify()!;
   }
 
@@ -1273,6 +1277,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_mls_proposal_type(raw.proposalType),
       cst_encode_opt_box_autoadd_u_32(raw.senderIndex),
       cst_encode_mls_sender_info(raw.sender),
+      cst_encode_opt_box_autoadd_mls_member_info(raw.senderMember),
       cst_encode_bool(raw.byReference),
       cst_encode_opt_box_autoadd_mls_leaf_node_info(raw.leaf),
       cst_encode_opt_box_autoadd_mls_member_info(raw.affectedMember),

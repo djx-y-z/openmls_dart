@@ -561,7 +561,9 @@ enum MlsProposalType {
 class MlsSenderInfo {
   final MlsSenderKind kind;
 
-  /// The leaf index for `member`. For `external`, the position in the
+  /// The leaf index for `member`, in the epoch the message was sent in: for
+  /// the proposals of a commit, the epoch before the commit, after which
+  /// the same leaf may hold another member. For `external`, the position in the
   /// `ExternalSenders` extension of the group context the message was sent
   /// in, which OpenMLS verified it against — for the proposals of a commit,
   /// the context before the commit, not the list
@@ -610,7 +612,9 @@ class StagedCommitInfo {
   /// TLS-serialized Credentials of members being added.
   final List<Uint8List> addCredentials;
 
-  /// Leaf indices of members being removed.
+  /// Leaf indices of members being removed, in the epoch the commit ends.
+  /// Once the commit is applied a member it adds may hold one of them:
+  /// tell who was removed by `removeCredentials`.
   final Uint32List removeIndices;
 
   /// Whether a self-update is included.
@@ -709,11 +713,21 @@ class StagedProposalInfo {
   final MlsProposalType proposalType;
 
   /// The proposer's leaf index when a group member proposed it; `None` for
-  /// an external sender or a new member — `sender` tells those apart.
+  /// an external sender or a new member — `sender` tells those apart. It is
+  /// an index in the epoch the commit ends: once the commit is applied the
+  /// same leaf may hold another member, so tell the proposer by
+  /// `senderMember`.
   final int? senderIndex;
 
   /// Who proposed it, external senders and new members included.
   final MlsSenderInfo sender;
+
+  /// The member that proposed it, as this client's own tree has it before
+  /// the change — its credential and signature key. `None` for an external
+  /// sender or a new member. Unlike `senderIndex`, it still names the
+  /// proposer after the commit is applied, when that leaf may have been
+  /// removed and given to another member.
+  final MlsMemberInfo? senderMember;
 
   /// Whether the commit carries it by reference — a proposal sent earlier
   /// on its own — rather than inline.
@@ -739,6 +753,7 @@ class StagedProposalInfo {
     required this.proposalType,
     this.senderIndex,
     required this.sender,
+    this.senderMember,
     required this.byReference,
     this.leaf,
     this.affectedMember,
@@ -750,6 +765,7 @@ class StagedProposalInfo {
       proposalType.hashCode ^
       senderIndex.hashCode ^
       sender.hashCode ^
+      senderMember.hashCode ^
       byReference.hashCode ^
       leaf.hashCode ^
       affectedMember.hashCode ^
@@ -763,6 +779,7 @@ class StagedProposalInfo {
           proposalType == other.proposalType &&
           senderIndex == other.senderIndex &&
           sender == other.sender &&
+          senderMember == other.senderMember &&
           byReference == other.byReference &&
           leaf == other.leaf &&
           affectedMember == other.affectedMember &&

@@ -2,6 +2,31 @@
 
 ### For Users
 
+#### ✨ Highlights
+
+- **A processed message says which epoch it was sent in and whose it is** —
+  `messageEpoch` and `senderCredential`. In a group that keeps past epochs,
+  a removed member's message could be taken for the message of the member
+  that holds its leaf now; see *Security*.
+- **Dependencies of the native libraries updated** — three advisories closed
+  in `serde_json`, and security-labelled changes in `ml-kem` and `ml-dsa`;
+  see *Security*.
+- **openmls v0.9.2** — unchanged this release.
+
+#### Added
+
+- **`messageEpoch` and `senderCredential` on a processed message** —
+  `ProcessedMessageResult` and `ProcessedMessageInspectResult`, so the
+  results of `processMessage`, `processMessageWithInspect` and
+  `inspectMessage`. `messageEpoch` is the epoch the message was sent in;
+  `senderCredential` is the credential its signature was verified under,
+  taken from the group of that epoch. Both are optional in the classes and
+  always set by the engine. See *Security* for why they exist.
+- **`StagedProposalInfo.senderMember`** — the member that made a proposal a
+  commit carries, with its credential and signature key, as the tree has it
+  before the commit. `senderIndex` alone stops naming the proposer once the
+  commit is applied and that leaf is given to another member.
+
 #### Changed
 
 - **Third-party crates in the native libraries move to their current patch
@@ -33,6 +58,25 @@
 
 #### Security
 
+- **A removed member's message can no longer be mistaken for another
+  member's** — in a group that keeps past epochs (`maxPastEpochs` above
+  zero, or `setPastEpochDeletionPolicyKeepAll`; the default keeps none). A
+  member removed from the group still holds the secrets of the epochs it was
+  in, and while one of them is kept it can write a new application message
+  that the engine accepts. The result named the sender only by `senderIndex`,
+  its leaf in the epoch the message was sent in, next to `epoch`, the epoch
+  the group is in now. Once that leaf was given to a new member,
+  `groupMemberAt` with the index returned the new member, so an application
+  that named the sender that way showed the removed member's message as the
+  new member's, with nothing in the result to tell it apart from a message of
+  the current epoch. Every release since 1.0.0 behaves so. The message is
+  still accepted — keeping an epoch means accepting its messages — and
+  `senderIndex` and `epoch` keep their meaning; the result now also carries
+  `messageEpoch` and `senderCredential` (see *Added*). **Action required**
+  for an application that keeps past epochs: take a message's sender from
+  `senderCredential`, never from `senderIndex` looked up in the current
+  group, and decide from `messageEpoch` what a message from an earlier epoch
+  is worth to you. See `SECURITY.md`, Known Limitations #20.
 - **`ml-kem` 0.3.5 and `ml-dsa` 0.1.2** — the RustCrypto implementations
   every post-quantum suite but X-Wing (0x004D) runs. Both releases carry
   changes their authors file under security; neither has an advisory. In
@@ -81,6 +125,23 @@
   exited could then take the count of the library in use to zero, and calls
   from the main isolate were never answered. The count is now kept per
   library (`lib/src/platform/platform_io.dart`).
+
+#### Documentation
+
+- **An external commit can remove a member, and nothing checks which** —
+  RFC 9420 §12.4.3.2 leaves that check to the application and OpenMLS does
+  not make it. `inspectMessage` and `SECURITY.md` (Known Limitations #7) now
+  say so, and name what to compare: `stagedCommitInfo.removeCredentials`
+  with `stagedCommitInfo.committerCredential`.
+- **What to do when the delivery service rejects an external join** —
+  `joinGroupExternalCommit` and `joinGroupExternalCommitV2` store the group
+  as joined before anyone has accepted the commit. Their documentation now
+  says how to recover: join again from a current GroupInfo with
+  `replaceStoredGroup: true`.
+- **Leaf indices in a commit's report belong to the epoch the commit ends**
+  — `StagedCommitInfo.removeIndices`, `StagedProposalInfo.senderIndex` and
+  `MlsSenderInfo.index` say so, and point to the credentials that still name
+  the member once the commit is applied.
 
 ### For Contributors
 
