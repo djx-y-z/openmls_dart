@@ -107,6 +107,28 @@ void pastEpochCapabilities() {
       expect(await _read(alice, group, twoBack), 'two epochs late');
     });
 
+    capability('a message from a past epoch says which epoch it was sent in '
+        'and whose it is', () async {
+      final alice = await Party.create('alice');
+      final bob = await Party.create('bob');
+      final group = await groupOf(alice, [bob]);
+      await alice.engine.setPastEpochDeletionPolicyKeepAll(groupIdBytes: group);
+
+      final late = await bob.send(group, 'sent in epoch 1');
+      await _advance(alice, group);
+      await _advance(alice, group);
+
+      // `epoch` is where the group is now; `messageEpoch` and
+      // `senderCredential` are the message's own.
+      final received = await alice.receive(group, late);
+      expect(received.epoch, BigInt.from(3));
+      expect(received.messageEpoch, BigInt.one);
+      expect(
+        MlsCredential.deserialize(bytes: received.senderCredential!).identity(),
+        bob.identity,
+      );
+    });
+
     capability('deleting every past epoch makes them unreadable, and keeps '
         'the policy that records the next ones', () async {
       final alice = await Party.create('alice');

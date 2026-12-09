@@ -37,6 +37,8 @@ void messageCapabilities() {
         expect(textOf(received.applicationMessage!), 'hello, both of you');
         expect(received.senderIndex, 0);
         expect(received.epoch, BigInt.one);
+        expect(received.messageEpoch, BigInt.one);
+        expect(_identityOf(received.senderCredential!), 'alice');
         expect(received.hasStagedCommit, isFalse);
         expect(received.hasProposal, isFalse);
         expect(received.proposalType, isNull);
@@ -179,6 +181,8 @@ void messageCapabilities() {
       expect(inspected.sender, _creator);
       expect(inspected.senderIndex, 0);
       expect(inspected.epoch, BigInt.one);
+      expect(inspected.messageEpoch, BigInt.one);
+      expect(_identityOf(inspected.senderCredential!), 'alice');
       final info = inspected.stagedCommitInfo!;
       expect(info.removeIndices, [carolIndex]);
       expect(info.removeCredentials.map(_identityOf), ['carol']);

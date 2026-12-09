@@ -5436,8 +5436,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return ProcessedMessageInspectResult(
       messageType: dco_decode_processed_message_type(arr[0]),
       senderIndex: dco_decode_opt_box_autoadd_u_32(arr[1]),
@@ -5447,6 +5447,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       proposalType: dco_decode_opt_box_autoadd_mls_proposal_type(arr[5]),
       sender: dco_decode_opt_box_autoadd_mls_sender_info(arr[6]),
       proposalInfo: dco_decode_opt_box_autoadd_staged_proposal_info(arr[7]),
+      messageEpoch: dco_decode_opt_box_autoadd_u_64(arr[8]),
+      senderCredential: dco_decode_opt_list_prim_u_8_strict(arr[9]),
     );
   }
 
@@ -5454,8 +5456,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProcessedMessageResult dco_decode_processed_message_result(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return ProcessedMessageResult(
       messageType: dco_decode_processed_message_type(arr[0]),
       senderIndex: dco_decode_opt_box_autoadd_u_32(arr[1]),
@@ -5464,6 +5466,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hasStagedCommit: dco_decode_bool(arr[4]),
       hasProposal: dco_decode_bool(arr[5]),
       proposalType: dco_decode_opt_box_autoadd_mls_proposal_type(arr[6]),
+      messageEpoch: dco_decode_opt_box_autoadd_u_64(arr[7]),
+      senderCredential: dco_decode_opt_list_prim_u_8_strict(arr[8]),
     );
   }
 
@@ -5509,16 +5513,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StagedProposalInfo dco_decode_staged_proposal_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return StagedProposalInfo(
       proposalType: dco_decode_mls_proposal_type(arr[0]),
       senderIndex: dco_decode_opt_box_autoadd_u_32(arr[1]),
       sender: dco_decode_mls_sender_info(arr[2]),
-      byReference: dco_decode_bool(arr[3]),
-      leaf: dco_decode_opt_box_autoadd_mls_leaf_node_info(arr[4]),
-      affectedMember: dco_decode_opt_box_autoadd_mls_member_info(arr[5]),
-      extensions: dco_decode_list_mls_extension(arr[6]),
+      senderMember: dco_decode_opt_box_autoadd_mls_member_info(arr[3]),
+      byReference: dco_decode_bool(arr[4]),
+      leaf: dco_decode_opt_box_autoadd_mls_leaf_node_info(arr[5]),
+      affectedMember: dco_decode_opt_box_autoadd_mls_member_info(arr[6]),
+      extensions: dco_decode_list_mls_extension(arr[7]),
     );
   }
 
@@ -6477,6 +6482,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_proposalInfo = sse_decode_opt_box_autoadd_staged_proposal_info(
       deserializer,
     );
+    var var_messageEpoch = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_senderCredential = sse_decode_opt_list_prim_u_8_strict(
+      deserializer,
+    );
     return ProcessedMessageInspectResult(
       messageType: var_messageType,
       senderIndex: var_senderIndex,
@@ -6486,6 +6495,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       proposalType: var_proposalType,
       sender: var_sender,
       proposalInfo: var_proposalInfo,
+      messageEpoch: var_messageEpoch,
+      senderCredential: var_senderCredential,
     );
   }
 
@@ -6505,6 +6516,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_proposalType = sse_decode_opt_box_autoadd_mls_proposal_type(
       deserializer,
     );
+    var var_messageEpoch = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_senderCredential = sse_decode_opt_list_prim_u_8_strict(
+      deserializer,
+    );
     return ProcessedMessageResult(
       messageType: var_messageType,
       senderIndex: var_senderIndex,
@@ -6513,6 +6528,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       hasStagedCommit: var_hasStagedCommit,
       hasProposal: var_hasProposal,
       proposalType: var_proposalType,
+      messageEpoch: var_messageEpoch,
+      senderCredential: var_senderCredential,
     );
   }
 
@@ -6579,6 +6596,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_proposalType = sse_decode_mls_proposal_type(deserializer);
     var var_senderIndex = sse_decode_opt_box_autoadd_u_32(deserializer);
     var var_sender = sse_decode_mls_sender_info(deserializer);
+    var var_senderMember = sse_decode_opt_box_autoadd_mls_member_info(
+      deserializer,
+    );
     var var_byReference = sse_decode_bool(deserializer);
     var var_leaf = sse_decode_opt_box_autoadd_mls_leaf_node_info(deserializer);
     var var_affectedMember = sse_decode_opt_box_autoadd_mls_member_info(
@@ -6589,6 +6609,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       proposalType: var_proposalType,
       senderIndex: var_senderIndex,
       sender: var_sender,
+      senderMember: var_senderMember,
       byReference: var_byReference,
       leaf: var_leaf,
       affectedMember: var_affectedMember,
@@ -7664,6 +7685,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.proposalInfo,
       serializer,
     );
+    sse_encode_opt_box_autoadd_u_64(self.messageEpoch, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.senderCredential, serializer);
   }
 
   @protected
@@ -7679,6 +7702,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self.hasStagedCommit, serializer);
     sse_encode_bool(self.hasProposal, serializer);
     sse_encode_opt_box_autoadd_mls_proposal_type(self.proposalType, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.messageEpoch, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.senderCredential, serializer);
   }
 
   @protected
@@ -7727,6 +7752,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_mls_proposal_type(self.proposalType, serializer);
     sse_encode_opt_box_autoadd_u_32(self.senderIndex, serializer);
     sse_encode_mls_sender_info(self.sender, serializer);
+    sse_encode_opt_box_autoadd_mls_member_info(self.senderMember, serializer);
     sse_encode_bool(self.byReference, serializer);
     sse_encode_opt_box_autoadd_mls_leaf_node_info(self.leaf, serializer);
     sse_encode_opt_box_autoadd_mls_member_info(self.affectedMember, serializer);
@@ -8381,6 +8407,18 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// to who it names. Verify each against the application's own source of
   /// trust before acting on it.
   ///
+  /// **An external commit can remove a member, and nothing checks which.**
+  /// A commit whose `sender.kind` is `newMemberCommit` comes from outside
+  /// the group — it is how a client joins, or rejoins, from a GroupInfo —
+  /// and it may carry Remove proposals. RFC 9420 §12.4.3.2 leaves it to the
+  /// application to check that each member it removes is one the joiner may
+  /// replace, and OpenMLS does not check it either. Compare
+  /// `stagedCommitInfo.removeCredentials` with
+  /// `stagedCommitInfo.committerCredential`: a rejoining client removes its
+  /// own earlier leaf and no other.
+  /// Without that check, whoever can obtain a GroupInfo that admits external
+  /// joins can remove any member of the group.
+  ///
   /// An application message inspected here is decrypted without being
   /// consumed: its key stays in storage and the same bytes can be processed
   /// (or inspected) again. A successful inspection advances no ratchet —
@@ -8426,6 +8464,14 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// engine cannot tell a later epoch of the stored group from another
   /// group under the same ID, which anyone can create: replace only from a
   /// GroupInfo whose source the application trusts to speak for that group.
+  ///
+  /// **The group is stored as joined in this call, before the delivery
+  /// service has accepted the commit.** If it does not — another commit took
+  /// the epoch — this engine holds a state the other members never reach.
+  /// Join again from a GroupInfo of the group's current epoch, with
+  /// `replaceStoredGroup: true`: the attempt that lost is now the group this
+  /// engine stores under that ID, so a plain retry is refused, a first join
+  /// included.
   Future<ExternalJoinResult> joinGroupExternalCommit({
     required MlsGroupConfig config,
     required List<int> groupInfoBytes,
@@ -8458,6 +8504,10 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// engine cannot tell a later epoch of the stored group from another group
   /// under the same ID: replace only from a GroupInfo whose source the
   /// application trusts to speak for that group.
+  ///
+  /// As there, the group is stored as joined before the delivery service has
+  /// accepted the commit: if it does not, join again from a GroupInfo of the
+  /// group's current epoch with `replaceStoredGroup: true`.
   Future<ExternalJoinResult> joinGroupExternalCommitV2({
     required MlsGroupConfig config,
     required List<int> groupInfoBytes,

@@ -273,7 +273,9 @@ pub struct MlsGroupContextInfo {
 pub struct StagedCommitInfo {
     /// TLS-serialized Credentials of members being added.
     pub add_credentials: Vec<Vec<u8>>,
-    /// Leaf indices of members being removed.
+    /// Leaf indices of members being removed, in the epoch the commit ends.
+    /// Once the commit is applied a member it adds may hold one of them:
+    /// tell who was removed by `removeCredentials`.
     pub remove_indices: Vec<u32>,
     /// Whether a self-update is included.
     pub has_update: bool,
@@ -325,10 +327,19 @@ pub struct StagedCommitInfo {
 pub struct StagedProposalInfo {
     pub proposal_type: MlsProposalType,
     /// The proposer's leaf index when a group member proposed it; `None` for
-    /// an external sender or a new member — `sender` tells those apart.
+    /// an external sender or a new member — `sender` tells those apart. It is
+    /// an index in the epoch the commit ends: once the commit is applied the
+    /// same leaf may hold another member, so tell the proposer by
+    /// `senderMember`.
     pub sender_index: Option<u32>,
     /// Who proposed it, external senders and new members included.
     pub sender: MlsSenderInfo,
+    /// The member that proposed it, as this client's own tree has it before
+    /// the change — its credential and signature key. `None` for an external
+    /// sender or a new member. Unlike `senderIndex`, it still names the
+    /// proposer after the commit is applied, when that leaf may have been
+    /// removed and given to another member.
+    pub sender_member: Option<MlsMemberInfo>,
     /// Whether the commit carries it by reference — a proposal sent earlier
     /// on its own — rather than inline.
     pub by_reference: bool,
@@ -363,7 +374,9 @@ pub enum MlsSenderKind {
 /// The sender of a message or a proposal, as MLS authenticated it.
 pub struct MlsSenderInfo {
     pub kind: MlsSenderKind,
-    /// The leaf index for `member`. For `external`, the position in the
+    /// The leaf index for `member`, in the epoch the message was sent in: for
+    /// the proposals of a commit, the epoch before the commit, after which
+    /// the same leaf may hold another member. For `external`, the position in the
     /// `ExternalSenders` extension of the group context the message was sent
     /// in, which OpenMLS verified it against — for the proposals of a commit,
     /// the context before the commit, not the list

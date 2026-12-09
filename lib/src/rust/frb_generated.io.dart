@@ -1483,6 +1483,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     wireObj.proposal_info = cst_encode_opt_box_autoadd_staged_proposal_info(
       apiObj.proposalInfo,
     );
+    wireObj.message_epoch = cst_encode_opt_box_autoadd_u_64(
+      apiObj.messageEpoch,
+    );
+    wireObj.sender_credential = cst_encode_opt_list_prim_u_8_strict(
+      apiObj.senderCredential,
+    );
   }
 
   @protected
@@ -1502,6 +1508,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     wireObj.has_proposal = cst_encode_bool(apiObj.hasProposal);
     wireObj.proposal_type = cst_encode_opt_box_autoadd_mls_proposal_type(
       apiObj.proposalType,
+    );
+    wireObj.message_epoch = cst_encode_opt_box_autoadd_u_64(
+      apiObj.messageEpoch,
+    );
+    wireObj.sender_credential = cst_encode_opt_list_prim_u_8_strict(
+      apiObj.senderCredential,
     );
   }
 
@@ -1553,6 +1565,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     wireObj.proposal_type = cst_encode_mls_proposal_type(apiObj.proposalType);
     wireObj.sender_index = cst_encode_opt_box_autoadd_u_32(apiObj.senderIndex);
     cst_api_fill_to_wire_mls_sender_info(apiObj.sender, wireObj.sender);
+    wireObj.sender_member = cst_encode_opt_box_autoadd_mls_member_info(
+      apiObj.senderMember,
+    );
     wireObj.by_reference = cst_encode_bool(apiObj.byReference);
     wireObj.leaf = cst_encode_opt_box_autoadd_mls_leaf_node_info(apiObj.leaf);
     wireObj.affected_member = cst_encode_opt_box_autoadd_mls_member_info(
@@ -6102,6 +6117,8 @@ final class wire_cst_staged_proposal_info extends ffi.Struct {
 
   external wire_cst_mls_sender_info sender;
 
+  external ffi.Pointer<wire_cst_mls_member_info> sender_member;
+
   @ffi.Bool()
   external bool by_reference;
 
@@ -6303,6 +6320,10 @@ final class wire_cst_processed_message_inspect_result extends ffi.Struct {
   external ffi.Pointer<wire_cst_mls_sender_info> sender;
 
   external ffi.Pointer<wire_cst_staged_proposal_info> proposal_info;
+
+  external ffi.Pointer<ffi.Uint64> message_epoch;
+
+  external ffi.Pointer<wire_cst_list_prim_u_8_strict> sender_credential;
 }
 
 final class wire_cst_processed_message_result extends ffi.Struct {
@@ -6323,6 +6344,10 @@ final class wire_cst_processed_message_result extends ffi.Struct {
   external bool has_proposal;
 
   external ffi.Pointer<ffi.Int32> proposal_type;
+
+  external ffi.Pointer<ffi.Uint64> message_epoch;
+
+  external ffi.Pointer<wire_cst_list_prim_u_8_strict> sender_credential;
 }
 
 final class wire_cst_proposal_result extends ffi.Struct {
