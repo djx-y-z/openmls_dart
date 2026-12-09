@@ -130,13 +130,7 @@ A paragraph that belongs to the section, not to the bullet.
       final result = stampFrbHighlight(changelog, '5.2.0');
       final lines = result.split('\n');
 
-<<<<<<< before updating
-      final frbIdx = lines.indexWhere(
-        (l) => l.contains('**openmls_frb v5.2.0**'),
-      );
-=======
       final frbIdx = lines.indexWhere((l) => l.contains('**$_frb v5.2.0**'));
->>>>>>> after updating
       final lastContinuationIdx = lines.indexWhere((l) => l.contains('effect'));
       expect(frbIdx, greaterThan(lastContinuationIdx));
 
