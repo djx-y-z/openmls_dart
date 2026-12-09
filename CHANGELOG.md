@@ -22,6 +22,14 @@
   the native targets it fills the buffer and then passes it through an
   inline-assembly optimization barrier; on WebAssembly, where there is no
   inline assembly, it writes volatile chunks.
+- **`serde` 1.0.230 replaces 1.0.229, which its authors withdrew** — `serde`
+  and `serde_core` are in every library and the WebAssembly module;
+  `serde_derive`, which moves with them, is used only to build. 1.0.229 was
+  yanked from crates.io on the day 1.0.230 came out, and a yanked version in
+  the lock file fails this project's dependency policy. No advisory covers
+  it. The release notes of 1.0.230 name two changes: a derive attribute no
+  longer placed on inherent impls, and `serde`'s `rust-version` brought in
+  line with `serde_derive`'s.
 
 #### Security
 
@@ -55,23 +63,74 @@
   `rust/deny.toml` until an OpenMLS release leaves it. See `SECURITY.md`,
   Known Limitations #19.
 
+#### Fixed
+
+- **A web build no longer prints "File modified during build. Build must be
+  rerun."** — the build hook declares `web/pkg/.wasm-version` as a dependency
+  and also wrote it on every run, which the hooks runner reads as a file
+  changed under it: a red line in a build that succeeds, and under
+  `flutter run` on newer Flutter versions the module laid out again at every
+  launch. The hook now writes nothing when `web/pkg/` already holds the same
+  files under the same marker, and a marker it does write takes the
+  modification time of the file its content came from (`hook/build.dart`).
+- **An isolate is counted in each native library it is given** — an
+  `Openmls.init()` that failed and was tried again with another `libraryPath`
+  loaded a second native image, which keeps a count of its own, while the
+  isolate stayed counted in the first alone. Where another flutter_rust_bridge
+  package had been initialized first in that isolate, a worker isolate that
+  exited could then take the count of the library in use to zero, and calls
+  from the main isolate were never answered. The count is now kept per
+  library (`lib/src/platform/platform_io.dart`).
+
 ### For Contributors
 
 #### Changed
 
-- **copier template adopted: v4.21.0 -> v4.22.0** — integration CI now filters
-  pull-request and main-push runs to changes the tests read, with the matching
-  guidance in `.github/rulesets/README.md`, `CLAUDE.md` and `CONTRIBUTING.md`.
-  `.github/actions/setup-example/action.yml` waits for the uploaded version to
-  appear in pub's package listing, and the Android integration workflow installs
-  its NDK and CMake before building. The example runner now ends runs that never
-  start a test and retries them; `Makefile` also clears Gradle's Flutter
-  intermediates so a retry reruns the build hook. `scripts/src/update_template.dart`
-  now supplies file patches to the adoption-entry generator, and the update tests
-  cover that input; `.github/workflows/check-template-updates.yml` reports gates
-  as not run when a conflicted `Makefile` cannot be read. `test-reusable.yml`
-  and `integration-reusable.yml` also change their apt handling, and the test job
-  now has a time limit, so mirror failures cannot occupy a runner indefinitely.
+- **Copier template v4.22.0 → v4.26.0** —
+  `make setup-repo-protections` now sets the approval of fork pull-request
+  workflows to every outside contributor and the default workflow token to
+  read-only, reads both back and warns on a mismatch;
+  `.github/rulesets/README.md` says why an outside contributor's workflow
+  code is read before it is approved. `.github/actions/setup-fvm/action.yml`
+  completes a newly installed Flutter SDK (`flutter precache --universal`),
+  so a job that resolves `flutter: sdk: flutter` no longer depends on which
+  job saved the cache entry. `test-reusable.yml` and `build-openmls.yml`
+  retry the NDK installation up to three times.
+
+  `check-openmls-updates.yml` runs `make rust-check` before it opens an
+  update pull request and labels a compile failure `compile-failed`; a new
+  `repair-on-red` job waits for Tests on the pushed commit, and
+  `repair-build.yml` orders the failed jobs' logs with the runner's own
+  platform first. The update workflow also starts `refresh-notices.yml`
+  after a failed Tests run on a Dependabot cargo branch.
+
+  `Makefile` pins cargo-deny (0.22.3) and refuses to run `make rust-deny`
+  with another version. `make rust-update` goes through
+  `scripts/update_lockfile.dart`, which unlocks up to three crates when
+  cargo reports a version conflict; it still moves no transitive crate on
+  its own. `make build` asks `cargo metadata` where cargo builds before it
+  stamps the build, and `make build-web` removes the stamp before wasm-pack
+  starts, so a build that stopped halfway leaves none. The scripts wrap the
+  CHANGELOG entries they insert at 80 columns, and the rendered scripts and
+  their tests are laid out as `dart format` lays them out, which is what
+  the one merge conflict of this adoption was (`release_frb_test.dart`).
+  `.github/agent-prompts/changelog-scope.md`, which the template does not
+  overwrite, now states that this package installs no logger.
+- **Copier template v4.21.0 → v4.22.0** — integration CI now filters
+  pull-request and main-push runs to changes the tests read, with the
+  matching guidance in `.github/rulesets/README.md`, `CLAUDE.md` and
+  `CONTRIBUTING.md`. `.github/actions/setup-example/action.yml` waits for
+  the uploaded version to appear in pub's package listing, and the Android
+  integration workflow installs its NDK and CMake before building. The
+  example runner now ends runs that never start a test and retries them;
+  `Makefile` also clears Gradle's Flutter intermediates so a retry reruns
+  the build hook. `scripts/src/update_template.dart` now supplies file
+  patches to the adoption-entry generator, and the update tests cover that
+  input; `.github/workflows/check-template-updates.yml` reports gates as not
+  run when a conflicted `Makefile` cannot be read. `test-reusable.yml` and
+  `integration-reusable.yml` also change their apt handling, and the test
+  job now has a time limit, so mirror failures cannot occupy a runner
+  indefinitely.
 
 ## [4.0.0] - 2026-11-12
 

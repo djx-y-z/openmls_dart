@@ -1,5 +1,6 @@
 /// What `setup_repo_protections.dart` sends to GitHub for the two release
-/// environments, kept free of I/O so the request bodies can be tested.
+/// environments and the repository's Actions settings, kept free of I/O so the
+/// request bodies can be tested.
 library;
 
 import 'dart:convert';
@@ -167,6 +168,77 @@ List<String> environmentMismatches(
   }
   return problems;
 }
+
+/// An Actions setting of the repository: sent whole with `PUT` to
+/// `repos/<slug>/actions/permissions/<path>` and read back with `GET` there.
+class ActionsSetting {
+  const ActionsSetting({
+    required this.path,
+    required this.body,
+    required this.summary,
+    required this.where,
+  });
+
+  /// The endpoint, under `repos/<slug>/actions/permissions/`.
+  final String path;
+
+  /// What is sent, and what the read-back must then hold.
+  final Map<String, Object?> body;
+
+  /// What the setting achieves, for messages.
+  final String summary;
+
+  /// Where to set it by hand when GitHub refuses the request.
+  final String where;
+}
+
+/// The Actions settings, applied on every run, `--no-environment` included.
+///
+/// - **Fork pull requests wait for approval from every outside contributor.**
+///   GitHub's default asks only for a first-time contributor's, so after one
+///   merged pull request the author's next ones run unasked. In a public
+///   repository such a run gets no secrets and a read-only token (a private
+///   one can be set to send it both), but it does run the fork's code — its
+///   own `Makefile`, build scripts and workflow files included — on this
+///   repository's runners, so somebody should have read the diff first.
+/// - **A workflow without `permissions:` gets a read-only token that cannot
+///   approve pull requests.** Every workflow rendered here declares its own,
+///   so this decides only what a new one starts with; an older repository can
+///   still default to a token that writes.
+const actionsSettings = <ActionsSetting>[
+  ActionsSetting(
+    path: 'fork-pr-contributor-approval',
+    body: {'approval_policy': 'all_external_contributors'},
+    summary:
+        'a fork pull request from any outside contributor waits for approval '
+        'before its workflows run',
+    where:
+        'Settings → Actions → General → "Approval for running fork pull '
+        'request workflows from contributors"',
+  ),
+  ActionsSetting(
+    path: 'workflow',
+    body: {
+      'default_workflow_permissions': 'read',
+      'can_approve_pull_request_reviews': false,
+    },
+    summary:
+        'a workflow without `permissions:` gets a read-only token that cannot '
+        'approve pull requests',
+    where: 'Settings → Actions → General → "Workflow permissions"',
+  ),
+];
+
+/// How [live], the read-back of [setting], differs from what it sends: one
+/// line per field, empty when it matches. A field GitHub leaves out differs.
+List<String> actionsSettingMismatches(
+  ActionsSetting setting,
+  Map<String, Object?> live,
+) => [
+  for (final MapEntry(:key, :value) in setting.body.entries)
+    if (live[key] != value)
+      '$key is ${jsonEncode(live[key])}, not ${jsonEncode(value)}',
+];
 
 /// The tag patterns a workflow's `on: push: tags:` list names, in order.
 ///

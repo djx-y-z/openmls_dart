@@ -915,7 +915,7 @@ semver 1.0.28
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T10], LICENSE-MIT [T144]
 
-serde 1.0.229
+serde 1.0.230
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T10], LICENSE-MIT [T144]
 
@@ -923,11 +923,11 @@ serde_bytes 0.11.19
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T10], LICENSE-MIT [T144]
 
-serde_core 1.0.229
+serde_core 1.0.230
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T10], LICENSE-MIT [T144]
 
-serde_derive 1.0.229
+serde_derive 1.0.230
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T10], LICENSE-MIT [T144]
 
@@ -2830,10 +2830,10 @@ Crates:
   rustc-hash@2.1.4
   rustversion@1.0.23
   semver@1.0.28
-  serde@1.0.229
+  serde@1.0.230
   serde_bytes@0.11.19
-  serde_core@1.0.229
-  serde_derive@1.0.229
+  serde_core@1.0.230
+  serde_derive@1.0.230
   serde_json@1.0.157
   syn@2.0.119
   syn@3.0.10
@@ -10666,10 +10666,10 @@ Crates:
   rustc-hash@2.1.4
   rustversion@1.0.23
   semver@1.0.28
-  serde@1.0.229
+  serde@1.0.230
   serde_bytes@0.11.19
-  serde_core@1.0.229
-  serde_derive@1.0.229
+  serde_core@1.0.230
+  serde_derive@1.0.230
   serde_json@1.0.157
   syn@2.0.119
   syn@3.0.10

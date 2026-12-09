@@ -1077,6 +1077,8 @@ final UpstreamSource upstreamSource = upstreamSourceFor(
   kind: upstreamSourceKind,
   repo: 'openmls/openmls',
   crates: const [
+    // One per line however short they are: this comment keeps `dart format`
+    // from joining them, which it would do for some answers and not others.
     'openmls',
     'openmls_rust_crypto',
     'openmls_basic_credential',

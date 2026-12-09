@@ -973,13 +973,16 @@ String insertContributorChangelogEntry({
   required String currentChangelog,
   required String entry,
 }) {
+  // Wrapped here, in code: rule 2 of the prompt asks for 80 columns, and an
+  // entry has come back one line per paragraph regardless. See [wrapListItem].
+  final item = wrapListItem(entry);
   final lines = currentChangelog.split('\n');
 
   final unreleasedIdx = lines.indexWhere(
     (l) => l.startsWith('## [Unreleased]'),
   );
   if (unreleasedIdx == -1) {
-    return _createUnreleasedWithEntry(lines, entry);
+    return _createUnreleasedWithEntry(lines, item);
   }
 
   // The Unreleased block runs to the next release heading, or to EOF.
@@ -1008,7 +1011,7 @@ String insertContributorChangelogEntry({
           '',
           '#### Changed',
           '',
-          entry,
+          item,
         ]))
         .join('\n');
   }
@@ -1037,7 +1040,7 @@ String insertContributorChangelogEntry({
     final at = _trimmedEnd(lines, contributorsEnd);
     return (List<String>.from(
       lines,
-    )..insertAll(at, ['', '#### Changed', '', entry])).join('\n');
+    )..insertAll(at, ['', '#### Changed', '', item])).join('\n');
   }
 
   // Insert at the top of the existing subsection, ahead of older entries,
@@ -1055,7 +1058,7 @@ String insertContributorChangelogEntry({
       _itemsSpaced(lines, at, contributorsEnd);
   return (List<String>.from(
     lines,
-  )..insertAll(at, [entry, if (spaced) ''])).join('\n');
+  )..insertAll(at, [item, if (spaced) ''])).join('\n');
 }
 
 /// Whether the items of the list that starts at [start] are set apart by

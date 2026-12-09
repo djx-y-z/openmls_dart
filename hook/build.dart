@@ -398,14 +398,23 @@ String? _readWasmVersionMarker(Directory webPkgDir) {
 /// Records which version provisioned `web/pkg/` so a later build can detect an
 /// upgrade and refresh. Best-effort: a write failure must not fail the build —
 /// without the marker the next build simply re-provisions.
-void _writeWasmVersionMarker(Directory webPkgDir, String version) {
+///
+/// The marker is given the modification time of [derivedFrom], the file its
+/// content was read from, when there is one; see [refreshWebPkg] for why.
+void _writeWasmVersionMarker(
+  Directory webPkgDir,
+  String version, {
+  File? derivedFrom,
+}) {
   try {
     if (!webPkgDir.existsSync()) {
       webPkgDir.createSync(recursive: true);
     }
-    File(
-      '${webPkgDir.path}/$_wasmVersionMarkerName',
-    ).writeAsStringSync('$version\n');
+    final marker = File('${webPkgDir.path}/$_wasmVersionMarkerName')
+      ..writeAsStringSync('$version\n');
+    if (derivedFrom != null) {
+      marker.setLastModifiedSync(derivedFrom.lastModifiedSync());
+    }
   } catch (_) {
     // Non-fatal.
   }
@@ -505,8 +514,12 @@ Future<void> _handleWebBuild(
     output.dependencies.add(lockUri);
     // ignore: avoid_print
     print('Using local WASM build from ${localWasmDir.path}');
-    await _copyWasmFilesToAppRoot(localWasmDir.uri, webPkgDir);
-    _writeWasmVersionMarker(webPkgDir, _localWasmMarker);
+    await refreshWebPkg(
+      localWasmDir.uri,
+      webPkgDir,
+      _localWasmMarker,
+      derivedFrom: File('${localWasmDir.path}/$localBuildStampName'),
+    );
     return;
   }
 
@@ -544,8 +557,90 @@ Future<void> _handleWebBuild(
 
   // Copy WASM files to web/pkg/ and record the version so the next build can
   // detect an upgrade and refresh instead of serving stale binaries.
-  await _copyWasmFilesToAppRoot(cacheDir, webPkgDir);
-  _writeWasmVersionMarker(webPkgDir, version);
+  await refreshWebPkg(
+    cacheDir,
+    webPkgDir,
+    version,
+    derivedFrom: File.fromUri(packageRoot.resolve('rust/Cargo.toml')),
+  );
+}
+
+/// Fills [webPkgDir] with [files] from [sourceDir], then records [marker]
+/// there: the version they came from, or the local build's sentinel.
+///
+/// The marker is a dependency the hook declares, so that a wiped web/pkg/ runs
+/// it again, and it is also a file the hook writes. hooks_runner takes a
+/// dependency modified after it started the hook for one that changed under
+/// it: it prints "File modified during build. Build must be rerun.", in red in
+/// the output of a build that succeeds, and holds the hook's result for stale.
+/// Dart 3.10 reads a modification time to the second, so there that was every
+/// run of the hook that outlasted the second it started in: a download always,
+/// the copy of a local build now and then. Dart 3.14 reads it to the
+/// millisecond, and there it was every run that wrote the marker. Two things
+/// here keep the hook's own writing from reading as that:
+///
+/// - Nothing is written when [webPkgDir] holds exactly this already (see
+///   [webPkgHolds]). A local build was laid out again on every run of the
+///   hook, its marker being a sentinel that names no version. Where
+///   hooks_runner is asked on every launch, as under `flutter run` from
+///   Flutter 3.44, a run reported that way was therefore followed by another
+///   on the next launch, and that one could be reported in its turn.
+/// - The marker takes the modification time of [derivedFrom], the file its
+///   content was read from: the crate manifest for a version, the local
+///   build's stamp for the sentinel. Both are dependencies in their own right,
+///   so a marker as old as its source is reported exactly when the source is.
+///   Without it the build that lays web/pkg/ out printed that line, once for
+///   every install and every upgrade.
+///
+/// The old marker goes first. A marker naming this version is what lets the
+/// next build skip all of this, and one left in place while the files are
+/// replaced would vouch for a copy an interruption cut short. Public for its
+/// tests.
+Future<void> refreshWebPkg(
+  Uri sourceDir,
+  Directory webPkgDir,
+  String marker, {
+  List<String> files = _wasmFiles,
+  File? derivedFrom,
+}) async {
+  if (webPkgHolds(sourceDir, webPkgDir, marker, files: files)) return;
+  final old = File('${webPkgDir.path}/$_wasmVersionMarkerName');
+  if (old.existsSync()) old.deleteSync();
+  await _copyWasmFilesToAppRoot(sourceDir, webPkgDir, files);
+  _writeWasmVersionMarker(webPkgDir, marker, derivedFrom: derivedFrom);
+}
+
+/// Whether [webPkgDir] holds every one of [files] byte for byte as [sourceDir]
+/// has it, under [marker].
+///
+/// Bytes, not names or times: the local build's marker is the same sentinel
+/// after every rebuild, so only the files themselves say whether the copy is
+/// the build that is there now. A file that cannot be read counts as a
+/// difference, which costs one more copy. Public for its tests.
+bool webPkgHolds(
+  Uri sourceDir,
+  Directory webPkgDir,
+  String marker, {
+  List<String> files = _wasmFiles,
+}) {
+  if (_readWasmVersionMarker(webPkgDir) != marker) return false;
+  try {
+    for (final name in files) {
+      final source = File.fromUri(sourceDir.resolve(name));
+      final copy = File('${webPkgDir.path}/$name');
+      if (!source.existsSync() || !copy.existsSync()) return false;
+      if (source.lengthSync() != copy.lengthSync()) return false;
+      final sourceBytes = source.readAsBytesSync();
+      final copyBytes = copy.readAsBytesSync();
+      if (sourceBytes.length != copyBytes.length) return false;
+      for (var i = 0; i < sourceBytes.length; i++) {
+        if (sourceBytes[i] != copyBytes[i]) return false;
+      }
+    }
+  } on FileSystemException {
+    return false;
+  }
+  return true;
 }
 
 /// The files of a local WASM build that exist now, for the hook to declare as
@@ -579,6 +674,7 @@ Future<void> provisionWasmCache({
   required String archiveFileName,
   required Future<String> Function() expectedChecksum,
   List<String> files = _wasmFiles,
+  List<Duration> delays = downloadRetryDelays,
 }) async {
   bool present(String file) =>
       File.fromUri(cacheDir.resolve(file)).existsSync();
@@ -590,6 +686,7 @@ Future<void> provisionWasmCache({
     archiveFileName,
     files.first,
     expectedChecksum: await expectedChecksum(),
+    delays: delays,
   );
   for (final file in files) {
     if (!present(file)) {
@@ -654,7 +751,11 @@ bool _pubspecDependsOnPackage(File pubspec) {
 }
 
 /// Copies WASM files from cache to the app's web/pkg/ directory.
-Future<void> _copyWasmFilesToAppRoot(Uri cacheDir, Directory webPkgDir) async {
+Future<void> _copyWasmFilesToAppRoot(
+  Uri cacheDir,
+  Directory webPkgDir,
+  List<String> files,
+) async {
   // Create web/pkg/ directory if it doesn't exist
   if (!webPkgDir.existsSync()) {
     await webPkgDir.create(recursive: true);
@@ -664,7 +765,7 @@ Future<void> _copyWasmFilesToAppRoot(Uri cacheDir, Directory webPkgDir) async {
   // point after deciding web/pkg/ needs (re)provisioning, so an mtime-based
   // skip here would wrongly keep a stale copy — e.g. on a version downgrade
   // where the fresh source is older than the leftover destination.
-  for (final fileName in _wasmFiles) {
+  for (final fileName in files) {
     final sourceFile = File.fromUri(cacheDir.resolve(fileName));
     final destFile = File('${webPkgDir.path}/$fileName');
 
@@ -897,23 +998,26 @@ Future<void> _downloadAndExtract(
   String archiveFileName,
   String libFileName, {
   required String expectedChecksum,
+  List<Duration> delays = downloadRetryDelays,
 }) async {
   final outDir = Directory.fromUri(outputDir);
   await outDir.create(recursive: true);
 
+  // The completeness marker goes first, before anything in the entry is
+  // replaced. An entry that had it and lost a file is downloaded again, and an
+  // interruption from here on would otherwise leave a cut-short file under a
+  // marker that vouches for it: the next build would take it as it is.
+  _unmarkCacheComplete(outputDir);
+
   final archiveFile = File('${outDir.path}/$archiveFileName');
 
   // Download with retry
-  await downloadWithRetry(url, archiveFile);
+  await downloadWithRetry(url, archiveFile, delays: delays);
 
   await _verifyChecksum(archiveFile, expectedChecksum, archiveFileName);
 
-  // Extract based on format
-  if (url.endsWith('.zip')) {
-    await _extractZip(archiveFile, outDir);
-  } else {
-    await _extractTarGz(archiveFile, outDir);
-  }
+  // Every release archive is a .tar.gz, Windows' included.
+  await _extractTarGz(archiveFile, outDir);
 
   // Clean up archive
   if (archiveFile.existsSync()) {
@@ -951,11 +1055,21 @@ void _markCacheComplete(Uri cacheDir) {
   }
 }
 
+/// Takes the completeness marker off [cacheDir] before its files are
+/// replaced. Unlike writing it, this does not fail quietly: a marker left in
+/// place would vouch for whatever an interrupted download leaves behind.
+void _unmarkCacheComplete(Uri cacheDir) {
+  final marker = File.fromUri(cacheDir.resolve(_cacheCompleteMarker));
+  if (marker.existsSync()) marker.deleteSync();
+}
+
 /// How long the hook pauses before each retry of a download, in order: it
 /// tries once, then once after each of these, with a minute of pauses in all.
 /// A runner's DNS has been seen failing for longer than the six seconds three
-/// tries used to span. Only a network failure and a 5xx or 429 answer are
-/// retried; a 404, any other answer, and a failure to write the file are not.
+/// tries used to span. Only a network failure, a server that stopped sending
+/// ([downloadStallTimeout]) and a 5xx or 429 answer are retried; a 404, any
+/// other answer, a certificate this machine does not trust and a failure to
+/// write the file are not.
 const downloadRetryDelays = [
   Duration(seconds: 2),
   Duration(seconds: 4),
@@ -967,6 +1081,39 @@ const downloadRetryDelays = [
 /// How long one attempt waits to connect. Without it the operating system's own
 /// limit applies, over a minute on macOS and two on Linux, for each attempt.
 const _connectionTimeout = Duration(seconds: 20);
+
+/// How long one attempt waits for the server's answer once connected, and then
+/// for each piece of the file. The connection timeout above covers the connect
+/// alone: a server that accepted the connection and then sent nothing, or
+/// stopped halfway through the file, held the build until someone killed it.
+/// A stall is tried again like any network failure, so with every attempt
+/// stalling the build now gives up after some minutes rather than never.
+const downloadStallTimeout = Duration(seconds: 60);
+
+/// Whether [error] says the server's TLS certificate is not one this machine
+/// trusts. Dart 3.10.3 reports it as a `HandshakeException` whose OS error
+/// reads `CERTIFICATE_VERIFY_FAILED` (measured against a self-signed server).
+/// Another try meets the same certificate, so it is not retried. Pure;
+/// exposed for testing.
+bool isCertificateFailure(Object error) =>
+    error is HandshakeException &&
+    error.toString().contains('CERTIFICATE_VERIFY_FAILED');
+
+/// Reads the rest of [response], whose status has already decided what comes
+/// next, and gives up on it after a [stall]: a server that sends a 503's
+/// headers and then nothing would otherwise hold the build here, as it did
+/// before every read had a limit. Whatever the body does is ignored.
+Future<void> _discard(HttpClientResponse response, Duration stall) =>
+    response.timeout(stall).drain<void>().catchError((Object _) {});
+
+/// What to tell a user whose machine does not trust the certificate [url]'s
+/// host showed, [error].
+String _certificateAdvice(String url, Object error) =>
+    'The certificate ${Uri.parse(url).host} showed is not one this machine '
+    'trusts: $error\nSomething between this machine and GitHub may be '
+    'answering in its place with a certificate of its own, such as a proxy, or '
+    "this machine's certificate store or clock may be wrong. Another try would "
+    'meet the same certificate, so the build stops here.';
 
 /// What [delays] add up to, for the message when every attempt failed.
 String _retriesSpent(List<Duration> delays) {
@@ -982,25 +1129,33 @@ const _networkAdvice =
 
 /// Downloads [url] to [outputFile], trying again after each of [delays].
 ///
-/// Public for its tests, which pass no delays.
+/// Public for its tests, which pass no delays and a short [stall].
 Future<void> downloadWithRetry(
   String url,
   File outputFile, {
   List<Duration> delays = downloadRetryDelays,
+  Duration stall = downloadStallTimeout,
 }) async {
   final client = HttpClient()..connectionTimeout = _connectionTimeout;
-  Exception? lastError;
+  Object? lastError;
   final attempts = delays.length + 1;
 
   try {
     for (var attempt = 1; attempt <= attempts; attempt++) {
       try {
         final request = await client.getUrl(Uri.parse(url));
-        final response = await request.close();
+        final response = await request.close().timeout(stall);
 
         if (response.statusCode == 200) {
           final sink = outputFile.openWrite();
-          await response.pipe(sink);
+          try {
+            await response.timeout(stall).pipe(sink);
+          } catch (_) {
+            // `pipe` closes the file only when the body ends. Closed here too,
+            // before the next attempt opens it again.
+            await sink.close().catchError((Object _) {});
+            rethrow;
+          }
           return;
         } else if (response.statusCode == 404) {
           throw HookException(
@@ -1011,7 +1166,7 @@ Future<void> downloadWithRetry(
           // Transient server-side/rate-limit response — let the retry loop
           // below handle it (plain Exception is caught and retried; a
           // HookException would be rethrown immediately and skip the retries).
-          await response.drain<void>();
+          await _discard(response, stall);
           throw Exception('Transient HTTP ${response.statusCode} from $url');
         } else {
           throw HookException(
@@ -1024,14 +1179,19 @@ Future<void> downloadWithRetry(
         // This machine's, not the network's: another try cannot help.
         throw HookException('Could not write ${outputFile.path}: $e');
       } catch (e) {
-        lastError = e is Exception ? e : Exception(e.toString());
+        if (isCertificateFailure(e)) {
+          throw HookException(_certificateAdvice(url, e));
+        }
+        lastError = e;
         if (attempt < attempts) {
           await Future<void>.delayed(delays[attempt - 1]);
         }
       }
     }
   } finally {
-    client.close();
+    // `force`: a connection a stalled server still holds would otherwise keep
+    // the hook's process alive after the download was given up on.
+    client.close(force: true);
   }
 
   throw HookException(
@@ -1053,34 +1213,6 @@ Future<void> _extractTarGz(File archive, Directory outDir) async {
   }
 }
 
-/// Extracts a zip archive.
-Future<void> _extractZip(File archive, Directory outDir) async {
-  ProcessResult result;
-
-  if (Platform.isWindows) {
-    result = await Process.run('powershell', [
-      '-Command',
-      'Expand-Archive',
-      '-Path',
-      archive.path,
-      '-DestinationPath',
-      outDir.path,
-      '-Force',
-    ]);
-  } else {
-    result = await Process.run('unzip', [
-      '-o',
-      archive.path,
-      '-d',
-      outDir.path,
-    ]);
-  }
-
-  if (result.exitCode != 0) {
-    throw HookException('Failed to extract zip archive: ${result.stderr}');
-  }
-}
-
 /// Resolves the expected SHA256 for [archiveFileName] from the release's
 /// checksums file.
 ///
@@ -1089,16 +1221,17 @@ Future<void> _extractZip(File archive, Directory outDir) async {
 /// used. There is no override. The hook downloads only the release of its own
 /// crate version, and every such release publishes the file.
 ///
-/// Public for its tests, which pass no [delays].
+/// Public for its tests, which pass no [delays] and a short [stall].
 Future<String> resolveExpectedChecksum(
   String baseUrl,
   String version,
   String archiveFileName, {
   List<Duration> delays = downloadRetryDelays,
+  Duration stall = downloadStallTimeout,
 }) async {
   Map<String, String> checksums;
   try {
-    checksums = await _downloadChecksums(baseUrl, version, delays);
+    checksums = await _downloadChecksums(baseUrl, version, delays, stall);
   } catch (e) {
     throw HookException(
       'Refusing to use an unverified native library: could not download the '
@@ -1129,6 +1262,7 @@ Future<Map<String, String>> _downloadChecksums(
   String baseUrl,
   String version,
   List<Duration> delays,
+  Duration stall,
 ) async {
   final checksumsUrl = '$baseUrl/$_crateName-$version-checksums.sha256';
   final client = HttpClient()..connectionTimeout = _connectionTimeout;
@@ -1139,10 +1273,11 @@ Future<Map<String, String>> _downloadChecksums(
     for (var attempt = 1; attempt <= attempts; attempt++) {
       try {
         final request = await client.getUrl(Uri.parse(checksumsUrl));
-        final response = await request.close();
+        final response = await request.close().timeout(stall);
 
         if (response.statusCode == 200) {
           final content = await response
+              .timeout(stall)
               .transform(systemEncoding.decoder)
               .join();
           final checksums = _parseChecksums(content);
@@ -1158,7 +1293,7 @@ Future<Map<String, String>> _downloadChecksums(
           return checksums;
         }
 
-        await response.drain<void>();
+        await _discard(response, stall);
         // 5xx/429 are transient — fall through to retry. Other codes (404, 4xx)
         // are permanent, so fail fast without burning retries.
         if (response.statusCode < 500 && response.statusCode != 429) {
@@ -1171,6 +1306,9 @@ Future<Map<String, String>> _downloadChecksums(
       } on HookException {
         rethrow;
       } catch (e) {
+        if (isCertificateFailure(e)) {
+          throw HookException(_certificateAdvice(checksumsUrl, e));
+        }
         lastError = e;
       }
 
@@ -1179,7 +1317,8 @@ Future<Map<String, String>> _downloadChecksums(
       }
     }
   } finally {
-    client.close();
+    // `force`, for the reason [downloadWithRetry] gives.
+    client.close(force: true);
   }
 
   throw HookException(

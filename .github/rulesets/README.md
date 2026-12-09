@@ -9,9 +9,9 @@ make setup-repo-protections
 ```
 
 which reads every `*.json` here, creates it on GitHub (idempotent by ruleset
-name — existing ones are skipped unless `--update`), and configures the two
-release environments, `native-build` and `pub.dev` (*The release
-environments* below).
+name — existing ones are skipped unless `--update`), sets two Actions settings
+(*Actions settings* below) and configures the two release environments,
+`native-build` and `pub.dev` (*The release environments* below).
 
 Rulesets and environments live **on GitHub**, not in a repo file — GitHub does
 not apply this directory automatically. `make setup-repo-protections` (or the
@@ -353,6 +353,33 @@ gh api --method DELETE repos/djx-y-z/openmls_dart/rulesets/<ID>   # roll back on
 
 Prefer a dry run? Set `"enforcement": "evaluate"` in a JSON file, apply, watch the
 ruleset "insights", then flip back to `"active"` and re-run with `--update`.
+
+## Actions settings
+
+`make setup-repo-protections` also sets two of the repository's Actions
+settings, on every run, `--no-environment` included
+(`scripts/src/repo_protections.dart` holds both requests):
+
+| Setting | Value |
+|---|---|
+| Approval for running fork pull request workflows | every outside contributor |
+| Default `GITHUB_TOKEN` permissions | read; cannot approve pull requests |
+
+- **Every outside contributor waits.** GitHub's default asks only a
+  first-time contributor, so once one pull request of an author has been
+  merged, their next ones run unasked. In a public repository a run from a
+  fork gets no secrets and a read-only token (a private repository can be set
+  to send it both), but it runs the fork's code — its `Makefile`, build
+  scripts and workflow files included — on this repository's runners. Read the
+  diff, `.github/` and the build files first of all, before approving the run.
+- **Read-only by default.** Every workflow here declares its own
+  `permissions:`, so this decides only what a new one starts with; an older
+  repository can still default to a token that writes.
+
+The script reads each back after writing it and warns about whatever still
+differs, and `--dry-run` shows both with the exact requests. GitHub can refuse
+them — an organization's policy can fix them for its repositories — and the
+script then warns and goes on: set them at Settings → Actions → General.
 
 ## The release environments (approval gates)
 

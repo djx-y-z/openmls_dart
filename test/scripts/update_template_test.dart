@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../scripts/src/common.dart';
 import '../../scripts/src/update_template.dart';
 
 /// A CHANGELOG shaped like this project's: an `[Unreleased]` section split by
@@ -98,6 +99,19 @@ void main() {
 
   group('insertContributorChangelogEntry', () {
     const entry = '- **new template entry** — what changed.';
+
+    test('writes a long entry wrapped at 80 columns', () {
+      final long =
+          '- **copier template adopted: v1.0.0 → v1.1.0** — '
+          '${'the template now does one thing and then another thing, ' * 5}';
+      final result = insertContributorChangelogEntry(
+        currentChangelog: changelog(unreleasedBody: ''),
+        entry: long,
+      );
+      final wrapped = wrapListItem(long);
+      expect(wrapped.split('\n').length, greaterThan(1));
+      expect(result, contains(wrapped));
+    });
 
     test('inserts at the top of an existing For Contributors → Changed', () {
       final result = insertContributorChangelogEntry(

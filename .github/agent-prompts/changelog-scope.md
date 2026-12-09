@@ -79,6 +79,12 @@ prefer concrete names over categories: a model can check "does this change touch
     added, removed or renamed upstream is visible here even when nothing else
     changes, because it is named in this package's own API.
 
+- Logging: this package installs no logger — there is no `#[frb(init)]`
+  function, no `log::set_logger` and no `tracing` subscriber in `rust/src/`,
+  and the crate's own code makes no `log::` call — so what upstream writes
+  through `log` or `tracing` is written nowhere. A change to what upstream
+  logs changes nothing a user of this package can observe.
+
 ## Not bound or exposed
 
 Treat any change here as INVISIBLE to this package's users, and never present it

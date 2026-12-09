@@ -2,9 +2,15 @@ import 'package:test/test.dart';
 
 import '../../scripts/src/release_frb.dart';
 
+/// Through constants, so that no line's length depends on these names and
+/// `dart format` lays this file out the same in every project. The
+/// changelogs below are multi-line strings, which it never reflows.
+const _frb = 'openmls_frb';
+const _lib = 'openmls';
+
 void main() {
   group('stampFrbHighlight', () {
-    test('replaces an existing openmls_frb highlight in place', () {
+    test('replaces an existing $_frb highlight in place', () {
       const changelog = '''
 ## [Unreleased]
 
@@ -22,10 +28,10 @@ void main() {
 ## [6.0.0] - 2026-07-14
 ''';
       final result = stampFrbHighlight(changelog, '5.2.0');
-      expect(result, contains('**openmls_frb v5.2.0** — Rust FFI bindings'));
-      expect(result, isNot(contains('openmls_frb v5.1.0')));
+      expect(result, contains('**$_frb v5.2.0** — Rust FFI bindings'));
+      expect(result, isNot(contains('$_frb v5.1.0')));
       // The openmls highlight is untouched.
-      expect(result, contains('**openmls v0.97.3**'));
+      expect(result, contains('**$_lib v0.97.3**'));
     });
 
     test('replaces a wrapped frb highlight whole', () {
@@ -124,9 +130,7 @@ A paragraph that belongs to the section, not to the bullet.
       final result = stampFrbHighlight(changelog, '5.2.0');
       final lines = result.split('\n');
 
-      final frbIdx = lines.indexWhere(
-        (l) => l.contains('**openmls_frb v5.2.0**'),
-      );
+      final frbIdx = lines.indexWhere((l) => l.contains('**$_frb v5.2.0**'));
       final lastContinuationIdx = lines.indexWhere((l) => l.contains('effect'));
       expect(frbIdx, greaterThan(lastContinuationIdx));
 
@@ -134,7 +138,7 @@ A paragraph that belongs to the section, not to the bullet.
       expect(
         result,
         contains(
-          '- **openmls v0.97.5** — upstream bump. One change does land in a surface this\n'
+          '- **$_lib v0.97.5** — upstream bump. One change does land in a surface this\n'
           '  package exposes, and it is an internal API migration with no behavioural\n'
           '  effect\n',
         ),
@@ -163,15 +167,15 @@ A paragraph that belongs to the section, not to the bullet.
 ## [6.0.0] - 2026-07-14
 ''';
       final result = stampFrbHighlight(changelog, '5.2.0');
-      expect(result, contains('**openmls_frb v5.2.0** — Rust FFI bindings'));
-      expect(result, isNot(contains('openmls_frb v5.1.0')));
+      expect(result, contains('**$_frb v5.2.0** — Rust FFI bindings'));
+      expect(result, isNot(contains('$_frb v5.1.0')));
       expect(
         result,
         contains(
-          '- **openmls v0.97.5** — upstream bump. One change does land in a surface this\n'
+          '- **$_lib v0.97.5** — upstream bump. One change does land in a surface this\n'
           '  package exposes, and it is an internal API migration with no behavioural\n'
           '  effect\n'
-          '- **openmls_frb v5.2.0** — Rust FFI bindings\n',
+          '- **$_frb v5.2.0** — Rust FFI bindings\n',
         ),
       );
     });
@@ -195,16 +199,14 @@ A paragraph that belongs to the section, not to the bullet.
       final result = stampFrbHighlight(changelog, '5.2.0');
       final lines = result.split('\n');
       final nativeIdx = lines.indexWhere(
-        (l) => l.contains('**openmls v0.97.4**'),
+        (l) => l.contains('**$_lib v0.97.4**'),
       );
-      final frbIdx = lines.indexWhere(
-        (l) => l.contains('**openmls_frb v5.2.0**'),
-      );
+      final frbIdx = lines.indexWhere((l) => l.contains('**$_frb v5.2.0**'));
       expect(nativeIdx, greaterThanOrEqualTo(0));
       expect(
         frbIdx,
         equals(nativeIdx + 1),
-        reason: 'frb line should follow the openmls highlight',
+        reason: 'frb line should follow the $_lib highlight',
       );
       // Did not leak into the released section.
       final releasedIdx = lines.indexWhere((l) => l.startsWith('## [6.0.0]'));
@@ -224,7 +226,7 @@ A paragraph that belongs to the section, not to the bullet.
       final result = stampFrbHighlight(changelog, '5.2.0');
       expect(result, contains('## [Unreleased]'));
       expect(result, contains('#### ✨ Highlights'));
-      expect(result, contains('**openmls_frb v5.2.0** — Rust FFI bindings'));
+      expect(result, contains('**$_frb v5.2.0** — Rust FFI bindings'));
       // Unreleased must come before the first released version.
       final lines = result.split('\n');
       expect(
@@ -247,7 +249,7 @@ A paragraph that belongs to the section, not to the bullet.
 ''';
       final once = stampFrbHighlight(changelog, '5.2.0');
       final twice = stampFrbHighlight(once, '5.2.0');
-      final count = '**openmls_frb v5.2.0**'.allMatches(twice).length;
+      final count = '**$_frb v5.2.0**'.allMatches(twice).length;
       expect(count, equals(1), reason: 'must not accumulate duplicate lines');
     });
 
@@ -281,7 +283,7 @@ A paragraph that belongs to the section, not to the bullet.
       expect(unreleasedIdx, lessThan(forUsersIdx));
       expect(forUsersIdx, lessThan(highlightsIdx));
       expect(highlightsIdx, lessThan(releasedIdx));
-      expect(result, contains('**openmls_frb v5.3.0** — Rust FFI bindings'));
+      expect(result, contains('**$_frb v5.3.0** — Rust FFI bindings'));
     });
   });
 
@@ -302,8 +304,8 @@ version = "5.1.0"
 ''';
 
     test('bumps only the named crate stanza, not a coincidental match', () {
-      final result = bumpCargoLockVersion(lock, 'openmls_frb', '5.2.0');
-      expect(result, contains('name = "openmls_frb"\nversion = "5.2.0"'));
+      final result = bumpCargoLockVersion(lock, _frb, '5.2.0');
+      expect(result, contains('name = "$_frb"\nversion = "5.2.0"'));
       // A different package that happens to share the old version is untouched.
       expect(result, contains('name = "other_crate"\nversion = "5.1.0"'));
     });

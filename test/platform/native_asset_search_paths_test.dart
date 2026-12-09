@@ -14,12 +14,16 @@ String hostAssetDir() {
   throw UnsupportedError('unexpected test host: ${Platform.operatingSystem}');
 }
 
+/// Through a constant, so that no line's length depends on the crate name and
+/// `dart format` lays this file out the same in every project.
+const _library = 'libopenmls_frb.so';
+
 void main() {
   group('nativeAssetSearchPaths', () {
     test('probes the directory `flutter test` installs the library into', () {
       expect(
-        nativeAssetSearchPaths('libopenmls_frb.so'),
-        contains('build/native_assets/${hostAssetDir()}/libopenmls_frb.so'),
+        nativeAssetSearchPaths(_library),
+        contains('build/native_assets/${hostAssetDir()}/$_library'),
         reason:
             '`flutter test` installs the registered CodeAsset under '
             'build/native_assets/<os>/ and never creates .dart_tool/lib/. '

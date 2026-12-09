@@ -123,16 +123,25 @@ ExternalLibrary openLibraryFromPath(String path) {
 /// time. That is harmless: each count is undone by its own finalizer when the
 /// isolate shuts down.
 ///
+/// The isolate is counted once in each native library it is given, not once
+/// altogether. An `init` that failed after this call and is tried again with
+/// another library path loads another native image, which keeps a count of
+/// its own; remembering only that the isolate had been counted somewhere left
+/// it out of the library the second attempt went on to use. The address of the
+/// library's counting function tells the images apart: it is the function that
+/// owns the count, so the same library opened twice is still counted once.
+///
 /// `frb_create_shutdown_callback` is flutter_rust_bridge's internal symbol, not
 /// its API. A release that renames it makes the lookup, and so `init`, fail
 /// loudly rather than hang; this goes once flutter_rust_bridge counts an
 /// isolate in every library it initializes.
 void countIsolateInLibrary(ExternalLibrary library) {
-  _isolateCount ??= _IsolateCount(
-    library.ffiDynamicLibrary.lookupFunction<
-      Pointer<NativeFinalizerFunction> Function(),
-      Pointer<NativeFinalizerFunction> Function()
-    >('frb_create_shutdown_callback')(),
+  final create = library.ffiDynamicLibrary
+      .lookup<NativeFunction<Pointer<NativeFinalizerFunction> Function()>>(
+        'frb_create_shutdown_callback',
+      );
+  _isolateCounts[create.address] ??= _IsolateCount(
+    create.asFunction<Pointer<NativeFinalizerFunction> Function()>()(),
   );
 }
 
@@ -141,8 +150,10 @@ void countIsolateInLibrary(ExternalLibrary library) {
 Future<void> ensureWasmModuleServed(String moduleRoot) async {}
 // coverage:ignore-end
 
-/// This isolate's entry in the library's count; see [countIsolateInLibrary].
-_IsolateCount? _isolateCount;
+/// This isolate's entry in the count of each native library it was counted in,
+/// by the address of that library's counting function; see
+/// [countIsolateInLibrary].
+final _isolateCounts = <int, _IsolateCount>{};
 
 /// Keeps the isolate counted for as long as it lives: the native finalizer
 /// undoes the count when the isolate shuts down, as flutter_rust_bridge's own

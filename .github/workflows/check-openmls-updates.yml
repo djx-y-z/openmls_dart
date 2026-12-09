@@ -46,6 +46,12 @@ jobs:
     # token; the default GITHUB_TOKEN needs no write access here.
     permissions:
       contents: read
+    # What `repair-on-red` waits on: the branch and the commit this run pushed.
+    outputs:
+      pr_branch: ${{ steps.cpr.outputs.pull-request-branch }}
+      pr_head: ${{ steps.cpr.outputs.pull-request-head-sha }}
+      pr_operation: ${{ steps.cpr.outputs.pull-request-operation }}
+      compile: ${{ steps.compile.outputs.success }}
 
     steps:
       - name: Generate GitHub App Token
@@ -293,6 +299,29 @@ jobs:
             echo "::warning::FRB codegen failed. openmls API may have changed."
           fi
 
+      # Does the crate build against the new version? The pull request's own
+      # Tests run answers that too, but only after the pull request is open:
+      # this answer goes into its labels and body, where the supersede step
+      # below and a reviewer read it, and the build repair is handed the
+      # branch as soon as Tests confirms it (`repair-on-red`). Only after a
+      # codegen that completed: with stale bindings, a failure here says
+      # nothing the `codegen-failed` label does not already say; and only over
+      # a lock file the update step settled, since `cargo check` would
+      # otherwise resolve one itself and the pull request would carry a lock
+      # nothing regenerated the notices for.
+      - name: Check that the crate compiles
+        id: compile
+        if: steps.check.outputs.needs_update == 'true' && steps.existing.outputs.skip != 'true' && steps.cargo-lock.outputs.success == 'true' && steps.codegen.outputs.success == 'true'
+        env:
+          LATEST_VERSION: ${{ steps.check.outputs.latest_version }}
+        run: |
+          if make rust-check; then
+            echo "success=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "success=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::The crate does not compile against openmls ${LATEST_VERSION}."
+          fi
+
       # Runs AFTER codegen on purpose. The entry states whether the FFI
       # surface moved, and that has to be a result rather than a guess:
       # while this step ran first, the model had no codegen output and
@@ -346,8 +375,9 @@ jobs:
           fi
 
       - name: Create Pull Request
+        id: cpr
         if: steps.check.outputs.needs_update == 'true' && steps.existing.outputs.skip != 'true'
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        uses: peter-evans/create-pull-request@15733dbdfeedb4f7fdb73d13c6f5ac83b710fab8 # v8.1.2
         with:
           token: ${{ steps.app-token.outputs.token }}
           sign-commits: true
@@ -374,6 +404,8 @@ jobs:
             ${{ steps.msrv.outputs.success == 'false' && '> **Warning**: The minimum Rust version could not be checked against the new graph. Run `make check-msrv`.' || '' }}
 
             ${{ steps.codegen.outputs.success == 'false' && '> **Error**: FRB codegen failed. openmls API may have changed. Manual intervention required.' || '' }}
+
+            ${{ steps.compile.outputs.success == 'false' && '> **Error**: The crate does not compile against this version (`make rust-check`). The build repair is handed this pull request once its Tests run confirms the failure.' || '' }}
 
             ${{ steps.changelog.outputs.success == 'false' && '> **Warning**: AI changelog update failed. Please update CHANGELOG.md manually.' || '' }}
 
@@ -440,6 +472,7 @@ jobs:
             ${{ steps.cargo-toml.outputs.success == 'false' && 'cargo-toml-failed' || '' }}
             ${{ steps.cargo-lock.outputs.success == 'false' && 'cargo-lock-failed' || '' }}
             ${{ steps.codegen.outputs.success == 'false' && 'codegen-failed' || '' }}
+            ${{ steps.compile.outputs.success == 'false' && 'compile-failed' || '' }}
             ${{ steps.changelog.outputs.success == 'false' && 'changelog-needed' || '' }}
 
       # Close the update pull requests this run supersedes.
@@ -461,7 +494,8 @@ jobs:
       # earlier one did. It runs only while that pull request is open, so an
       # older one is never closed in favour of a version nothing proposes, and
       # only while it carries none of the labels that say its update failed
-      # (`cargo-toml-failed`, `cargo-lock-failed`, `codegen-failed`): until a
+      # (`cargo-toml-failed`, `cargo-lock-failed`, `codegen-failed`,
+      # `compile-failed`): until a
       # repair clears them, an older pull request may be the update that works.
       #
       # Four vetoes, and every one of them fails toward leaving the pull request
@@ -507,7 +541,7 @@ jobs:
           fi
           FAILED=$(jq -r '[.[].labels[].name
                            | select(. == "cargo-toml-failed" or . == "cargo-lock-failed"
-                                    or . == "codegen-failed")] | unique | join(", ")' \
+                                    or . == "codegen-failed" or . == "compile-failed")] | unique | join(", ")' \
             "$RUNNER_TEMP/reference-pr.json")
           if [ -n "$FAILED" ]; then
             echo "::notice::The pull request for ${REFERENCE} is labelled ${FAILED}; older ones stay open until a repair clears it."
@@ -649,6 +683,7 @@ jobs:
           CARGO_TOML_OK: ${{ steps.cargo-toml.outputs.success }}
           CARGO_LOCK_OK: ${{ steps.cargo-lock.outputs.success }}
           CODEGEN_OK: ${{ steps.codegen.outputs.success }}
+          COMPILE_OK: ${{ steps.compile.outputs.success }}
           CHANGELOG_OK: ${{ steps.changelog.outputs.success }}
           HIGHLIGHTS_STACKED: ${{ steps.changelog.outputs.highlights_stacked }}
         run: |
@@ -673,6 +708,7 @@ jobs:
             echo "| Cargo.toml | ${CARGO_TOML_OK} |" >> "$GITHUB_STEP_SUMMARY"
             echo "| Cargo.lock | ${CARGO_LOCK_OK} |" >> "$GITHUB_STEP_SUMMARY"
             echo "| FRB Codegen | ${CODEGEN_OK} |" >> "$GITHUB_STEP_SUMMARY"
+            echo "| Compiles | ${COMPILE_OK:-not run} |" >> "$GITHUB_STEP_SUMMARY"
             echo "| AI Changelog | ${CHANGELOG_OK} |" >> "$GITHUB_STEP_SUMMARY"
             echo "" >> "$GITHUB_STEP_SUMMARY"
             echo "A pull request has been created for review." >> "$GITHUB_STEP_SUMMARY"
@@ -701,6 +737,101 @@ jobs:
             echo "" >> "$GITHUB_STEP_SUMMARY"
             echo "Current version **${CURRENT_VERSION}** is the latest." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  # Hand a red update pull request to the build repair as soon as its Tests
+  # run says so, rather than at the repair's next scheduled run — up to a day
+  # later, while the update waits for a person who has nothing to decide yet.
+  #
+  # It waits for the Tests run on the exact commit this run pushed, then:
+  #   - green: nothing to do;
+  #   - red on its first attempt: re-runs the failed jobs once, since a runner
+  #     fault is not a reason to wake an agent, and waits again;
+  #   - red again: dispatches Repair Build WITHOUT naming the run, so it
+  #     searches exactly as its schedule does — `main` first, then the oldest
+  #     red bot pull request — with every veto that search applies (what is
+  #     already answered, what is held, the one-attempt cap). A named run
+  #     skips those: it is the manual path.
+  # A job of its own so that `actions: write`, which dispatching and re-running
+  # need, is held by a step that runs no repository code.
+  repair-on-red:
+    name: Hand a red update to the build repair
+    needs: check-updates
+    if: >-
+      needs.check-updates.outputs.pr_head != '' &&
+      (needs.check-updates.outputs.pr_operation == 'created' ||
+       needs.check-updates.outputs.pr_operation == 'updated')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 170
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Wait for Tests, then dispatch the repair if it stays red
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.check-updates.outputs.pr_branch }}
+          HEAD_SHA: ${{ needs.check-updates.outputs.pr_head }}
+          COMPILE: ${{ needs.check-updates.outputs.compile }}
+        run: |
+          set -euo pipefail
+          case "$HEAD_SHA" in
+            *[!0-9a-f]*|'') echo "::error::not a commit: $HEAD_SHA"; exit 1 ;;
+          esac
+
+          # The newest Tests run on this commit, once the attempt numbered at
+          # least $1 has completed: right after a re-run the run still reads
+          # as the failed first attempt, and taking that for the answer would
+          # wake the repair while the second attempt is still going. Two and a
+          # half hours at most for the whole step, and fifteen minutes for a run
+          # to appear at all:
+          # a commit Tests never picked up is the schedule's to find.
+          # One deadline for the whole step, inside the job's own limit: a
+          # timeout kill would fail this run over a wait it meant to give up.
+          START=$(date +%s)
+          wait_for_run() {
+            local min_attempt=$1 start=$START now
+            while :; do
+              now=$(date +%s)
+              RUN=$(gh run list --repo "$GH_REPO" --workflow=test.yml --branch="$BRANCH" \
+                      --commit="$HEAD_SHA" --limit=1 \
+                      --json databaseId,status,conclusion,attempt)
+              if [ "$(jq 'length' <<<"$RUN")" = "0" ]; then
+                if [ $((now - start)) -ge 900 ]; then
+                  echo "::warning::No Tests run on ${HEAD_SHA:0:12} after 15 minutes; the repair's schedule will see it."
+                  exit 0
+                fi
+              elif [ "$(jq -r '.[0].status' <<<"$RUN")" = "completed" ] &&
+                   [ "$(jq -r '.[0].attempt // 1' <<<"$RUN")" -ge "$min_attempt" ]; then
+                return 0
+              fi
+              if [ $((now - start)) -ge 9600 ]; then
+                echo "::warning::Tests did not complete on ${HEAD_SHA:0:12} in time; the repair's schedule will see it."
+                exit 0
+              fi
+              sleep 60
+            done
+          }
+
+          wait_for_run 1
+          ID=$(jq -r '.[0].databaseId' <<<"$RUN")
+          if [ "$(jq -r '.[0].conclusion' <<<"$RUN")" != "failure" ]; then
+            echo "Tests run $ID on ${HEAD_SHA:0:12}: $(jq -r '.[0].conclusion' <<<"$RUN"). Nothing to repair."
+            exit 0
+          fi
+          # A crate the update workflow already found not compiling is evidence
+          # about the tree, not the runner: no re-run.
+          if [ "$COMPILE" != "false" ] && [ "$(jq -r '.[0].attempt // 1' <<<"$RUN")" = "1" ]; then
+            echo "Tests run $ID failed on its first attempt; re-running its failed jobs once."
+            gh run rerun "$ID" --repo "$GH_REPO" --failed
+            wait_for_run 2
+            if [ "$(jq -r '.[0].conclusion' <<<"$RUN")" != "failure" ]; then
+              echo "Tests run $ID passed on its second attempt. Nothing to repair."
+              exit 0
+            fi
+          fi
+          echo "Tests run $ID is red on ${HEAD_SHA:0:12}; dispatching Repair Build."
+          gh workflow run repair-build.yml --repo "$GH_REPO"
 
   # openmls/openmls's own published advisories, held against the crates
   # rust/Cargo.lock resolves — see `make check-upstream-advisories`. A job of

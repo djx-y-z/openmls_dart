@@ -628,6 +628,11 @@ writes, and removes the label. A model is asked only when the generator itself
 fails against the new pin, which is what an upstream change of shape looks like
 from the inside.
 
+The repair does not wait for its schedule when an update breaks the build: the
+update workflow's `repair-on-red` job waits for the new pull request's Tests
+run, re-runs its failed jobs once if the first attempt is red, and dispatches
+`repair-build.yml` when it stays red.
+
 When a model is asked, one question decides the outcome: **is the value the
 adaptation needs available in scope, or does it exist only at the caller?**
 Available — a rename, a moved path, a narrowed type — and the agent repairs it
@@ -642,11 +647,12 @@ Whether the API moved is **measured** from the generated bindings rather than
 taken from the agent's own account of it; a disagreement between the two is
 reported on the pull request rather than resolved quietly.
 
-Three labels carry state here, and one of them is a contract:
+Four labels carry state here, and one of them is a contract:
 
 | label | meaning |
 |---|---|
 | `codegen-failed` | the bindings do not correspond to this branch's pin. A required check refuses the pull request while it is present, and this workflow is the only thing that removes it. |
+| `compile-failed` | the update workflow's `make rust-check` failed against the new pin before the pull request opened. Older update pull requests stay open while it stands; an agent's commit removes it. |
 | `agent-repaired` | an agent has committed to this branch. |
 | `needs-decision` | the repair widened the public API. Waiting on a person, not on more work. |
 

@@ -255,4 +255,146 @@ void main() {
       expect(compareVersions('300.6.1+3.6.3', '300.6.2+3.6.4'), lessThan(0));
     });
   });
+
+  group('wrapListItem', () {
+    // Every line of [text] fits in 80 code points, unless it is one token that
+    // cannot be broken.
+    void expectFits(String text) {
+      for (final line in text.split('\n')) {
+        if (line.runes.length <= 80) continue;
+        expect(line.trim().contains(' '), isFalse, reason: 'too wide: $line');
+      }
+    }
+
+    // The words of [text], whatever its line breaks.
+    String words(String text) =>
+        text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).join(' ');
+
+    test('reflows a long first line, continuing two columns in', () {
+      final item =
+          '- **The update keeps every refusal this package exposes** — the '
+          'range changes one file in the crates it builds, and that file only '
+          'moves a version string, so nothing a caller sees changes.';
+      final wrapped = wrapListItem(item);
+      expectFits(wrapped);
+      expect(wrapped.split('\n').first, startsWith('- **The update'));
+      for (final line in wrapped.split('\n').skip(1)) {
+        expect(line, startsWith('  '));
+        expect(line, isNot(startsWith('   ')));
+      }
+      expect(words(wrapped), words(item));
+    });
+
+    test('keeps paragraphs, blank lines and their indent', () {
+      const item =
+          '- **Summary** — first paragraph that is long enough to need a '
+          'second line when it is wrapped at eighty columns, surely.\n'
+          '\n'
+          '  Second paragraph, indented two spaces as the house style writes '
+          'continuation paragraphs, and also long enough to wrap twice over.';
+      final wrapped = wrapListItem(item);
+      expectFits(wrapped);
+      final paragraphs = wrapped.split('\n\n');
+      expect(paragraphs, hasLength(2));
+      for (final line in paragraphs[1].split('\n')) {
+        expect(line, startsWith('  '));
+        expect(line, isNot(startsWith('   ')));
+      }
+    });
+
+    test('never breaks inside a code span, a link or an autolink', () {
+      const span = '`make analyze ARGS="--fatal-infos" in the package root`';
+      const url = 'https://example.com/a/very/long/path/to/the/release/notes';
+      const link = '[the upstream release notes for this version]($url)';
+      const auto = '<https://example.com/compare/v1.2.3...v1.2.4>';
+      const item =
+          '- **Summary** — words words words words words words $span '
+          'words words words words $link words words words $auto words.';
+      final wrapped = wrapListItem(item);
+      final flat = wrapped.replaceAll('\n  ', ' ').replaceAll('\n', ' ');
+      expect(flat, contains(span));
+      expect(flat, contains(link));
+      expect(flat, contains(auto));
+      for (final line in wrapped.split('\n')) {
+        expect('`'.allMatches(line).length.isEven, isTrue, reason: line);
+      }
+    });
+
+    test('puts a token wider than the line on a line of its own, uncut', () {
+      final long = 'x' * 100;
+      final wrapped = wrapListItem('- **Summary** — before $long after');
+      expect(wrapped.split('\n'), contains('  $long'));
+    });
+
+    test('never opens a line with a list marker, a heading or a quote', () {
+      // `- ` and 77 columns of filler leave no room for ` <leader>` on the
+      // first line, so a plain greedy wrap would open the second with it.
+      for (final leader in ['-', '+', '*', '1.', '2)', '#', '>']) {
+        final filler = 'a' * 77;
+        final item = '- $filler $leader more words here';
+        final wrapped = wrapListItem(item);
+        for (final line in wrapped.split('\n').skip(1)) {
+          expect(
+            RegExp(r'^\s*(?:[-+*]|\d+[.)]|#+|>)(?:\s|$)').hasMatch(line),
+            isFalse,
+            reason: 'leader $leader opens: $line',
+          );
+        }
+        expect(words(wrapped), words(item));
+      }
+    });
+
+    test('keeps a dash with the summary it follows', () {
+      // The summary ends where the line does, so a plain greedy wrap would
+      // open the next line with the dash.
+      final item = '- **${'a' * 74}** — the range ([compare](https://x.y/z)).';
+      final lines = wrapListItem(item).split('\n');
+      expect(lines.first, endsWith('** —'));
+      for (final line in lines.skip(1)) {
+        expect(line.trimLeft(), isNot(startsWith('—')));
+      }
+    });
+
+    test('counts code points, not bytes', () {
+      // 78 code points of Cyrillic and em-dashes: one line, though it is far
+      // wider than 80 in UTF-8 bytes.
+      final item = '- ${List.filled(12, 'слово —').join(' ').substring(0, 76)}';
+      expect(item.runes.length, lessThanOrEqualTo(80));
+      expect(wrapListItem(item), item);
+    });
+
+    test('indents a nested item four columns', () {
+      const item =
+          '- **Summary** — detail.\n'
+          '  - a nested point that is long enough to need a second line when '
+          'it is wrapped at eighty columns';
+      final wrapped = wrapListItem(item);
+      expectFits(wrapped);
+      final nested = wrapped.split('\n').skip(1).toList();
+      expect(nested.first, startsWith('  - a nested'));
+      for (final line in nested.skip(1)) {
+        expect(line, startsWith('    '));
+      }
+    });
+
+    test('leaves a fenced code block exactly as it is', () {
+      final code = '  ```\n  ${'y ' * 60}\n  ```';
+      final item = '- **Summary** — detail.\n\n$code';
+      expect(wrapListItem(item), endsWith(code));
+    });
+
+    test('changes nothing when run on its own output', () {
+      final spans =
+          '- **Summary** — ${'word ' * 50}`a code span` '
+          '[a link](https://x.y/z) - dash 1. number';
+      final nested =
+          '- **Summary** — detail.\n\n  ${'more ' * 40}\n  - nested ${'n ' * 50}';
+      final inputs = [spans, nested];
+      for (final input in inputs) {
+        final once = wrapListItem(input);
+        expect(wrapListItem(once), once);
+        expectFits(once);
+      }
+    });
+  });
 }
