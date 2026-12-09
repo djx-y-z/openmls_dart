@@ -185,4 +185,34 @@ ignore = [
     # builds before deleting it, and delete it with a libsqlite3-sys on
     # SQLCipher 4.20.0 (SQLite 3.54.1) or later.
     "RUSTSEC-2026-0459",
+
+    # --- 2026-12-08: curve25519-dalek 4.1.3, AVX-512 backend ---
+    #
+    # On the AVX-512 backend, a scalar multiplication on an attacker-chosen
+    # Edwards or Ristretto point could come out wrong (1.1.0 to 5.0.0; patched
+    # only in 5.1.0, there is no 4.x release with the fix). The lockfile holds
+    # two versions. 5.0.0, under x25519-dalek 3 and x-wing, moved to 5.1.0.
+    # 4.1.3 cannot move: ed25519-dalek 2.2.0 (openmls_rust_crypto,
+    # openmls_basic_credential) and x25519-dalek 2.0.1 (hpke-rs-rust-crypto
+    # 0.7.0) require curve25519-dalek 4, and those come with openmls 0.9.2.
+    # NOT COMPILED IN, read from the source. In 4.1.3 every use of the AVX-512
+    # backend is under `cfg(all(curve25519_dalek_backend = "simd", nightly))`
+    # (src/backend/mod.rs), and `nightly` is set by its build script only when
+    # rustc's channel is nightly (build.rs). Every released library is built by
+    # `.github/actions/setup-rust` on `stable`, so on x86_64 they carry the
+    # AVX2 and serial backends and nothing else; the other architectures never
+    # had the backend. The fuzz targets do build on nightly: they are not
+    # shipped. Measured on openmls_frb 2.5.0 as well: the macOS x86_64 library
+    # has curve25519-dalek symbols under `backend::vector::avx2`,
+    # `backend::vector::packed_simd` and `backend::serial`, none under an
+    # AVX-512 module. ⚠ The x86_64 libraries do contain `vpmadd52` (AVX-512
+    # IFMA) instructions, 1,232 to 1,374 of them: every one sits in OpenSSL's
+    # `ossl_rsaz_amm52*` and, on Linux, `poly1305_blocks_vpmadd52*` — the
+    # OpenSSL that SQLCipher is built on — so a count of that instruction says
+    # nothing about this advisory. Accepted 2026-12-08.
+    # ⚠ A release built on nightly would carry the backend: this entry is only
+    # true while the release toolchain is stable.
+    # Delete this entry with the openmls release that moves to ed25519-dalek 3
+    # and an hpke-rs-rust-crypto on x25519-dalek 3.
+    "RUSTSEC-2026-0620",
 ]
