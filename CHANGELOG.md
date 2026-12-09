@@ -22,6 +22,14 @@
   the native targets it fills the buffer and then passes it through an
   inline-assembly optimization barrier; on WebAssembly, where there is no
   inline assembly, it writes volatile chunks.
+- **`serde` 1.0.230 replaces 1.0.229, which its authors withdrew** — `serde`
+  and `serde_core` are in every library and the WebAssembly module;
+  `serde_derive`, which moves with them, is used only to build. 1.0.229 was
+  yanked from crates.io on the day 1.0.230 came out, and a yanked version in
+  the lock file fails this project's dependency policy. No advisory covers
+  it. The release notes of 1.0.230 name two changes: a derive attribute no
+  longer placed on inherent impls, and `serde`'s `rust-version` brought in
+  line with `serde_derive`'s.
 
 #### Security
 
