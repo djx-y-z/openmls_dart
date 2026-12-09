@@ -138,6 +138,8 @@
   as joined before anyone has accepted the commit. Their documentation now
   says how to recover: join again from a current GroupInfo with
   `replaceStoredGroup: true`.
+- **The README's best practices name `senderCredential`** — as the way to
+  tell who sent a message, with the reason `senderIndex` is not.
 - **Leaf indices in a commit's report belong to the epoch the commit ends**
   — `StagedCommitInfo.removeIndices`, `StagedProposalInfo.senderIndex` and
   `MlsSenderInfo.index` say so, and point to the credentials that still name

@@ -472,6 +472,7 @@ new version in `.copier-answers.yml`.
 - Never log or expose serialized key material (`serializeSigner()`, `privateKey()`)
 - Use `SecureBytes.wrap()` or `.zeroize()` for sensitive data (serialized keys, shared secrets) — see [SECURITY.md](SECURITY.md)
 - Process MLS messages in order to maintain group state consistency
+- Tell who sent a message by `senderCredential`, not by `senderIndex`: the index is a leaf in the epoch the message was sent in (`messageEpoch`), and in a group that keeps past epochs (`maxPastEpochs` above zero) another member may hold that leaf now — see [SECURITY.md](SECURITY.md)
 - **Web deployment:** Enable strict CSP headers (`script-src 'self'`) and serve over HTTPS
 
 See [SECURITY.md](SECURITY.md) for full security guidelines.
