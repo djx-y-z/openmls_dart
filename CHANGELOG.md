@@ -12,6 +12,7 @@
   in `serde_json`, and security-labelled changes in `ml-kem` and `ml-dsa`;
   see *Security*.
 - **openmls v0.9.2** — unchanged this release.
+- **openmls_frb v2.6.0** — Rust FFI bindings
 
 #### Added
 
