@@ -4513,3 +4513,238 @@ mod group_scope_tests {
         assert_eq!(alice.engine.group_ids().await, Ok(stored), "only the deleted one drops out");
     }
 }
+
+/// Explicit capabilities naming a suite this build cannot run, through each
+/// call that takes them: a key package, a new group, a leaf-node update.
+/// Host only: the check has no target-specific code.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod explicit_capabilities_tests {
+    use super::*;
+    use crate::api::keys::{serialize_signer, MlsSignatureKeyPair};
+    use crate::hybrid_crypto::HybridCrypto;
+
+    const SUITE: MlsCiphersuite = MlsCiphersuite::Mls128DhkemX25519Aes128gcmSha256Ed25519;
+
+    /// MLS_256_DHKEMP521_AES256GCM_SHA512_P521: OpenMLS knows it, and this
+    /// build's provider does not run it.
+    const UNRUNNABLE: u16 = 0x0005;
+
+    fn listing(ciphersuites: &[u16]) -> Option<MlsCapabilities> {
+        Some(MlsCapabilities {
+            versions: vec![],
+            ciphersuites: ciphersuites.to_vec(),
+            extensions: vec![],
+            proposals: vec![],
+            credentials: vec![],
+        })
+    }
+
+    struct Client {
+        engine: MlsEngine,
+        signer: Vec<u8>,
+        public_key: Vec<u8>,
+    }
+
+    impl Client {
+        async fn new() -> Self {
+            let engine = MlsEngine::create(":memory:".to_string(), vec![0x5a; 32])
+                .await
+                .expect("engine opens");
+            let keys = MlsSignatureKeyPair::generate(SUITE).expect("signature key pair");
+            let signer = serialize_signer(SUITE, keys.private_key(), keys.public_key())
+                .expect("serialized signer");
+            Self { engine, signer, public_key: keys.public_key() }
+        }
+
+        async fn group(&self) -> Vec<u8> {
+            self.engine
+                .create_group(
+                    MlsGroupConfig::default_config(SUITE),
+                    self.signer.clone(),
+                    b"alice".to_vec(),
+                    self.public_key.clone(),
+                    None,
+                    None,
+                )
+                .await
+                .expect("group")
+                .group_id
+        }
+    }
+
+    /// What the caller is told: the code point, and where the suites it may
+    /// list are.
+    fn assert_refused<T>(result: Result<T, String>, what: &str) {
+        match result {
+            Ok(_) => panic!("{what}: accepted 0x{UNRUNNABLE:04x}"),
+            Err(e) => assert!(
+                e.contains(&format!("0x{UNRUNNABLE:04x}")) && e.contains("supportedCiphersuites()"),
+                "{what}: refused, but not for the suite: {e}",
+            ),
+        }
+    }
+
+    fn advertised(key_package_bytes: &[u8]) -> Vec<u16> {
+        KeyPackageIn::tls_deserialize_exact_bytes(key_package_bytes)
+            .expect("key package parses")
+            .validate(&HybridCrypto::new(), ProtocolVersion::Mls10)
+            .expect("key package validates")
+            .leaf_node()
+            .capabilities()
+            .ciphersuites()
+            .iter()
+            .map(VerifiableCiphersuite::value)
+            .collect()
+    }
+
+    #[test]
+    fn a_key_package_is_not_built_to_advertise_a_suite_this_build_cannot_run() {
+        futures::executor::block_on(async {
+            let alice = Client::new().await;
+            for last_resort in [false, true] {
+                let built = alice
+                    .engine
+                    .create_key_package_with_options(
+                        SUITE,
+                        alice.signer.clone(),
+                        b"alice".to_vec(),
+                        alice.public_key.clone(),
+                        KeyPackageOptions {
+                            lifetime_seconds: None,
+                            last_resort,
+                            capabilities: listing(&[0x0001, UNRUNNABLE]),
+                            leaf_node_extensions: None,
+                            key_package_extensions: None,
+                        },
+                        None,
+                    )
+                    .await;
+                if let Ok(built) = &built {
+                    panic!(
+                        "built (last_resort: {last_resort}), advertising {:04x?}",
+                        advertised(&built.key_package_bytes),
+                    );
+                }
+                assert_refused(built, &format!("key package, last_resort: {last_resort}"));
+            }
+        });
+    }
+
+    #[test]
+    fn a_group_is_not_created_with_a_leaf_advertising_a_suite_this_build_cannot_run() {
+        futures::executor::block_on(async {
+            let alice = Client::new().await;
+            let created = alice
+                .engine
+                .create_group_with_builder(
+                    MlsGroupConfig::default_config(SUITE),
+                    alice.signer.clone(),
+                    b"alice".to_vec(),
+                    alice.public_key.clone(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    listing(&[0x0001, UNRUNNABLE]),
+                    None,
+                )
+                .await;
+            if let Ok(created) = &created {
+                let leaf = alice
+                    .engine
+                    .group_own_leaf_node(created.group_id.clone())
+                    .await
+                    .expect("own leaf");
+                panic!("created, its leaf advertising {:04x?}", leaf.capabilities.ciphersuites);
+            }
+            assert_refused(created, "group");
+        });
+    }
+
+    #[test]
+    fn a_leaf_update_does_not_advertise_a_suite_this_build_cannot_run() {
+        futures::executor::block_on(async {
+            let alice = Client::new().await;
+            let group = alice.group().await;
+            let proposed = alice
+                .engine
+                .propose_self_update(
+                    group.clone(),
+                    alice.signer.clone(),
+                    listing(&[0x0001, UNRUNNABLE]),
+                    None,
+                )
+                .await;
+            assert_refused(proposed, "leaf update");
+
+            let next = MlsSignatureKeyPair::generate(SUITE).expect("signature key pair");
+            let next_signer = serialize_signer(SUITE, next.private_key(), next.public_key())
+                .expect("serialized signer");
+            let proposed = alice
+                .engine
+                .propose_self_update_with_new_signer(
+                    group,
+                    alice.signer.clone(),
+                    next_signer,
+                    b"alice".to_vec(),
+                    next.public_key(),
+                    None,
+                    listing(&[0x0001, UNRUNNABLE]),
+                    None,
+                )
+                .await;
+            assert_refused(proposed, "leaf update with a new signer");
+        });
+    }
+    /// A group stored before the check, its own leaf listing a suite this
+    /// build cannot run, still loads, sends and updates. OpenMLS carries the
+    /// leaf's capabilities over to an update that passes none, so the suite
+    /// stays listed until an update passes a list of runnable ones, which is
+    /// accepted.
+    #[test]
+    fn a_group_whose_leaf_already_lists_such_a_suite_keeps_working() {
+        futures::executor::block_on(async {
+            let alice = Client::new().await;
+
+            // Built through OpenMLS directly, past the check, with a list it
+            // used to let through; the group's other settings are OpenMLS's
+            // defaults and play no part here.
+            let provider = alice.engine.load_global().await.expect("global state");
+            let signer = signer_from_bytes(alice.signer.clone()).expect("signer");
+            signer.store(provider.storage()).expect("signer stored");
+            let credential = build_credential_with_key(b"alice", &alice.public_key, None)
+                .expect("credential");
+            let cs = ciphersuite_to_native(&SUITE);
+            let unrunnable = Ciphersuite::try_from(UNRUNNABLE).expect("a suite OpenMLS knows");
+            let group = MlsGroup::builder()
+                .ciphersuite(cs)
+                .with_capabilities(Capabilities::new(None, Some(&[cs, unrunnable]), None, None, None))
+                .build(&provider, &signer, credential)
+                .expect("group built");
+            let gid = group.group_id().as_slice().to_vec();
+            alice.engine.commit(provider, Some(&gid)).await.expect("stored");
+
+            let own = |gid: Vec<u8>| async {
+                alice.engine.group_own_leaf_node(gid).await.expect("loads").capabilities.ciphersuites
+            };
+            assert_eq!(own(gid.clone()).await, vec![0x0001, UNRUNNABLE], "the leaf as stored");
+
+            alice
+                .engine
+                .create_message(gid.clone(), alice.signer.clone(), b"hello".to_vec(), None)
+                .await
+                .expect("sends");
+            alice.engine.self_update(gid.clone(), alice.signer.clone()).await.expect("updates");
+            assert_eq!(
+                own(gid.clone()).await,
+                vec![0x0001, UNRUNNABLE],
+                "an update that passes no capabilities keeps the leaf's own",
+            );
+            alice
+                .engine
+                .propose_self_update(gid, alice.signer.clone(), listing(&[0x0001]), None)
+                .await
+                .expect("an update listing runnable suites only");
+        });
+    }
+}
