@@ -15,10 +15,12 @@
 # 8. Run a new app that depends on what just went up, on the pinned Flutter and on
 #    the newest one. It cannot stop the release, only report on it.
 #
-# Prerequisites:
-# - Enable "Automated publishing" in pub.dev publisher settings
-# - Add this repository to allowed repositories
-# - Configure to allow publishing from tags
+# Prerequisites (*Setting up pub.dev Publishing* in CONTRIBUTING.md):
+# - On the package's admin page on pub.dev, enable publishing from GitHub
+#   Actions for this repository, with the tag pattern v{{version}}, and
+#   require the pub.dev GitHub Actions environment. pub.dev does not check
+#   which workflow publishes: without the requirement any workflow run on the
+#   tag can, with it any job that names that environment, once approved.
 # - See: https://dart.dev/tools/pub/automated-publishing
 
 name: Publish to pub.dev

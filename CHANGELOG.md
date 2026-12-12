@@ -1,9 +1,85 @@
 ## [Unreleased]
 
+### For Users
+
+#### Added
+
+- **A web app the build hook cannot find can be named** — in a pub
+  workspace, or in an app that has `openmls` only through another package,
+  the hook found no app to copy the WASM module into: the build succeeded,
+  `web/pkg/` stayed empty and the app failed at `init()`. Name the app with
+  `hooks: user_defines: openmls: web_app_root: <path>` in the `pubspec.yaml`
+  at the root of the workspace, or outside a workspace in the app's own:
+  Flutter reads user-defines from that file only. A define wins over the
+  search. The named directory must hold a `pubspec.yaml` and a `web/`, or
+  the build stops with an error and writes nothing, and a `#`, `?` or `%` in
+  the path is refused. The hook runs once for all the apps of a workspace,
+  so a define names one of them. See *Web: in a pub workspace, or with
+  openmls only through another package, name the app* in the README.
+  Measured with `flutter build web` on Flutter 3.38.4 and 3.50.1, not under
+  `flutter run`.
+
+#### Fixed
+
+- **A web build no longer lays the WASM module out in an app above the
+  project being built** — without a define, the hook searched ten
+  directories up from its output for a web app naming `openmls`, past the
+  root of the project: a web app nested in one that names `openmls`, and
+  having it only through another package, got its module in the outer app's
+  `web/pkg/`, its own left empty, and nothing was printed. The search now
+  stops at the project's root.
+- **A web build that finds no app says so, and runs again once the
+  project's `pubspec.yaml` changes** — it printed one line to stdout, which
+  Flutter shows only under `--verbose`; it now prints a message to stderr
+  naming the `pubspec.yaml` to put the define in, and `init()`'s error says
+  the same, since a build answered from the hook runner's cache prints
+  nothing. Such a build was also served from that cache after the app came
+  to name `openmls` itself, leaving `web/pkg/` empty; it now declares the
+  project's `pubspec.yaml`, so a change there runs the hook again. Measured
+  on Flutter 3.38.4 and 3.50.1.
+
+#### Documentation
+
+- **`SECURITY.md` says what the release gates hold, and against whom** — the
+  tag ruleset and the `native-build` approval guard a publish by the native
+  build workflow; against a collaborator with `write` the limit is who holds
+  `write`, and such a collaborator needs no workflow to change what the build
+  hook downloads: `write` can edit a GitHub Release, archives and checksums
+  file together, unless the release is immutable. The attestation check now
+  names the version's tag and the build workflow (`--source-ref`,
+  `--signer-workflow`), offline as well: `--repo` alone accepts an
+  attestation that any workflow of the repository made.
+
 ### For Contributors
 
 #### Changed
 
+- **Copier template v4.26.0 → v4.27.1** — `build-openmls.yml` publishes only
+  from the crate's own tag: `create-release` also requires a tag ref, and
+  `check-release` compares the whole tag name with
+  `openmls_frb-<crate version>`, where a bare version tag used to pass. The
+  workflow comments, `integration.yml`'s included, and the release skill say
+  that a branch dispatch publishes nothing, and the skill says to check after
+  a retry that the release exists rather than the run's colour.
+  `test/scripts/repo_protections_test.dart` parses every workflow with
+  `package:yaml`, a new dev dependency, and fails unless each job in a
+  release environment requires a tag. *Residual risks* in
+  `.github/rulesets/README.md` says what a collaborator with `write` can do
+  around the gates: edit a release, read any secret that no environment keeps
+  from their branch, and, since pub.dev does not check which workflow
+  publishes on a release tag, publish from any workflow on it unless pub.dev
+  requires the `pub.dev` environment, and then from any job naming it once
+  approved. `CONTRIBUTING.md`'s pub.dev setup asks for that requirement and
+  the tag pattern `v{{version}}` on the package's admin page, and says how
+  the first version is published; `publish.yml`'s header asks for the same,
+  and `CLAUDE.md` points to *Residual risks*. The native release notes give
+  the attestation check with `--source-ref` and `--signer-workflow`. The two
+  merge conflicts were positional: in `README.md` the template's new section
+  comes before this project's secure-context section and *Building from
+  Source*, which stay; in `CONTRIBUTING.md` the template's *Releasing* and
+  *Repository rulesets* sections sit where this project already has its own,
+  further down, so only the new opening of the rulesets section was carried
+  there.
 - **Releases 3.0.0 to 3.3.0 moved to `CHANGELOG-ARCHIVE.md`**
   (`CHANGELOG.md`, `CHANGELOG-ARCHIVE.md`, `.pubignore`) — this file was
   187,656 bytes after 4.1.0, 17,144 short of the 200 KiB at which

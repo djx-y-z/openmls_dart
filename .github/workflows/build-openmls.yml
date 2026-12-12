@@ -24,10 +24,11 @@
 #   release — `check-release` skips the whole run once the release for that crate
 #   version exists, and the `protect-release-tags` ruleset blocks this workflow
 #   from creating the tag itself. To build a version, push its signed tag via
-#   `make release-frb`. To retry one, dispatch on that TAG, never on a branch:
-#   a branch that has moved on would be built and published under the tag's
-#   version. To rebuild an already-released version, delete its GitHub Release
-#   but keep the tag, then dispatch on the tag.
+#   `make release-frb`. To retry one, dispatch on that TAG: `create-release`
+#   runs only on a tag, so a dispatch on a branch publishes nothing. Such a run
+#   builds the branch and checks what the builds produced, and only while its
+#   crate version has no release yet. To rebuild an already-released version,
+#   delete its GitHub Release but keep the tag, then dispatch on the tag.
 #
 # The tag name must equal `openmls_frb-<crate version in rust/Cargo.toml>`
 # (validated below). The GitHub Release is created on that same tag, so the tag
@@ -77,16 +78,18 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: make check-exists-openmls-frb-release ARGS="--ci"
 
-      # On a tag push, the tag must equal `openmls_frb-<crate version>`. This
+      # On a tag, the tag must be exactly `openmls_frb-<crate version>`. This
       # guards against tagging a commit whose rust/Cargo.toml wasn't bumped to
-      # match (mirrors publish.yml's tag/pubspec validation).
+      # match, and against a run on any other tag: comparing what was left
+      # after stripping the prefix let a bare `<crate version>` tag through.
+      # publish.yml likewise accepts only `v<version>`.
       - name: Validate tag matches crate version
         if: github.ref_type == 'tag'
         run: |
-          TAG_VERSION="${GITHUB_REF_NAME#openmls_frb-}"
           CRATE_VERSION="${{ steps.check.outputs.version }}"
-          if [ "$TAG_VERSION" != "$CRATE_VERSION" ]; then
-            echo "::error::Tag '$GITHUB_REF_NAME' (version '$TAG_VERSION') does not match rust/Cargo.toml crate version '$CRATE_VERSION'. Bump rust/Cargo.toml and tag 'openmls_frb-$CRATE_VERSION', or use 'make release-frb'."
+          EXPECTED_TAG="openmls_frb-$CRATE_VERSION"
+          if [ "$GITHUB_REF_NAME" != "$EXPECTED_TAG" ]; then
+            echo "::error::Tag '$GITHUB_REF_NAME' is not '$EXPECTED_TAG', the tag of the rust/Cargo.toml crate version '$CRATE_VERSION'. Bump rust/Cargo.toml and tag '$EXPECTED_TAG', or use 'make release-frb'."
             exit 1
           fi
           echo "Tag matches crate version: $CRATE_VERSION"
@@ -488,13 +491,24 @@ jobs:
       - build-android
       - build-windows
       - build-wasm
-    if: needs.check-release.outputs.skip != 'true'
+    # Only on a tag. A run dispatched on a branch builds that branch, and
+    # publishing it would ship the branch's code under the crate version its
+    # files name; publish.yml skips its publish outside a tag the same way.
+    # This stops an honest dispatch from a ref that carries this file,
+    # including where the environment below has no policy yet. It is no
+    # control against whoever dispatches: it is part of the workflow file on
+    # the dispatched ref, which whoever can push that ref can change, and a
+    # branch cut before it lacks it. The environment below is the control for
+    # this job: once its tag-only policy is set, a run of this job from a
+    # branch is refused whatever this `if:` says.
+    if: needs.check-release.outputs.skip != 'true' && github.ref_type == 'tag'
     runs-on: ubuntu-26.04
     # Supply-chain gate: publishing the consumer-downloaded native binaries
     # requires a human to approve the `native-build` environment deployment.
     # This mirrors publish.yml's `pub.dev` environment and is the ONLY control
     # that also covers the workflow_dispatch trigger — a tag ruleset cannot gate
-    # a dispatch-triggered run. Configure required reviewers at
+    # a dispatch-triggered run, and the condition above is part of the
+    # dispatched ref's own copy of this file. Configure required reviewers at
     # Settings → Environments → native-build; until then the gate is inactive
     # (the environment auto-creates with no protection and does not block).
     # See .github/rulesets/README.md.
@@ -660,7 +674,9 @@ jobs:
           ### Build Provenance
           Every archive is attested with [GitHub Artifact Attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations) (Sigstore). Verify:
           \`\`\`bash
-          gh attestation verify openmls_frb-${VERSION}-<platform>.tar.gz --repo ${GITHUB_REPOSITORY}
+          gh attestation verify openmls_frb-${VERSION}-<platform>.tar.gz --repo ${GITHUB_REPOSITORY} \\
+            --source-ref refs/tags/openmls_frb-${VERSION} \\
+            --signer-workflow ${GITHUB_REPOSITORY}/.github/workflows/build-openmls.yml
           \`\`\`
           Offline verification: use the attached \`openmls_frb-${VERSION}.sigstore.jsonl\` bundle with \`--bundle\` (see SECURITY.md).
           EOF
