@@ -4,6 +4,35 @@
 
 #### Changed
 
+- **copier template adopted: v4.26.0 → v4.27.1** — web builds can now name their
+  app, and release safeguards and their documentation are clearer.
+  `hook/build.dart` reads `web_app_root` from the root project's
+  `hooks: user_defines: openmls:` settings, validates that the named directory
+  has a `pubspec.yaml` and `web/`, and uses it instead of searching. If no app
+  is found, it declares the existing root `pubspec.yaml` as a dependency so a
+  later change there reruns the hook, and prints its message to stderr.
+  `lib/src/platform/platform_web.dart` now points `init()`'s error to the
+  setting. `README.md` remains conflicted; the template side offers instructions
+  for naming a web app, including the workspace's one-app-per-hook limitation.
+
+  `.github/workflows/build-openmls.yml` now requires the exact
+  `openmls_frb-<crate version>` tag and limits `create-release` to tag refs;
+  `integration.yml` and the build workflow comments clarify that a branch
+  dispatch publishes nothing. The release workflow's attestation instructions
+  now constrain verification with `--source-ref` and `--signer-workflow`.
+  `test/scripts/repo_protections_test.dart` parses workflow YAML and checks that
+  release-environment jobs require a tag, with `yaml` added as a dev dependency
+  in `pubspec.yaml`. The release skill now says to check that a release exists
+  after a retry, since a successful run can publish nothing.
+
+  `SECURITY.md` and `.github/rulesets/README.md` clarify that environment gates
+  bind only jobs that name them, and describe the risk of a collaborator with
+  `write` access, including editing a non-immutable GitHub Release. They also
+  explain the limits of the workflow conditions and pub.dev's environment
+  requirement. `CLAUDE.md` now points to those residual risks. The
+  `CONTRIBUTING.md` conflict remains unresolved; the template side offers
+  updated pub.dev automated-publishing setup and a two-stage native/Dart release
+  runbook.
 - **Releases 3.0.0 to 3.3.0 moved to `CHANGELOG-ARCHIVE.md`**
   (`CHANGELOG.md`, `CHANGELOG-ARCHIVE.md`, `.pubignore`) — this file was
   187,656 bytes after 4.1.0, 17,144 short of the 200 KiB at which

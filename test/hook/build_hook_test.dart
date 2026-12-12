@@ -657,6 +657,307 @@ void main() {
     setUp(() => dir = Directory.systemTemp.createTempSync('hook_web'));
     tearDown(() => dir.deleteSync(recursive: true));
 
+    group('reads web_app_root', () {
+      // What hooks before 2.2.0 do with the value: resolve it as a URI
+      // reference against the pubspec.yaml it came from.
+      Uri? Function() against(String base, Object? raw) =>
+          () => raw is String ? Uri.parse(base).resolve(raw) : null;
+      const posix = 'file:///home/u/ws/pubspec.yaml';
+      const windows = 'file:///C:/ws/pubspec.yaml';
+      Uri? read(Object? raw, {String base = posix, bool onWindows = false}) =>
+          build_hook.webAppRootFromDefine(
+            raw: raw,
+            resolve: against(base, raw),
+            windows: onWindows,
+          );
+      Matcher refused(String why) => throwsA(
+        isA<build_hook.HookException>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains(build_hook.webAppRootKey), contains(why)),
+        ),
+      );
+
+      test('as nothing when it is not set', () {
+        expect(read(null), isNull);
+      });
+
+      test("under the name the README and init()'s error give it", () {
+        expect(build_hook.webAppRootKey, 'web_app_root');
+      });
+
+      test('as a directory, whether or not it ends in a slash', () {
+        // Without the slash, web/pkg/ resolved beside the app: apps/web/pkg/.
+        for (final raw in ['apps/a', 'apps/a/']) {
+          expect(
+            read(raw).toString(),
+            'file:///home/u/ws/apps/a/',
+            reason: raw,
+          );
+          expect(
+            read(raw)!.resolve('web/pkg/').toString(),
+            'file:///home/u/ws/apps/a/web/pkg/',
+            reason: raw,
+          );
+        }
+        expect(read('.').toString(), 'file:///home/u/ws/');
+        expect(read('../x').toString(), 'file:///home/u/x/');
+        expect(read('/abs/a').toString(), 'file:///abs/a/');
+      });
+
+      test('with spaces and letters outside ASCII as they are', () {
+        expect(
+          read('apps/my app')!.toFilePath(windows: false),
+          '/home/u/ws/apps/my app/',
+        );
+        expect(
+          read('apps/приложение')!.toFilePath(windows: false),
+          '/home/u/ws/apps/приложение/',
+        );
+      });
+
+      test('refusing what a URI reading would cut short or decode', () {
+        // Read as a URI, apps/a#old is apps/a and apps/a?x=1 is apps/a: a
+        // directory that may well exist, and not the one meant.
+        for (final raw in ['apps/a#old', 'apps/a?x=1', 'apps/a%20b', '100%']) {
+          expect(() => read(raw), refused('not accepted'), reason: raw);
+        }
+      });
+
+      test('refusing a value that is not a path', () {
+        for (final raw in [
+          '',
+          '  ',
+          42,
+          true,
+          ['apps/a'],
+        ]) {
+          expect(() => read(raw), refused('must be the path'), reason: '$raw');
+        }
+      });
+
+      test('reading a Windows drive letter itself', () {
+        // hooks before 2.2.0 took the drive letter for a URI scheme:
+        // C:\ws\apps\a came back as c:/ws/apps/a.
+        for (final raw in [r'C:\ws\apps\a', 'C:/ws/apps/a', r'c:\ws\apps\a\']) {
+          expect(
+            read(
+              raw,
+              base: windows,
+              onWindows: true,
+            )!.toFilePath(windows: true),
+            endsWith(r'ws\apps\a\'),
+            reason: raw,
+          );
+        }
+        expect(
+          read(r'apps\a', base: windows, onWindows: true).toString(),
+          'file:///C:/ws/apps/a/',
+        );
+      });
+
+      test('refusing a drive letter anywhere else', () {
+        expect(
+          () => read(r'C:\ws\apps\a'),
+          refused('as a path on this machine'),
+        );
+      });
+
+      test('reading a network share on Windows only', () {
+        // A file URI with a host: a UNC path on Windows, nothing elsewhere,
+        // where File.fromUri would throw rather than the hook explain.
+        expect(
+          read(r'\\server\share\a', base: windows, onWindows: true).toString(),
+          'file://server/share/a/',
+        );
+        expect(
+          () => read('//server/share/a'),
+          refused('as a path on this machine'),
+        );
+      });
+
+      test('refusing what the hooks package cannot read', () {
+        expect(
+          () => build_hook.webAppRootFromDefine(
+            raw: 'apps/a',
+            resolve: () => throw const FormatException('bad'),
+            windows: false,
+          ),
+          refused('as a path on this machine'),
+        );
+      });
+    });
+
+    group('the app', () {
+      Directory app(String path, {bool pubspec = true, bool web = true}) {
+        final d = Directory('${dir.path}/$path')..createSync(recursive: true);
+        if (pubspec) {
+          File('${d.path}/pubspec.yaml').writeAsStringSync('name: x\n');
+        }
+        if (web) Directory('${d.path}/web').createSync();
+        return d;
+      }
+
+      test('is the one web_app_root names, without a search', () {
+        final named = app('named');
+        app('found');
+        expect(
+          build_hook.chooseWebAppRoot(
+            defined: named.uri,
+            search: () => fail('searched with web_app_root set'),
+          ),
+          named.uri,
+        );
+      });
+
+      test('is what the search finds when nothing is named', () {
+        final found = app('found');
+        expect(
+          build_hook.chooseWebAppRoot(defined: null, search: () => found.uri),
+          found.uri,
+        );
+      });
+
+      test('named must be a Flutter app with web support', () {
+        for (final (path, pubspec, web, missing) in [
+          ('no-web', true, false, 'no web/'),
+          ('no-pubspec', false, true, 'no pubspec.yaml'),
+        ]) {
+          final named = app(path, pubspec: pubspec, web: web);
+          expect(
+            () => build_hook.chooseWebAppRoot(
+              defined: named.uri,
+              search: () => fail('searched'),
+            ),
+            throwsA(
+              isA<build_hook.HookException>().having(
+                (e) => e.message,
+                'message',
+                contains(missing),
+              ),
+            ),
+            reason: path,
+          );
+          expect(Directory('${named.path}/web/pkg').existsSync(), isFalse);
+        }
+      });
+    });
+
+    group('finds the project root', () {
+      test('as the nearest directory with .dart_tool/package_config.json', () {
+        File(
+          '${dir.path}/outer/.dart_tool/package_config.json',
+        ).createSync(recursive: true);
+        File(
+          '${dir.path}/outer/ws/.dart_tool/package_config.json',
+        ).createSync(recursive: true);
+        final shared = Directory(
+          '${dir.path}/outer/ws/.dart_tool/hooks_runner/shared/x/build',
+        )..createSync(recursive: true);
+        expect(
+          build_hook.findProjectRoot(shared.uri),
+          Directory('${dir.path}/outer/ws').uri,
+        );
+      });
+
+      test('as none when no directory above has one', () {
+        // Only where nothing above the temporary directory is a project root.
+        final above = build_hook.findProjectRoot(dir.uri);
+        if (above != null) {
+          markTestSkipped('$above, above the temporary directory, is one');
+          return;
+        }
+        final shared = Directory('${dir.path}/a/b')
+          ..createSync(recursive: true);
+        expect(build_hook.findProjectRoot(shared.uri), isNull);
+      });
+
+      test('and depends on its pubspec.yaml while there is one', () {
+        // So that a build which found no app runs again once the app names
+        // the package there.
+        final root = Directory('${dir.path}/ws')..createSync();
+        expect(build_hook.appRootNotFoundDependencies(root.uri), isEmpty);
+        File('${root.path}/pubspec.yaml').writeAsStringSync('name: x\n');
+        expect(build_hook.appRootNotFoundDependencies(root.uri), [
+          root.uri.resolve('pubspec.yaml'),
+        ]);
+        expect(build_hook.appRootNotFoundDependencies(null), isEmpty);
+      });
+
+      test('and names its pubspec.yaml where the app is to be named', () {
+        final root = Directory('${dir.path}/ws')..createSync();
+        final message = build_hook.appRootNotFoundMessage(root.uri);
+        expect(
+          message,
+          contains(File.fromUri(root.uri.resolve('pubspec.yaml')).path),
+        );
+        expect(message, contains('${build_hook.webAppRootKey}:'));
+        expect(message, contains('One app per workspace'));
+      });
+    });
+
+    group('searches for the app', () {
+      const package = 'openmls';
+      // A directory with a pubspec.yaml naming [deps], a web/ unless [web] is
+      // false, and the .dart_tool/package_config.json of a project root if
+      // [root].
+      Directory project(
+        String path, {
+        List<String> deps = const [],
+        bool web = true,
+        bool root = false,
+      }) {
+        final d = Directory('${dir.path}/$path')..createSync(recursive: true);
+        final names = deps.map((n) => '  $n: any\n').join();
+        File(
+          '${d.path}/pubspec.yaml',
+        ).writeAsStringSync('name: x\ndependencies:\n$names');
+        if (web) Directory('${d.path}/web').createSync();
+        if (root) {
+          File(
+            '${d.path}/.dart_tool/package_config.json',
+          ).createSync(recursive: true);
+        }
+        return d;
+      }
+
+      Uri shared(Directory root) => (Directory(
+        '${root.path}/.dart_tool/hooks_runner/shared/$package/build',
+      )..createSync(recursive: true)).uri;
+
+      test('and finds the project being built when it names the package', () {
+        final app = project('app', deps: [package], root: true);
+        expect(build_hook.findAppRoot(shared(app)), app.uri);
+      });
+
+      test('and stops at the project root, never looking above it', () {
+        // Measured: an app with the package only through another one, inside
+        // an app that names it, had the outer app's web/pkg/ laid out.
+        project('outer', deps: [package]);
+        final app = project('outer/nested/app', deps: ['mid'], root: true);
+        expect(build_hook.findAppRoot(shared(app)), isNull);
+      });
+
+      test('and finds nothing in a workspace whose root is no web app', () {
+        final ws = project('ws', web: false, root: true);
+        project('ws/apps/a', deps: [package]);
+        expect(build_hook.findAppRoot(shared(ws)), isNull);
+      });
+
+      test('and finds nothing where no project root can be recognised', () {
+        // Only where nothing above the temporary directory is a project root.
+        final above = build_hook.findProjectRoot(dir.uri);
+        if (above != null) {
+          markTestSkipped('$above, above the temporary directory, is one');
+          return;
+        }
+        final outer = project('outer', deps: [package]);
+        final build = Directory('${outer.path}/somewhere/build')
+          ..createSync(recursive: true);
+        expect(build_hook.findAppRoot(build.uri), isNull);
+      });
+    });
+
     group('depends on a local build', () {
       Uri local(String name) => dir.uri.resolve('rust/target/wasm32/$name');
       void make(String name) =>

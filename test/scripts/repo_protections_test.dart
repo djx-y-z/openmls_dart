@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:yaml/yaml.dart';
 
 import '../../scripts/src/common.dart';
 import '../../scripts/src/repo_protections.dart';
@@ -328,5 +329,258 @@ jobs:
         ]);
       },
     );
+
+    // A job that publishes from a branch would ship that branch under the
+    // version its files name. For these jobs, the environments' tag-only
+    // policy refuses such a run. This condition is part of the workflow file
+    // on the dispatched ref, so whoever can push that ref can change it, and
+    // this test with it: what the test guards against is losing the condition
+    // by mistake, in the files this project ships.
+    test('every job in a release environment runs only on a tag', () {
+      final jobs = [
+        for (final file in workflows.listSync().whereType<File>())
+          if (RegExp(r'\.ya?ml$').hasMatch(file.path))
+            ...releaseEnvironmentJobs(file.readAsStringSync(), {
+              for (final env in environments.values) env.name.toLowerCase(),
+            }),
+      ];
+      expect(
+        {for (final job in jobs) job.environment: job.name},
+        {
+          for (final env in environments.values)
+            env.name.toLowerCase(): env.job,
+        },
+        reason: 'one job per release environment, the one set up for it',
+      );
+      expect(jobs, hasLength(environments.length));
+      for (final job in jobs) {
+        expect(
+          requiresTag(job.condition),
+          isTrue,
+          reason:
+              '${job.name} runs in ${job.environment} with if: '
+              '${job.condition}',
+        );
+      }
+    });
   });
+
+  group('reading a workflow for its release jobs', () {
+    const envs = {'native-build', 'pub.dev'};
+    ({String name, String environment, String? condition}) only(String y) =>
+        releaseEnvironmentJobs(y, envs).single;
+
+    test('a flat && chain with the tag check runs only on a tag', () {
+      expect(requiresTag("a != 'true' && github.ref_type == 'tag'"), isTrue);
+      expect(
+        requiresTag("github.ref_type == 'tag' && !inputs.dry-run"),
+        isTrue,
+      );
+    });
+
+    test('anything else is refused rather than read', () {
+      expect(requiresTag(null), isFalse);
+      expect(requiresTag("a != 'true'"), isFalse);
+      expect(requiresTag("a && github.ref_type != 'tag'"), isFalse);
+      expect(requiresTag("a && github.ref_type == 'tag' || b"), isFalse);
+      expect(requiresTag("!(a && github.ref_type == 'tag')"), isFalse);
+      expect(requiresTag(r"${{ a }} && github.ref_type == 'tag'"), isFalse);
+      expect(requiresTag(r"${{ a && github.ref_type == 'tag' }}"), isFalse);
+      expect(
+        requiresTag(r"${{ a != 'true' }} && github.ref_type == 'tag' }}"),
+        isFalse,
+      );
+    });
+
+    test('a condition commented out is no condition', () {
+      final job = only('''
+jobs:
+  create-release:
+    if: a != 'true' # && github.ref_type == 'tag'
+    environment: native-build
+''');
+      expect(job.condition, "a != 'true'");
+      expect(requiresTag(job.condition), isFalse);
+    });
+
+    test('a condition continued on the next line is read whole', () {
+      final job = only('''
+jobs:
+  create-release:
+    if: a != 'true' && github.ref_type == 'tag'
+      || github.event_name == 'workflow_dispatch'
+    environment: native-build
+''');
+      expect(requiresTag(job.condition), isFalse);
+    });
+
+    test('a condition wrapped in a block scalar is refused', () {
+      // The value ends in a newline, and with anything around `${{ }}` the
+      // condition is a string, which actionlint reports as always true.
+      final job = only(r'''
+jobs:
+  create-release:
+    if: |
+      ${{ github.ref_type == 'tag' }}
+    environment: native-build
+''');
+      expect(job.condition, endsWith('\n'));
+      expect(requiresTag(job.condition), isFalse);
+    });
+
+    test('a merge key is refused, not read past', () {
+      expect(
+        () => releaseEnvironmentJobs('''
+jobs:
+  create-release: &release
+    if: github.ref_type == 'tag'
+    environment: native-build
+  mirror:
+    <<: *release
+    if: always
+''', envs),
+        throwsFormatException,
+      );
+    });
+
+    test('a folded condition is read whole', () {
+      final job = only('''
+jobs:
+  create-release:
+    if: >-
+      a != 'true' &&
+      github.ref_type == 'tag'
+    environment: native-build
+''');
+      expect(requiresTag(job.condition), isTrue);
+    });
+
+    test('every way of naming the environment finds the job', () {
+      for (final environment in [
+        'native-build',
+        'Native-Build',
+        "'native-build' # the binaries",
+        '{name: native-build, url: https://example.com}',
+        '\n      name: native-build',
+      ]) {
+        final job = only('''
+jobs:
+  "create-release":
+    if: github.ref_type == 'tag'
+    environment: $environment
+''');
+        expect(job.environment, 'native-build', reason: environment);
+      }
+    });
+
+    test('a second job in the environment is found', () {
+      final jobs = releaseEnvironmentJobs('''
+jobs:
+  create-release:
+    if: github.ref_type == 'tag'
+    environment: native-build
+  other:
+    environment: native-build
+''', envs);
+      expect(jobs.map((job) => job.name), ['create-release', 'other']);
+      expect(requiresTag(jobs.last.condition), isFalse);
+    });
+
+    test('jobs in no release environment are left out', () {
+      expect(
+        releaseEnvironmentJobs('''
+jobs:
+  build:
+    runs-on: ubuntu-latest
+  deploy:
+    environment: staging
+''', envs),
+        isEmpty,
+      );
+    });
+
+    test('what cannot be read as a name or a condition fails', () {
+      for (final workflow in [
+        'jobs:\n  a:\n    environment: \${{ inputs.env }}\n',
+        'jobs:\n  a:\n    environment: {url: https://example.com}\n',
+        'jobs:\n  a:\n    environment: native-build\n    if: true\n',
+        'jobs: [a]\n',
+        '- not a workflow\n',
+      ]) {
+        expect(
+          () => releaseEnvironmentJobs(workflow, envs),
+          throwsFormatException,
+          reason: workflow,
+        );
+      }
+    });
+  });
+}
+
+/// The jobs of [workflow] that run in one of [environments] (given in lower
+/// case), each with its job-level `if:`, null when it has none. Environment
+/// names are compared as GitHub compares them, without case.
+///
+/// Parsed as YAML, so comments, continued lines, quoting and the map form of
+/// `environment:` read as GitHub reads them. What cannot be read as a literal
+/// — an environment named by an expression or a map without a name, an `if:`
+/// that is not a string, a file that is not a mapping — throws: it could be
+/// one of [environments], and a check that cannot tell must not pass.
+List<({String name, String environment, String? condition})>
+releaseEnvironmentJobs(String workflow, Set<String> environments) {
+  final document = loadYaml(workflow);
+  if (document is! YamlMap) {
+    throw const FormatException('A workflow is a mapping.');
+  }
+  final jobs = document['jobs'];
+  if (jobs == null) return const [];
+  if (jobs is! YamlMap) throw const FormatException('jobs: is not a mapping.');
+  if (jobs.containsKey('<<')) {
+    throw const FormatException('jobs: a merge key is not read.');
+  }
+  final found = <({String name, String environment, String? condition})>[];
+  for (final MapEntry(:key, :value) in jobs.entries) {
+    if (value is! YamlMap) throw FormatException('Job $key is not a mapping.');
+    // A merge key would hide what it merges from this reading.
+    if (value.containsKey('<<')) {
+      throw FormatException('Job $key: a merge key is not read.');
+    }
+    final environment = value['environment'];
+    if (environment == null) continue;
+    final name = switch (environment) {
+      final String literal => literal,
+      final YamlMap map when map['name'] is String => map['name'] as String,
+      _ => throw FormatException('Job $key: environment has no literal name.'),
+    };
+    if (name.contains(r'${{')) {
+      throw FormatException('Job $key: environment is an expression.');
+    }
+    if (!environments.contains(name.toLowerCase())) continue;
+    final condition = value['if'];
+    if (condition != null && condition is! String) {
+      throw FormatException('Job $key: if: is not a string.');
+    }
+    found.add((
+      name: '$key',
+      environment: name.toLowerCase(),
+      condition: condition as String?,
+    ));
+  }
+  return found;
+}
+
+/// Whether [condition] can hold only on a tag: a flat chain of `&&` with
+/// `github.ref_type == 'tag'` as one of its links. `||`, parentheses, `${{`
+/// and `}}` are refused rather than read. An alternative or a negated group
+/// could hold off a tag, and a job's `if:` is an expression already, so it
+/// needs no `${{ }}`: anything around one, such as a second wrapper or the
+/// newline a block scalar ends in, makes the condition a string, which
+/// actionlint reports as always true.
+bool requiresTag(String? condition) {
+  if (condition == null) return false;
+  if (RegExp(r'\|\||[()]|\$\{\{|\}\}').hasMatch(condition)) return false;
+  return condition
+      .split('&&')
+      .map((link) => link.trim())
+      .contains("github.ref_type == 'tag'");
 }

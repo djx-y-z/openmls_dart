@@ -454,11 +454,25 @@ Future<void> _handleWebBuild(
   // exist: see existingLocalWasmBuildFiles.
   output.dependencies.addAll(existingLocalWasmBuildFiles(packageRoot));
 
-  // Find the Flutter app root first
-  final appRoot = _findAppRoot(input.outputDirectoryShared);
+  // The app the project names comes first; only without one is it searched
+  // for. A named directory that is not a Flutter web app stops the build
+  // rather than receive a web/pkg/ of its own.
+  final appRoot = chooseWebAppRoot(
+    defined: webAppRootFromDefine(
+      raw: input.userDefines[webAppRootKey],
+      resolve: () => input.userDefines.path(webAppRootKey),
+      windows: Platform.isWindows,
+    ),
+    search: () => findAppRoot(input.outputDirectoryShared),
+  );
   if (appRoot == null) {
-    // ignore: avoid_print
-    print('Warning: Could not find Flutter app root for web build');
+    final projectRoot = findProjectRoot(input.outputDirectoryShared);
+    output.dependencies.addAll(appRootNotFoundDependencies(projectRoot));
+    // stderr, not stdout: Flutter shows a hook's stdout only under --verbose,
+    // and this build goes on to produce an app that cannot load the module.
+    // It shows only in a build that runs the hook: one served from the hook
+    // runner's cache is silent, which is why init()'s error says it too.
+    stderr.writeln(appRootNotFoundMessage(projectRoot));
     return;
   }
 
@@ -695,38 +709,205 @@ Future<void> provisionWasmCache({
   }
 }
 
-/// Finds the Flutter application root by searching parent directories from shared output.
+/// The user-define that names the app whose web/pkg/ gets the module, under
+/// `hooks: user_defines: <this package>:` in a pubspec.yaml.
 ///
-/// Uses the shared output directory as starting point and looks for a pubspec.yaml
-/// with a web/ directory, indicating this is a Flutter web application.
-/// Additionally verifies the pubspec.yaml depends on this package to avoid
-/// finding unrelated projects.
-/// Returns null if no Flutter app root is found.
-Uri? _findAppRoot(Uri sharedOutputDir) {
-  var dir = Directory.fromUri(sharedOutputDir);
+/// Flutter reads user-defines from one pubspec.yaml only: the one at the root
+/// of the project being built, which in a pub workspace is the workspace's.
+/// Measured on Flutter 3.38.4 and 3.50.1, a define in a workspace member's or
+/// a dependency's pubspec.yaml reaches no hook. In a workspace the hook runs
+/// once for all the apps in it, so one define can name one app.
+const webAppRootKey = 'web_app_root';
 
-  // Limit search depth to avoid infinite loops
-  for (var i = 0; i < 10; i++) {
-    final parent = dir.parent;
-    if (parent.path == dir.path) {
-      // Reached filesystem root
-      break;
-    }
-    dir = parent;
-
-    final pubspec = File('${dir.path}/pubspec.yaml');
-    if (pubspec.existsSync()) {
-      final webDir = Directory('${dir.path}/web');
-      if (webDir.existsSync()) {
-        // Verify this pubspec depends on our package
-        if (_pubspecDependsOnPackage(pubspec)) {
-          return dir.uri;
-        }
-      }
+/// The directory [webAppRootKey] names, as a URI ending in a slash, or null
+/// when the project sets no such define.
+///
+/// [raw] is the define as written and [resolve] the hooks package's reading of
+/// it, relative to the pubspec.yaml it came from. That reading parses the value
+/// as a URI reference, so it is refused rather than repaired where the two
+/// part ways: a `#` or a `?` would end the path there and name another
+/// directory than the one meant, a `%` would be decoded, and before hooks
+/// 2.2.0 a Windows drive letter was taken for a URI scheme. On Windows a path
+/// with a drive letter is therefore read here, by [Uri.file]. A `\` in a
+/// relative path is read as a `/`, as a separator on Windows; elsewhere a
+/// directory with one in its name cannot be named relatively. The slash
+/// matters as much: without it `web/pkg/` resolves beside the directory, not
+/// inside it.
+///
+/// Pure, [windows] included, so the whole table runs on any host.
+Uri? webAppRootFromDefine({
+  required Object? raw,
+  required Uri? Function() resolve,
+  required bool windows,
+}) {
+  if (raw == null) return null;
+  if (raw is! String || raw.trim().isEmpty) {
+    throw HookException(
+      _badWebAppRoot(raw, 'it must be the path of a directory'),
+    );
+  }
+  if (raw.contains(RegExp('[#?%]'))) {
+    throw HookException(
+      _badWebAppRoot(
+        raw,
+        'a #, a ? or a % in it would be read as part of a URI and change the '
+        'path, so they are not accepted there',
+      ),
+    );
+  }
+  Uri? uri;
+  if (windows && RegExp(r'^[A-Za-z]:[\\/]').hasMatch(raw)) {
+    uri = Uri.file(raw, windows: true);
+  } else {
+    try {
+      uri = resolve();
+    } on FormatException {
+      uri = null;
     }
   }
+  // A host is a network share: a UNC path on Windows, and nothing a path on
+  // any other system can name.
+  if (uri == null ||
+      uri.scheme != 'file' ||
+      uri.hasQuery ||
+      uri.hasFragment ||
+      (uri.host.isNotEmpty && !windows)) {
+    throw HookException(
+      _badWebAppRoot(raw, 'it does not read as a path on this machine'),
+    );
+  }
+  return uri.path.endsWith('/') ? uri : uri.replace(path: '${uri.path}/');
+}
 
-  return null;
+String _badWebAppRoot(Object raw, String why) =>
+    '$_packageName: hooks.user_defines.$_packageName.$webAppRootKey is '
+    '"$raw": $why. Nothing was written.';
+
+/// The app whose web/pkg/ gets the module: [defined], once [checkWebAppRoot]
+/// has accepted it, and only without one what [search] finds.
+///
+/// A define is an answer, not a hint: a search that would find another app is
+/// not asked. Public for its tests.
+Uri? chooseWebAppRoot({
+  required Uri? defined,
+  required Uri? Function() search,
+}) {
+  if (defined == null) return search();
+  checkWebAppRoot(defined);
+  return defined;
+}
+
+/// Refuses a [webAppRootKey] that names something other than a Flutter app
+/// with web support: no pubspec.yaml, or no web/ directory.
+///
+/// A mistyped path would otherwise get a web/pkg/ of its own, and the app
+/// meant would get nothing. Public for its tests.
+void checkWebAppRoot(Uri root) {
+  final missing = [
+    if (!File.fromUri(root.resolve('pubspec.yaml')).existsSync())
+      'pubspec.yaml',
+    if (!Directory.fromUri(root.resolve('web/')).existsSync()) 'web/',
+  ];
+  if (missing.isEmpty) return;
+  throw HookException(
+    '$_packageName: hooks.user_defines.$_packageName.$webAppRootKey names '
+    '${Directory.fromUri(root).path}, which has no ${missing.join(' and no ')}: '
+    'it must be a Flutter app with web support. Nothing was written.',
+  );
+}
+
+/// The root of the project being built: the nearest directory above
+/// [sharedOutputDir] that holds `.dart_tool/package_config.json`, or null.
+///
+/// The hook runner keeps its output under that `.dart_tool/`, and the
+/// pubspec.yaml beside it is the one Flutter reads user-defines from.
+Uri? findProjectRoot(Uri sharedOutputDir) {
+  var dir = Directory.fromUri(sharedOutputDir);
+  while (true) {
+    final parent = dir.parent;
+    if (parent.path == dir.path) return null;
+    dir = parent;
+    if (File('${dir.path}/.dart_tool/package_config.json').existsSync()) {
+      return dir.uri;
+    }
+  }
+}
+
+/// What a web build that found no app depends on: the pubspec.yaml at
+/// [projectRoot], while it exists (only then, as for
+/// [existingLocalWasmBuildFiles]).
+///
+/// The search looks there for an app that names this package. Undeclared, a
+/// fix there went unseen: making the app name the package leaves
+/// package_config.json as it was when the package was already in the graph,
+/// and the hook runner served the empty result again. Measured on Flutter
+/// 3.38.4: web/pkg/ stayed empty and nothing was printed. A define needs no
+/// such help, being part of the hook's input. Public for its tests.
+List<Uri> appRootNotFoundDependencies(Uri? projectRoot) => [
+  if (projectRoot != null) projectRoot.resolve('pubspec.yaml'),
+].where((file) => File.fromUri(file).existsSync()).toList();
+
+/// What the hook says when it has nowhere to put the module.
+///
+/// The hook runs only for an app that depends on this package, directly or
+/// through another one: measured on Flutter 3.38.4 and 3.50.1, building a
+/// workspace member that does not left this package's hook unrun. So the
+/// message may take the dependency for granted. [projectRoot] is where the
+/// define goes; null when the layout is not one the hook recognises.
+String appRootNotFoundMessage(Uri? projectRoot) {
+  final pubspec = projectRoot == null
+      ? 'the pubspec.yaml at the root of the project or workspace'
+      : File.fromUri(projectRoot.resolve('pubspec.yaml')).path;
+  const what =
+      '$_packageName: this web build found no Flutter app to copy the WASM '
+      'module into (web/pkg/): a web app built this way fails at init() in '
+      'the browser.';
+  final where =
+      'In a pub workspace, or with $_packageName only through another '
+      'package, name the app in $pubspec:';
+  return [
+    what,
+    where,
+    '  hooks:',
+    '    user_defines:',
+    '      $_packageName:',
+    '        $webAppRootKey: path/to/the/app/',
+    'One app per workspace: the hook runs once for all of its apps.',
+  ].join('\n');
+}
+
+/// Finds the Flutter app whose web/pkg/ gets the module, with no define to
+/// name it: the nearest directory above [sharedOutputDir] with a pubspec.yaml
+/// and a web/ directory, whose pubspec.yaml names this package.
+///
+/// The search stops at the root of the project being built (see
+/// [findProjectRoot]) and never looks above it. It used to go ten directories
+/// up from the hook runner's output, past that root: measured on Flutter
+/// 3.38.4 and 3.50.1, building an app that has this package only through
+/// another one laid web/pkg/ out in an unrelated app above it that names the
+/// package, and left its own empty. A layout with no recognisable root finds
+/// nothing, so the hook writes nowhere and says so. Public for its tests.
+Uri? findAppRoot(Uri sharedOutputDir) {
+  // No recognisable root: write nowhere rather than walk without a bound.
+  if (findProjectRoot(sharedOutputDir) == null) return null;
+  var dir = Directory.fromUri(sharedOutputDir);
+  while (true) {
+    final parent = dir.parent;
+    if (parent.path == dir.path) return null;
+    dir = parent;
+    final pubspec = File('${dir.path}/pubspec.yaml');
+    if (pubspec.existsSync() &&
+        Directory('${dir.path}/web').existsSync() &&
+        _pubspecDependsOnPackage(pubspec)) {
+      return dir.uri;
+    }
+    // The root of the project being built, tested here rather than compared
+    // with a path found by another walk: two spellings of one directory
+    // would let a comparison miss it and the search run on to the top.
+    if (File('${dir.path}/.dart_tool/package_config.json').existsSync()) {
+      return null;
+    }
+  }
 }
 
 /// Checks if a pubspec.yaml file depends on this package.

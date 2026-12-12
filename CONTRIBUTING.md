@@ -675,14 +675,19 @@ over one unchanged diff here produced three different lists.
 
 The publish workflow uses OIDC authentication to publish to pub.dev without tokens. This requires a one-time setup.
 
-**On pub.dev:**
+**On pub.dev** — automated publishing covers a package that is already there, so
+publish the first version by hand: `make publish-dry-run`, then
+`fvm dart pub publish` (`make publish` refuses to publish from a machine).
 
-1. Go to https://pub.dev and sign in
-2. Navigate to your publisher page (or create one)
-3. Go to **Admin** → **Automated publishing**
-4. Click **Enable automated publishing**
-5. Add your GitHub repository: `djx-y-z/openmls_dart`
-6. Set **Publishing from**: **GitHub Actions with tag** → tag pattern: `v*`
+1. Open the package's **Admin** tab, `https://pub.dev/packages/openmls/admin`
+2. Under **Automated publishing**, click **Enable publishing from GitHub Actions**
+3. **Repository**: `djx-y-z/openmls_dart`
+4. **Tag pattern**: `v{{version}}` — pub.dev refuses a pattern without
+   `{{version}}`, and takes a version only from the tag it names
+5. Check **Require GitHub Actions environment** and name it `pub.dev`. Without it
+   pub.dev takes a publish from any workflow that runs on that tag, and the
+   environment below gates only the job that names it.
+6. Click **Update**
 
 See [dart.dev/tools/pub/automated-publishing](https://dart.dev/tools/pub/automated-publishing) for details.
 
@@ -695,8 +700,77 @@ See [dart.dev/tools/pub/automated-publishing](https://dart.dev/tools/pub/automat
    - Uncheck **Allow administrators to bypass configured protection rules**
 4. Click **Save protection rules**
 
-> The `pub.dev` environment is required by the publish workflow. Protection rules ensure that every publish requires manual approval, preventing accidental releases.
+> The `pub.dev` environment is required by the publish workflow. Its protection rules make the publish job wait for manual approval, preventing accidental releases.
 
+<<<<<<< before updating
+=======
+## Releasing (two stages)
+
+Releasing happens in **two independent stages**, each with its own command and git
+tag — the `openmls_frb` native crate and the `openmls` Dart package
+are versioned and released separately.
+
+1. **Native crate (stage 1)** — from a clean, up-to-date `main`:
+   ```bash
+   make release-frb ARGS="--version X.Y.Z"
+   ```
+   Bumps `rust/Cargo.toml`, stamps the CHANGELOG highlight, and creates a
+   **signed** commit + tag `openmls_frb-X.Y.Z`, then pushes. The tag triggers
+   the native build workflow, which builds and publishes the platform binaries.
+   The commit/tag/push inherit your terminal, so you enter your signing passphrase
+   interactively during the command.
+
+2. **Dart package (stage 2)** — after the native build succeeds:
+   ```bash
+   make release ARGS="--version X.Y.Z"
+   ```
+   Verifies the stage-1 `openmls_frb-<crate>` release exists, validates with
+   a publish dry-run (on the clean, pre-bump tree), bumps `pubspec.yaml`,
+   finalizes the CHANGELOG (`[Unreleased]` → `[X.Y.Z]` + compare links; no empty
+   `[Unreleased]` is left behind — the next unreleased change recreates it), then
+   creates a **signed** commit + tag `vX.Y.Z` and pushes. `publish.yml` publishes
+   to pub.dev.
+
+   > **Do not delete the footer `[Unreleased]:` compare link** even when no
+   > `## [Unreleased]` heading is present between releases — it is load-bearing
+   > (the release scripts read it for the base URL and previous version, and the
+   > next unreleased change re-references it). It is intentionally retained, not
+   > stale.
+
+**Order matters:** stage 1 must finish first — the published package's build hook
+downloads the precompiled `openmls_frb-<crate>` binary, so it must already
+exist before you tag the pub.dev release.
+
+> Automated openmls update PRs **do not** bump the `openmls_frb`
+> crate or build binaries — dependency updates accumulate on `main` (tested from
+> source in CI), and you cut a native release deliberately with `make release-frb`.
+
+## Repository rulesets & tag protection
+
+This repository should be guarded by GitHub **repository rulesets** and a
+required-reviewer **environment**, so that a release of the native/crypto
+library takes an Admin's tag and a reviewer's approval to publish. What that
+does not hold against a collaborator with `write` is under *Residual risks* in
+[`.github/rulesets/README.md`](.github/rulesets/README.md):
+
+- **Signed commits** required on every branch except the bots' own —
+  `dependabot/**`, `update-openmls-*` and `update-template-v*`, which
+  their bots rebase and force-push (configure SSH or GPG signing). What those
+  bots push is signed by GitHub all the same, and it reaches `main` as a squash
+  merge that GitHub signs.
+- **`main`** protected (changes land via PR; force-push and deletion blocked).
+- **Tags** — creating, moving and deleting tags is reserved to Admins, who also
+  skip the ruleset's signature rule (the release scripts sign their tags). The
+  release-triggering `openmls_frb-*` / `v*` are the critical subset (they
+  start native / pub.dev publishing).
+- The **native-build publish** waits on a required reviewer (the `native-build`
+  environment), mirroring the `pub.dev` environment that gates pub.dev publishing.
+
+The maintainer runbook — what each ruleset does, exact `gh` commands to apply /
+verify / roll back, and how to configure the `native-build` environment — is in
+[`.github/rulesets/README.md`](.github/rulesets/README.md).
+
+>>>>>>> after updating
 ## Third-party notices
 
 `THIRD_PARTY_NOTICES.txt` is generated from the resolved Rust dependency graph

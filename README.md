@@ -297,6 +297,7 @@ rm -f build/*/dart_build.stamp    # drop the stale stamp, then run again
 flutter clean                     # the blunt version of the same thing
 ```
 
+<<<<<<< before updating
 ### Web: protection against a second tab needs a secure context
 
 Every tab of an origin runs its own WASM instance against one IndexedDB
@@ -315,6 +316,43 @@ origin. See [SECURITY.md](SECURITY.md) for the full statement.
 ## Building from Source
 
 ### For End Users
+=======
+### Web: in a pub workspace, or with openmls only through another package, name the app
+
+Unless told otherwise, the build hook copies the WASM module into the `web/pkg/` of the
+project being built — the directory holding the build's `.dart_tool/` — if it has a `web/`
+directory and its `pubspec.yaml` names `openmls`. It never looks above that directory. In a
+pub workspace that directory is the workspace's root, and an app that gets `openmls` through
+another package does not name it, so in both cases the app being built is not found: the
+build succeeds, its `web/pkg/` stays empty, and it fails at `init()`. (A workspace root
+that is itself a web app naming `openmls` gets the module instead.) When nothing is found
+the build prints a message saying so, but only in a build that runs the hook — one
+answered from the hook runner's cache prints nothing — which is why the `StateError` says
+it too.
+
+Name the app instead, in the `pubspec.yaml` at the root of the workspace (outside a
+workspace, the app's own). Flutter reads user-defines from that file only: a define in a
+workspace member's `pubspec.yaml` never reaches the hook.
+
+```yaml
+hooks:
+  user_defines:
+    openmls:
+      web_app_root: apps/my_app/   # relative to this pubspec.yaml, or absolute
+```
+
+- The directory must hold a `pubspec.yaml` and a `web/` directory, or the build stops with
+  an error and writes nothing.
+- A `#`, `?` or `%` in the path is refused: the hooks package reads the value as a URI, and
+  each of them would change which directory it names.
+- **One app per workspace.** The hook runs once for all the apps of a workspace, so a define
+  names one: building another app of the same workspace fills the named app's `web/pkg/`
+  and leaves its own empty, without a word.
+- Measured with `flutter build web` on Flutter 3.38.4 and 3.50.1; not measured under
+  `flutter run`.
+
+## Development
+>>>>>>> after updating
 
 **No setup required!** Precompiled native libraries are downloaded automatically from GitHub Releases during `flutter build`.
 
