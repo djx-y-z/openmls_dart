@@ -134,7 +134,7 @@ concurrency:
 
 jobs:
   # Turns the event into the reusable workflow's inputs, in one place. The native
-  # build runs on `workflow_dispatch` too, as a retry path on any ref, so only a
+  # build can be dispatched on any ref but publishes only from a tag, so only a
   # successful run on a ref named `openmls_frb-*` can mean there is a release to
   # test. It has the ref's name in `head_branch`, and `head_sha` is the commit that
   # produced the binaries: this workflow's own checkout would otherwise be main,

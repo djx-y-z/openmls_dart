@@ -8,6 +8,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// Whether we're running on web.
 const bool kIsWeb = true;
 
+/// This package's name, as its build hook reads user-defines under it.
+const _packageName = 'openmls';
+
 /// Web doesn't have isolates in the same way, use a constant.
 int getIsolateId() => 0;
 
@@ -60,7 +63,11 @@ Future<void> ensureWasmModuleServed(String moduleRoot) async {
     'init() would never complete. The build hook copies the module into '
     'web/pkg/. If `flutter run -d chrome` skipped the hook — on Flutter 3.38 '
     'to 3.41 a run for another platform makes it skip — run `flutter build '
-    'web` once, or delete build/*/dart_build.stamp, and run again.',
+    'web` once, or delete build/*/dart_build.stamp, and run again. In a pub '
+    'workspace, or with $_packageName only through another package, the hook '
+    'cannot find the app on its own: name it under hooks: user_defines: '
+    '$_packageName: web_app_root: in the pubspec.yaml at the root of the '
+    'workspace or project. One app per workspace.',
   );
 }
 

@@ -607,8 +607,9 @@ newest, so a problem a consumer would hit shows up as that run going red. That
 last part cannot stop the release; retracting is a decision.
 
 Repository rulesets restrict who can create the `openmls_frb-*` / `v*` release
-tags, and a required-reviewer `native-build` environment gates the native publish.
-See `.github/rulesets/README.md`.
+tags, and a required-reviewer `native-build` environment gates the native build's
+publish job. See `.github/rulesets/README.md`, whose *Residual risks* says what
+that gate does not hold against.
 
 ## Native Library Version
 

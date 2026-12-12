@@ -132,11 +132,12 @@ flaky download — is retried on the same tag and commit:
 - dispatch the workflow on the tag:
   `gh workflow run build-openmls.yml --ref openmls_frb-X.Y.Z`.
 
-Dispatch on the **tag**, never on `main`: the workflow builds the ref it is
-dispatched on and publishes under the crate version it finds there, so a
-dispatch on a `main` that has moved on would publish other code under this
-version. Nothing is published until every leg is green — `create-release`
-needs them all.
+Dispatch on the **tag**, never on `main`: `create-release` runs only on a
+tag, so a dispatch on a branch publishes nothing and cannot retry a release.
+After a retry, check that the release exists
+(`gh release view openmls_frb-X.Y.Z`), not the colour of the run: a run that
+published nothing can still end green. Nothing is published until every leg
+is green — `create-release` needs them all.
 
 **A failure caused by the code** — a compile error, a failing check — cannot
 be retried, because the tag points at the commit that fails. The version is

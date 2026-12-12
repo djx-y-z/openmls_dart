@@ -32,7 +32,8 @@ push a `openmls_frb-*` / `v*` tag or dispatch the workflow and ship a native
 binary to consumers with no review — a supply-chain risk for a native/crypto
 library. By contrast the pub.dev publish (`publish.yml`) is gated by the `pub.dev`
 environment's required reviewers. The rulesets + `native-build` environment below
-bring the native build up to the same bar.
+bring the native build up to the same bar, for runs of the workflows as written;
+*Residual risks* says what the gate does not hold against.
 
 ## The rulesets
 
@@ -79,8 +80,8 @@ under *Apply* does that and touches nothing else. No automation needs the role:
 the workflows react to tags and create GitHub Releases for tags that already
 exist, and GitHub Apps, Dependabot and `GITHUB_TOKEN` were never on the list.
 A co-maintainer who has to cut releases needs the Admin role. Whoever pushes a
-tag, a publish still waits for the required reviewers of the `native-build` and
-`pub.dev` environments.
+tag, a publish by these workflows still waits for the required reviewers of the
+`native-build` and `pub.dev` environments.
 
 ### Required status checks
 
@@ -402,8 +403,16 @@ publish. `make setup-repo-protections` configures both the same way
   included, before the job starts, and one mistaken approval can no longer
   publish from one. Only an Admin can create those tags (*Protect release
   tags* above). A run dispatched on a tag, to repeat a release build, still
-  enters. `publish` is skipped on a branch outright, since `validate-package`
-  makes its dry run; `create-release` is left to the policy, which refuses it.
+  enters. Both publishing jobs also skip themselves on a branch
+  (`github.ref_type == 'tag'`): `publish` because `validate-package` makes its
+  dry run, and `create-release` so that an honest dispatch on a branch
+  publishes nothing even before this policy is set. That condition is part of
+  the workflow file on the dispatched ref, which whoever can push the ref can
+  change, so it is no control against them. This policy is the control for
+  the two jobs that name an environment; it does not bind a job that names
+  none.
+  `test/scripts/repo_protections_test.dart` keeps the condition from being
+  lost by mistake.
 - **No admin bypass,** so an Admin's run waits for the review too.
 - **Approving one's own run is allowed:** with a single maintainer, whoever
   pushes the release tag is the only person who can approve it.
@@ -449,10 +458,33 @@ reported and left in place.
 
 ## Residual risks (out of scope for rulesets)
 
-- **Build-time code execution.** On a `workflow_dispatch` run off an attacker's
-  branch, their `build.rs` / proc-macros still *execute* in the build runners
-  before the `create-release` approval gate. Keep those jobs free of secrets, so
-  the blast radius is CPU, not credential theft.
+- **A collaborator with `write`.** The `native-build` approval gate binds only
+  the jobs that name its environment, and a workflow file comes from the ref its
+  run starts on, which whoever can push that ref can change. Against someone
+  with `write`, then, the limit is who holds `write`, not the gate. They need no
+  workflow to change what consumers download: `write` can edit a GitHub Release,
+  so unless that release is immutable (a setting that covers only releases
+  published after it is turned on), a published version's archives can be
+  replaced together with the checksums file the build hook verifies them
+  against. What still holds against them: the tag rulesets keep them from
+  creating, moving or deleting a tag, so pub.dev, which takes a version only
+  from a run on the tag its tag pattern names for that version, gets one only
+  when an Admin pushes it. Which workflow that run is, pub.dev does not check.
+  Without its *Require GitHub Actions environment* (*Setting up pub.dev
+  Publishing* in `CONTRIBUTING.md`) any workflow run on that tag can publish;
+  with it, any job that names the `pub.dev` environment, once a reviewer
+  approves it. While `main` requires no approval (*Optional hardening* above),
+  either can be a workflow of theirs, `publish.yml` itself included: with the
+  requirement the reviewer's approval is then the only check left, and without
+  it there is none.
+- **Build-time code execution.** A run dispatched on a branch executes that
+  branch's `build.rs` and proc-macros, its dependencies' included, in the build
+  runners before the `create-release` approval gate. Keeping those jobs free of
+  secrets bounds what a malicious build script can take. It does not bound
+  whoever can push the branch: they can change the workflow file itself, and a
+  job of theirs can read any repository or organization secret. Only the
+  secrets of an environment that will not run their job — a tag-only policy, or
+  a reviewer other than them — are out of their reach.
 - **Binary authenticity.** Every native release is now attested with SLSA build
   provenance (`actions/attest-build-provenance`), with an offline-verifiable
   Sigstore bundle attached to the release — see `SECURITY.md → Supply Chain
