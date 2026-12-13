@@ -67,7 +67,9 @@ __pycache__/
 example/ios/Podfile.lock
 example/macos/Podfile.lock
 
-# Downloaded WASM files (auto-downloaded by hook/build.dart)
+# Where the build hook of template versions before the web module became a
+# package asset put it; nothing writes here now. Kept ignored so a copy left in
+# a working tree is not committed: delete the directory once it is gone.
 example/web/pkg/
 
 # FRB generated (optional: you may want to track these)

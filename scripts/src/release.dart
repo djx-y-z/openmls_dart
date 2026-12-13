@@ -59,7 +59,15 @@ Future<void> releasePackage({
   final releaseDate = date ?? _today();
   final packageDir = getPackageDir();
   final tag = 'v$version';
-  const releaseFiles = ['pubspec.yaml', 'CHANGELOG.md'];
+  // The web's WASM module ships in the package, so a release commits the module
+  // the native build released for its crate version, and the manifest that
+  // records it (`make fetch-web`, below).
+  const webModuleFiles = [
+    'wasm/openmls_frb.js',
+    'wasm/openmls_frb_bg.wasm',
+    'web_module.json',
+  ];
+  const releaseFiles = ['pubspec.yaml', 'CHANGELOG.md', ...webModuleFiles];
 
   // ---- Preconditions -------------------------------------------------------
   await ensureGitRepo();
@@ -78,10 +86,19 @@ Future<void> releasePackage({
     // Interrupting a run (Ctrl-C) between the bump and the commit leaves
     // exactly this release's own files modified — and kills the script before
     // it can say what to do about it, so say it here instead.
-    final hint = onlyTheseFilesDirty(status, releaseFiles)
+    // `make build-web` installs over the committed module, and the release
+    // installs the released one itself. Untracked files count here: before
+    // the first release, the module's files are new.
+    final hint = _onlyTheseChanged(status, webModuleFiles)
+        ? 'wasm/ holds a module that is not the committed one, such as a '
+              'local build (`make build-web`); the release installs the '
+              'released module itself. Put the committed one back with: '
+              'make restore-web'
+        : _onlyTheseChanged(status, releaseFiles)
         ? "Only this release's own files are modified, so an earlier run was "
               'probably interrupted before its commit. Discard it with: '
-              "git restore --staged --worktree ${releaseFiles.join(' ')}"
+              'git restore --staged --worktree pubspec.yaml CHANGELOG.md '
+              '&& make restore-web'
         : 'Commit or stash changes first.';
     throw Exception('Working tree is not clean. $hint');
   }
@@ -250,8 +267,31 @@ Future<void> releasePackage({
     );
     _finalizeChangelogFile(packageDir, version, releaseDate);
 
+    // The module the native build released for this crate version, checked
+    // against the release's checksums file and its build attestation, and
+    // recorded in web_module.json; unchanged files when it is already there.
+    // The dry run above saw the module committed before this release, which
+    // is why publish.yml checks the tagged module against the release again.
+    logStep('Installing the released WASM module (make fetch-web)...');
+    try {
+      await runInherit('make', [
+        'fetch-web',
+      ], failMessage: 'make fetch-web failed');
+    } catch (_) {
+      await _revertReleaseFiles(packageDir, releaseFiles);
+      rethrow;
+    }
+    // The dry run above ran before the module was installed, so on the first
+    // release that installs one it had no module to look for. A .pubignore
+    // rule that left it out would publish a package whose web build cannot
+    // load, and only publish.yml would see it, after the tag.
+    await _checkArchiveHoldsModule(packageDir, releaseFiles, webModuleFiles);
+
     logStep('Changes to be committed:');
     await runInherit('git', ['--no-pager', 'diff', '--stat', ...releaseFiles]);
+    // `git diff` leaves out files git does not track yet: the module's, on the
+    // first release that installs one.
+    await runInherit('git', ['status', '--short', '--', ...webModuleFiles]);
   }
 
   // ---- pub.dev size limits -------------------------------------------------
@@ -270,11 +310,11 @@ Future<void> releasePackage({
   }
   final overLimit = sizes.where((c) => c.status == PubLimitStatus.over);
   if (overLimit.isNotEmpty) {
-    if (!resuming) await git(['checkout', '--', ...releaseFiles]);
+    if (!resuming) await _revertReleaseFiles(packageDir, releaseFiles);
     throw Exception(
       'pub.dev would refuse this upload: ${overLimit.join('; ')}. '
       '${pubLimitAdvice(overLimit.first)}'
-      '${resuming ? '' : ' Reverted pubspec.yaml and CHANGELOG.md.'}',
+      "${resuming ? '' : " Reverted the release's files."}",
     );
   }
 
@@ -300,8 +340,8 @@ Future<void> releasePackage({
         'left in place — re-run the same command to continue from here.',
       );
     } else {
-      await git(['checkout', '--', ...releaseFiles]);
-      logWarn('Aborted. Reverted pubspec.yaml and CHANGELOG.md.');
+      await _revertReleaseFiles(packageDir, releaseFiles);
+      logWarn("Aborted. Reverted the release's files.");
     }
     return;
   }
@@ -311,6 +351,10 @@ Future<void> releasePackage({
   // passphrase is not re-prompted by the signing tool, and aborting here would
   // strand the release mid-sequence.
   if (!resuming) {
+    // What is committed is what `make fetch-web` installed, nothing since.
+    await runInherit('make', [
+      'verify-web',
+    ], failMessage: 'make verify-web failed');
     logStep('Committing (you may be prompted for your signing passphrase)...');
     await runInherit('git', ['add', ...releaseFiles]);
     await runInheritRetry(
@@ -326,7 +370,7 @@ Future<void> releasePackage({
           'git commit failed (pre-commit checks or signing). The version bump '
           'is still staged — fix the issue and re-run `git commit`/`git tag` '
           'manually, or discard it with `git restore --staged --worktree '
-          'pubspec.yaml CHANGELOG.md` and re-run the release.',
+          "${releaseFiles.join(' ')}` and re-run the release.",
     );
   }
 
@@ -369,6 +413,65 @@ Future<void> releasePackage({
 
   logSuccess('Pushed. "Publish to pub.dev" will publish v$version.');
   logInfo('Watch it: gh run watch (or the Actions tab).');
+}
+
+/// Whether every change `git status --porcelain` reports is to one of [files],
+/// untracked files included.
+bool _onlyTheseChanged(String porcelainStatus, List<String> files) {
+  final lines = porcelainStatus
+      .split('\n')
+      .where((line) => line.trim().isNotEmpty)
+      .toList();
+  return lines.isNotEmpty &&
+      lines.every(
+        (line) => line.length > 3 && files.contains(line.substring(3)),
+      );
+}
+
+/// Throws, after reverting [releaseFiles], when the archive `dart pub publish`
+/// would upload lacks one of [moduleFiles]. Its exit status says nothing here:
+/// the modified tree is a warning of its own.
+Future<void> _checkArchiveHoldsModule(
+  Directory packageDir,
+  List<String> releaseFiles,
+  List<String> moduleFiles,
+) async {
+  logStep('Checking that the package would hold the module...');
+  final dryRun = await Process.run(Platform.resolvedExecutable, [
+    'pub',
+    'publish',
+    '--dry-run',
+  ], workingDirectory: packageDir.path);
+  final listing = '${dryRun.stdout}${dryRun.stderr}';
+  final missing = [
+    for (final path in moduleFiles)
+      if (!listing.contains(path.split('/').last)) path,
+  ];
+  if (missing.isEmpty) return;
+  await _revertReleaseFiles(packageDir, releaseFiles);
+  throw Exception(
+    'The package would not hold ${missing.join(', ')}: a .pubignore or '
+    ".gitignore rule leaves it out. Reverted the release's files.",
+  );
+}
+
+/// Puts [files] back as HEAD has them, and deletes those HEAD does not
+/// track: on the first release that installs the web module, its files are
+/// new.
+Future<void> _revertReleaseFiles(
+  Directory packageDir,
+  List<String> files,
+) async {
+  final tracked = (await git([
+    'ls-files',
+    '--',
+    ...files,
+  ])).split('\n').where((line) => line.isNotEmpty).toSet();
+  if (tracked.isNotEmpty) await git(['checkout', '--', ...tracked]);
+  for (final path in files.where((f) => !tracked.contains(f))) {
+    final file = File('${packageDir.path}/$path');
+    if (file.existsSync()) file.deleteSync();
+  }
 }
 
 /// Rewrites the top-level `version:` in pubspec.yaml to [version].

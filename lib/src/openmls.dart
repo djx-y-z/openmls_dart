@@ -41,12 +41,14 @@ const _nativeAssetId = 'package:openmls/openmls';
 ///
 /// ### For Web
 ///
-/// The WASM module is loaded from the `pkg/` directory automatically.
+/// The WASM module ships in the package as a Flutter web asset, and is loaded
+/// from where Flutter serves it (`assets/packages/openmls/wasm/`).
 /// Custom library paths are not supported on web.
 ///
 /// ### For Flutter apps
 ///
-/// The build hook downloads the native library or WASM module automatically.
+/// The build hook downloads the native library automatically; on the
+/// web, the WASM module ships in the package as a Flutter asset.
 /// No manual setup required.
 ///
 /// ### For pure Dart CLI apps
@@ -107,15 +109,13 @@ class Openmls {
   /// 3. FRB default (flutter_rust_bridge's default loader)
   static Future<ExternalLibrary> _loadLibrary(String? customPath) async {
     // coverage:ignore-start
-    // On web, always use the default WASM loading — after making sure the
-    // module is there, since flutter_rust_bridge's loader waits forever for
-    // one that is not.
+    // On web, the WASM module this package ships as a Flutter asset; see
+    // loadWebModule for why it is not flutter_rust_bridge's default loader.
+    // Its global is the name the generated bindings read it by.
     if (platform.kIsWeb) {
-      const config = RustLib.kDefaultExternalLibraryLoaderConfig;
-      await platform.ensureWasmModuleServed(
-        '${config.webPrefix ?? ''}${config.stem}',
+      return platform.loadWebModule(
+        RustLib.kDefaultExternalLibraryLoaderConfig.wasmBindgenName,
       );
-      return await loadExternalLibrary(config);
     }
     // coverage:ignore-end
 

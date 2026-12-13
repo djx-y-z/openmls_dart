@@ -54,6 +54,31 @@
 
 #### Changed
 
+- **copier template adopted: v4.27.1 → v4.28.0** — the web module now ships with
+  the package as a Flutter asset instead of being copied into an app's
+  `web/pkg/`; release and CI paths account for the committed module.
+  `pubspec.yaml` declares `wasm/` for web, and
+  `lib/src/platform/platform_web.dart` asks Flutter's asset manager for the
+  script and WASM URLs before loading them. This lets dependent apps, including
+  workspace members and apps using the package indirectly, receive the asset
+  without locating an app for a build hook. `make build-web` installs local
+  output over `wasm/`, and `make restore-web` restores the committed copy.
+  `flutter_rust_bridge.yaml` names the module global `openmls_frb_wasm_bindgen`;
+  `Makefile` uses the generated binding name for the loader script, so this
+  package can coexist with another package using a different global.
+
+  `scripts/src/release.dart` adds the module and `web_module.json` to package
+  release files, fetches the crate release's module, checks the package archive
+  includes it, and runs `make verify-web` before committing.
+  `.githooks/pre-commit` checks staged module changes with
+  `make verify-web-staged`. The reusable test and publish workflows call
+  `make verify-web-release`, and the publish path checks the tagged module
+  against the crate release before upload. The README, `CLAUDE.md`,
+  `SECURITY.md`, and contributor guidance were updated to describe the asset,
+  release workflow, and security checks. `CONTRIBUTING.md` is conflicted; the
+  template side offers two-stage release and repository-ruleset guidance.
+  `rust/Cargo.toml` is conflicted; the template side offers a `wasm-bindgen`
+  0.2.93 minimum for the loader's init call.
 - **Copier template v4.26.0 → v4.27.1** — `build-openmls.yml` publishes only
   from the crate's own tag: `create-release` also requires a tag ref, and
   `check-release` compares the whole tag name with

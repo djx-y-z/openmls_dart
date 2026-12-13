@@ -82,3 +82,14 @@ topics:
   - messaging
   - e2ee
   - rust
+
+# The web's WASM module ships in the package, in wasm/ (committed, and checked
+# against the attested release by `make release` and publish.yml): Flutter
+# bundles a dependency's assets into every app that depends on it — directly,
+# through another package, or in a pub workspace — and init() loads it from
+# there. Web only from Flutter 3.41; earlier versions ignore `platforms:` and
+# bundle the two files on every platform.
+flutter:
+  assets:
+    - path: wasm/
+      platforms: [web]
