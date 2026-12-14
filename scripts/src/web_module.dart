@@ -280,7 +280,10 @@ WebModuleManifest? verifyCommitted(
 }
 
 /// Writes [webModuleDir] and [webModuleManifestPath] as the index holds them,
-/// which is what the next commit records, under [into] for [verifyCommitted].
+/// which is what the next commit records, under [into] for [verifyCommitted]:
+/// each blob byte for byte. `git checkout-index` would apply the checkout's
+/// line-ending conversion, and under `core.autocrlf=true` (Windows' default) a
+/// loader script with no `binary` attribute would no longer match its manifest.
 void checkoutStaged(Directory packageDir, Directory into) {
   final listed = Process.runSync('git', [
     'ls-files',
@@ -294,17 +297,22 @@ void checkoutStaged(Directory packageDir, Directory into) {
   }
   final paths = (listed.stdout as String)
       .split('\u0000')
-      .where((path) => path.isNotEmpty)
-      .toList();
-  if (paths.isEmpty) return;
-  final checkout = Process.runSync('git', [
-    'checkout-index',
-    '--prefix=${into.path}/',
-    '--',
-    ...paths,
-  ], workingDirectory: packageDir.path);
-  if (checkout.exitCode != 0) {
-    throw WebModuleException('git checkout-index failed: ${checkout.stderr}');
+      .where((path) => path.isNotEmpty);
+  for (final path in paths) {
+    final blob = Process.runSync(
+      'git',
+      ['cat-file', 'blob', ':$path'],
+      workingDirectory: packageDir.path,
+      stdoutEncoding: null,
+    );
+    if (blob.exitCode != 0) {
+      throw WebModuleException(
+        'git cat-file blob :$path failed: ${blob.stderr}',
+      );
+    }
+    File('${into.path}/$path')
+      ..createSync(recursive: true)
+      ..writeAsBytesSync(blob.stdout as List<int>);
   }
 }
 

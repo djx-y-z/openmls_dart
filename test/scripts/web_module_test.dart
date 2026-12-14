@@ -425,6 +425,10 @@ void main() {
 
       setUp(() {
         git(['init', '-q']);
+        // As Windows has it by default, for every git command in the
+        // repository, the check's own included. The check reads the blobs, so
+        // the checkout's line endings must not matter, on any system.
+        git(['config', 'core.autocrlf', 'true']);
         files();
         manifest();
         git(['add', '.']);

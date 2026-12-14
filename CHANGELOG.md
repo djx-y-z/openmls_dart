@@ -56,7 +56,11 @@
   "0.2"`, after its `idb` and `web-time` lines; in `CONTRIBUTING.md` the
   template inserted its *Releasing* section where this project has its own
   further down, so only the new stage-2 step, installing the module, was
-  carried there.
+  carried there. The staged module check reads the index's blobs rather than
+  a checkout, as the template's next release does: on Windows
+  `git checkout-index` converted the loader script's line endings, and two of
+  its tests failed. `example/.gitignore` drops `web/pkg/`, which nothing
+  writes any more.
 - **Copier template v4.26.0 → v4.27.1** — `build-openmls.yml` publishes only
   from the crate's own tag: `create-release` also requires a tag ref, and
   `check-release` compares the whole tag name with
