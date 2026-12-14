@@ -76,7 +76,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
         stem: 'openmls_frb',
         ioDirectory: 'rust/target/release/',
         webPrefix: 'pkg/',
-        wasmBindgenName: 'wasm_bindgen',
+        wasmBindgenName: 'openmls_frb_wasm_bindgen',
       );
 }
 

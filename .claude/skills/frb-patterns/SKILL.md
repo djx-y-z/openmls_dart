@@ -378,5 +378,6 @@ while the rest of the crate denies it.
 
 ### Building WASM
 ```bash
-make build-web
+make build-web     # installs over the committed wasm/, which the example loads
+make restore-web   # the committed module again; a local build is never committed
 ```

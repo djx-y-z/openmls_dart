@@ -206,7 +206,11 @@ bool confirm(String prompt) {
 /// false, so the caller falls back to its generic message rather than
 /// suggesting a command that would not work — or, worse, one that would discard
 /// something else.
-bool onlyTheseFilesDirty(String porcelainStatus, List<String> files) {
+bool onlyTheseFilesDirty(
+  String porcelainStatus,
+  List<String> files, {
+  bool untracked = false,
+}) {
   final lines = porcelainStatus
       .split('\n')
       .where((l) => l.trim().isNotEmpty)
@@ -214,7 +218,9 @@ bool onlyTheseFilesDirty(String porcelainStatus, List<String> files) {
   if (lines.isEmpty) return false;
   return lines.every(
     (l) =>
-        l.length > 3 && !l.startsWith('??') && files.contains(l.substring(3)),
+        l.length > 3 &&
+        (untracked || !l.startsWith('??')) &&
+        files.contains(l.substring(3)),
   );
 }
 

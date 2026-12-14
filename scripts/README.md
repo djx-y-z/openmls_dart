@@ -12,6 +12,7 @@ Development scripts for managing the openmls Dart package.
 | `check_new_upstream_version.dart` | Check for new upstream openmls version | `make check-new-openmls-version` |
 | `check_exists_frb_release.dart` | Check if FRB release exists on GitHub | `make check-exists-openmls-frb-release` |
 | `check_template_updates.dart` | Check for new copier template version | `make check-template-updates` |
+| `web_module.dart` | Install and check the web module committed in `wasm/` | `make fetch-web`, `make verify-web`, `make verify-web-release`, `make check-web` |
 | `verify_example_coverage.dart` | Fail on a bridged function the example's integration tests never call | `make verify-example-coverage` |
 | `verify_example_library.dart` | Check the integration tests ran on the library they meant to | `make verify-example-library` |
 | `test_example_ci.dart` | Run the integration tests as CI does: a failed test fails at once, a run that never got that far runs again | `make test-example-ci` |
@@ -109,8 +110,15 @@ make build ARGS="--target aarch64-apple-ios"
 # Build for Android (requires cargo-ndk + Android NDK)
 make build-android ARGS="--target aarch64-linux-android"
 
-# Build WASM for web (requires wasm-pack)
+# Build WASM for web (requires wasm-pack), installed over the committed wasm/
 make build-web
+make restore-web    # back to the committed module
+
+# The committed module (scripts/web_module.dart)
+make fetch-web             # the released module of the crate version (rewrites wasm/; gh)
+make verify-web            # wasm/ against web_module.json, offline
+make verify-web-release    # ...and against the attested release (gh)
+make check-web             # wasm/ fits this tree, before a web run
 
 # Run tests (uses local build)
 make test

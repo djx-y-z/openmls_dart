@@ -23,3 +23,16 @@ THIRD_PARTY_NOTICES.txt -text
 # git would still report the tree clean (it normalizes CRLF away on diff), so
 # the churn is silent, and the invariant would hold only on Unix.
 .fvmrc -text
+
+# The web's WASM module, committed in wasm/ and checked byte for byte against
+# web_module.json and the attested release (`make verify-web`,
+# `make verify-web-release`). `binary` is `-text -diff -merge`: without it, a
+# checkout under `core.autocrlf=true` rewrites the line endings of the JS
+# loader script, which then matches neither the manifest nor the release —
+# measured: another SHA256 under autocrlf, the same one with `binary`. It saves
+# no space: git compresses the files and stores a new version as a delta either
+# way (about 350 KiB a version, measured on four releases). The two files by
+# name: anything else in wasm/ keeps a diff a reviewer can read, and `make
+# verify-web` refuses it.
+/wasm/openmls_frb.js binary
+/wasm/openmls_frb_bg.wasm binary

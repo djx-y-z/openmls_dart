@@ -648,7 +648,7 @@ jobs:
           ## openmls_frb ${VERSION} Native Libraries
 
           Pre-built Flutter Rust Bridge native libraries for all supported platforms.
-          **These archives are downloaded automatically by \`hook/build.dart\` during Dart/Flutter builds.**
+          **The native archives are downloaded automatically by \`hook/build.dart\` during Dart/Flutter builds; the wasm32 one is the module the package ships in \`wasm/\`, which its release installs.**
           **Based on [openmls ${NATIVE_VERSION}](https://crates.io/crates/openmls/${NATIVE_VERSION})**
 
           ### Platforms
