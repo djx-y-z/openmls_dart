@@ -465,6 +465,63 @@ mod tests {
         }
     }
 
+    /// An explicit capabilities list may name only suites this build can run.
+    ///
+    /// A leaf's capabilities tell peers which suites its client supports, and a
+    /// group's creator may pick any of them: listing one the provider cannot
+    /// execute promises what this client cannot do. Explicit capabilities reach
+    /// OpenMLS through `capabilities_to_native` alone (key packages, group
+    /// creation, leaf-node updates), so it is held here to the provider, for
+    /// every code point OpenMLS knows and in both directions: a suite a later
+    /// openmls adds cannot drift either way.
+    #[test]
+    fn explicit_capabilities_agree_with_the_provider() {
+        let hybrid = HybridCrypto::new();
+        let caps = |ciphersuites: Vec<u16>| crate::api::types::MlsCapabilities {
+            versions: vec![],
+            ciphersuites,
+            extensions: vec![],
+            proposals: vec![],
+            credentials: vec![],
+        };
+
+        let mut known = 0;
+        let mut unknown = None;
+        for code in 0..=u16::MAX {
+            let Ok(cs) = Ciphersuite::try_from(code) else {
+                unknown.get_or_insert(code);
+                continue;
+            };
+            known += 1;
+            let converted = crate::api::types::capabilities_to_native(&caps(vec![code]));
+            assert_eq!(
+                converted.is_ok(),
+                hybrid.supports(cs).is_ok(),
+                "explicit capabilities [0x{code:04x}] ({cs:?}): converter says {converted:?}, \
+                 provider says {:?}",
+                hybrid.supports(cs),
+            );
+        }
+        // Without a suite OpenMLS knows and this build cannot run, the loop
+        // above would compare nothing that could disagree.
+        assert!(
+            known > hybrid.supported_ciphersuites().len(),
+            "OpenMLS knows {known} suites, all of them runnable here",
+        );
+
+        // Every runnable suite at once, X-Wing included, is still accepted, and
+        // so is the empty list, which stands for OpenMLS's defaults.
+        let all: Vec<u16> = hybrid.supported_ciphersuites().into_iter().map(u16::from).collect();
+        crate::api::types::capabilities_to_native(&caps(all)).expect("every runnable suite");
+        crate::api::types::capabilities_to_native(&caps(vec![])).expect("the defaults");
+
+        // A code point OpenMLS does not know is refused as before.
+        let unknown = unknown.expect("some code point OpenMLS does not know");
+        let refused = crate::api::types::capabilities_to_native(&caps(vec![unknown]))
+            .expect_err("an unknown code point");
+        assert!(refused.starts_with("Invalid ciphersuite"), "{refused}");
+    }
+
     /// Helper: MlsCiphersuite has no PartialEq (FRB type) — compare via native.
     fn ciphersuite_to_native_eq(
         a: &crate::api::types::MlsCiphersuite,

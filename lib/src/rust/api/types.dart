@@ -207,6 +207,13 @@ class MlsCapabilities {
   /// returns, ten of them experimental post-quantum suites. To advertise a
   /// narrower set, list the code points explicitly (e.g. `[0x0001, 0x0002,
   /// 0x0003]` for the IANA-registered MLS 1.0 suites only).
+  ///
+  /// Passed in, to build a key package, a group or a leaf-node update, the
+  /// list may name only suites `supportedCiphersuites` returns (each
+  /// `MlsCiphersuite` value's documentation gives its code point): peers may
+  /// pick any suite a leaf lists, so one this build does not run is refused,
+  /// such as 0x0004 to 0x0007, which OpenMLS knows and this build cannot
+  /// run. Read back from a leaf, the list is whatever that leaf advertises.
   final Uint16List ciphersuites;
 
   /// Supported extension types.
