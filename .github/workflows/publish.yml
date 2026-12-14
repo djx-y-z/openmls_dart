@@ -286,6 +286,9 @@ jobs:
   # ============================================
   # After the upload, so nothing here can stop it: a red run means a published
   # version has a problem, and retracting it or following it up is a decision.
+  # Unless a job here never got a runner, which proves nothing either way:
+  # `rerun-unstarted.yml` runs such a job again by itself, up to the run's
+  # third attempt, and after that it is for a person to re-run.
   # Twice, because the pin is ours and the newest Flutter is what a new consumer
   # has, and the two have run the build hook differently before.
   verify-published:
