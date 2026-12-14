@@ -1,3 +1,22 @@
+## [Unreleased]
+
+### For Contributors
+
+#### Changed
+
+- **copier template adopted: v4.28.0 → v4.28.2** — release checks can rerun
+  automatically if they never got a runner.
+  `.github/workflows/rerun-unstarted.yml` now listens for `Publish to pub.dev`
+  as well as the existing workflows and uses `github.event.workflow_run.path`
+  (`WORKFLOW_PATH`) to identify `.github/workflows/publish.yml`. For that
+  workflow, it leaves the run alone if any failed job is not `verify-published`
+  or `verify-published-on-stable`: rerunning another failed job could queue the
+  upload again, so the release remains a human decision. This lets checks after
+  upload recover from runner unavailability without a manual rerun; the
+  accompanying comment in `.github/workflows/publish.yml` says this is limited
+  to the run's third attempt, then needs a person. `.copier-answers.yml` now
+  records `_commit: v4.28.2`.
+
 ## [4.2.0] - 2026-12-14
 
 ### For Users
