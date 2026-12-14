@@ -2,6 +2,14 @@
 
 ### For Users
 
+#### ✨ Highlights
+
+- **The web's WASM module ships in the package** — every Flutter web app
+  that depends on `openmls` gets it with nothing to set up, under
+  `--web-content-hash` too, and `openmls` loads beside other
+  flutter_rust_bridge packages in one app.
+- **openmls v0.9.2** — unchanged this release.
+
 #### Changed
 
 - **The web's WASM module ships in the package, and loads with nothing to set
