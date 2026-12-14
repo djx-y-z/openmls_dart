@@ -100,7 +100,7 @@ block-buffer 0.10.4
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T75]
 
-block-buffer 0.12.1
+block-buffer 0.12.2
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T81]
 
@@ -177,7 +177,7 @@ cpufeatures 0.2.17
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T105]
 
-cpufeatures 0.3.1
+cpufeatures 0.3.2
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T106]
 
@@ -214,7 +214,7 @@ ctr 0.9.2
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T77]
 
-ctutils 0.4.8
+ctutils 0.4.9
   License: Apache-2.0 OR MIT
   Texts:   LICENSE-APACHE [T6], LICENSE-MIT [T119]
 
@@ -469,7 +469,7 @@ hpke-rs 0.7.0
   Notice:  ships no licence file of its own; canonical MPL-2.0 text [C5]
   Source:  https://github.com/celabshq/libcrux
 
-hybrid-array 0.4.15
+hybrid-array 0.4.16
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T115]
 
@@ -501,7 +501,7 @@ k256 0.13.4
   License: Apache-2.0 OR MIT
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T104]
 
-keccak 0.2.2
+keccak 0.2.3
   License: Apache-2.0 OR MIT
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T85]
 
@@ -642,7 +642,7 @@ md-5 0.10.6
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T32]
 
-memchr 2.8.3
+memchr 2.8.4
   License: Unlicense OR MIT
   Texts:   COPYING [T156], LICENSE-MIT [T148], UNLICENSE [T155]
 
@@ -654,15 +654,15 @@ miniz_oxide 0.9.1
   License: MIT OR Zlib OR Apache-2.0
   Texts:   LICENSE [T140], LICENSE-APACHE.md [T2], LICENSE-MIT.md [T141], LICENSE-ZLIB.md [T124]
 
-ml-dsa 0.1.2
+ml-dsa 0.1.3
   License: Apache-2.0 OR MIT
   Texts:   LICENSE-APACHE [T16], LICENSE-MIT [T117]
 
-ml-kem 0.3.5
+ml-kem 0.3.8
   License: Apache-2.0 OR MIT
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T118]
 
-module-lattice 0.2.4
+module-lattice 0.2.7
   License: Apache-2.0 OR MIT
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T118]
 
@@ -835,7 +835,7 @@ r-efi 6.0.0
   Notice:  ships no licence file of its own; canonical Apache-2.0 text [C1]
   Source:  https://github.com/r-efi/r-efi
 
-rand 0.10.4
+rand 0.10.5
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T21], LICENSE-MIT [T126]
 
@@ -1984,7 +1984,7 @@ Crates:
   allo-isolate@0.1.27
   clang-sys@1.9.1
   cmov@0.5.4
-  ctutils@0.4.8
+  ctutils@0.4.9
   idb@0.6.5
   zeroize@1.9.2
   zeroize_derive@1.5.0
@@ -4079,7 +4079,7 @@ limitations under the License.
 ------------------------------------------------------------------------------
 
 Crates:
-  ml-dsa@0.1.2
+  ml-dsa@0.1.3
 
 Apache License
                         Version 2.0, January 2004
@@ -4773,7 +4773,7 @@ Crates:
   base16ct@0.2.0
   base64ct@1.8.3
   block-buffer@0.10.4
-  block-buffer@0.12.1
+  block-buffer@0.12.2
   chacha20@0.10.2
   chacha20@0.9.1
   chacha20poly1305@0.10.1
@@ -4781,7 +4781,7 @@ Crates:
   const-oid@0.10.3
   const-oid@0.9.6
   cpufeatures@0.2.17
-  cpufeatures@0.3.1
+  cpufeatures@0.3.2
   crypto-bigint@0.5.5
   crypto-common@0.1.7
   crypto-common@0.2.2
@@ -4796,13 +4796,13 @@ Crates:
   hkdf@0.13.0
   hmac@0.12.1
   hmac@0.13.0
-  hybrid-array@0.4.15
+  hybrid-array@0.4.16
   inout@0.1.4
   k256@0.13.4
-  keccak@0.2.2
+  keccak@0.2.3
   md-5@0.10.6
-  ml-kem@0.3.5
-  module-lattice@0.2.4
+  ml-kem@0.3.8
+  module-lattice@0.2.7
   opaque-debug@0.3.1
   p256@0.13.2
   p384@0.13.1
@@ -5243,7 +5243,7 @@ limitations under the License.
 ------------------------------------------------------------------------------
 
 Crates:
-  rand@0.10.4
+  rand@0.10.5
   rand_chacha@0.10.0
 
 Apache License
@@ -8690,7 +8690,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------------
 
 Crates:
-  block-buffer@0.12.1
+  block-buffer@0.12.2
 
 Copyright (c) 2018-2025 The RustCrypto Project Developers
 
@@ -8823,7 +8823,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------------
 
 Crates:
-  keccak@0.2.2
+  keccak@0.2.3
   zeroize@1.9.2
 
 Copyright (c) 2018-2026 The RustCrypto Project Developers
@@ -9512,7 +9512,7 @@ DEALINGS IN THE SOFTWARE.
 
 Crates:
   const-oid@0.10.3
-  cpufeatures@0.3.1
+  cpufeatures@0.3.2
   der@0.8.3
   pkcs8@0.11.0
 
@@ -9819,7 +9819,7 @@ DEALINGS IN THE SOFTWARE.
 
 Crates:
   cmov@0.5.4
-  hybrid-array@0.4.15
+  hybrid-array@0.4.16
 
 Copyright (c) 2022-2026 The RustCrypto Project Developers
 
@@ -9879,7 +9879,7 @@ the following restrictions:
 ------------------------------------------------------------------------------
 
 Crates:
-  ml-dsa@0.1.2
+  ml-dsa@0.1.3
 
 Copyright (c) 2024-2026 RustCrypto Developers
 
@@ -9912,8 +9912,8 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------------
 
 Crates:
-  ml-kem@0.3.5
-  module-lattice@0.2.4
+  ml-kem@0.3.8
+  module-lattice@0.2.7
   x-wing@0.1.1
 
 Copyright (c) 2024-2026 RustCrypto Developers
@@ -9941,7 +9941,7 @@ SOFTWARE.
 ------------------------------------------------------------------------------
 
 Crates:
-  ctutils@0.4.8
+  ctutils@0.4.9
 
 Copyright (c) 2025-2026 The RustCrypto Project Developers
 
@@ -10146,7 +10146,7 @@ limitations under the License.
 ------------------------------------------------------------------------------
 
 Crates:
-  rand@0.10.4
+  rand@0.10.5
   rand_chacha@0.10.0
   rand_chacha@0.3.1
   rand_core@0.6.4
@@ -10797,7 +10797,7 @@ SOFTWARE.
 Crates:
   aho-corasick@1.1.5
   byteorder@1.5.1
-  memchr@2.8.3
+  memchr@2.8.4
 
 The MIT License (MIT)
 
@@ -11010,7 +11010,7 @@ SOFTWARE.
 Crates:
   aho-corasick@1.1.5
   byteorder@1.5.1
-  memchr@2.8.3
+  memchr@2.8.4
 
 This is free and unencumbered software released into the public domain.
 
@@ -11044,7 +11044,7 @@ For more information, please refer to <http://unlicense.org/>
 Crates:
   aho-corasick@1.1.5
   byteorder@1.5.1
-  memchr@2.8.3
+  memchr@2.8.4
 
 This project is dual-licensed under the Unlicense and MIT licenses.
 
