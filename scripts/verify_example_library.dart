@@ -9,6 +9,7 @@ library;
 import 'dart:io';
 
 import 'src/example_library.dart';
+import 'src/web_module.dart';
 
 /// On a line of its own, so that no other line's length depends on it.
 const _packageName = 'openmls';
@@ -29,11 +30,17 @@ void main(List<String> args) {
 
   final List<String> problems;
   if (args.contains('--web')) {
-    final marker = File('$app/web/pkg/.wasm-version');
-    problems = webModuleProblems(
-      marker.existsSync() ? marker.readAsStringSync() : null,
-      source,
-    );
+    final root = packageRootFor(Directory(app), _packageName);
+    if (root == null) {
+      problems = ['$app does not resolve $_packageName.'];
+    } else {
+      stdout.writeln('Module: ${root.path}/$webModuleDir');
+      problems = runModuleProblems(
+        packageRoot: root,
+        crate: 'openmls_frb',
+        built: source == LibrarySource.built,
+      );
+    }
   } else {
     final results = Directory('$app/.dart_tool/hooks_runner/$_packageName');
     final libraries = <String>{

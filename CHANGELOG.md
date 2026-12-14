@@ -2,41 +2,22 @@
 
 ### For Users
 
-#### Added
+#### Changed
 
-- **A web app the build hook cannot find can be named** — in a pub
-  workspace, or in an app that has `openmls` only through another package,
-  the hook found no app to copy the WASM module into: the build succeeded,
-  `web/pkg/` stayed empty and the app failed at `init()`. Name the app with
-  `hooks: user_defines: openmls: web_app_root: <path>` in the `pubspec.yaml`
-  at the root of the workspace, or outside a workspace in the app's own:
-  Flutter reads user-defines from that file only. A define wins over the
-  search. The named directory must hold a `pubspec.yaml` and a `web/`, or
-  the build stops with an error and writes nothing, and a `#`, `?` or `%` in
-  the path is refused. The hook runs once for all the apps of a workspace,
-  so a define names one of them. See *Web: in a pub workspace, or with
-  openmls only through another package, name the app* in the README.
-  Measured with `flutter build web` on Flutter 3.38.4 and 3.50.1, not under
-  `flutter run`.
-
-#### Fixed
-
-- **A web build no longer lays the WASM module out in an app above the
-  project being built** — without a define, the hook searched ten
-  directories up from its output for a web app naming `openmls`, past the
-  root of the project: a web app nested in one that names `openmls`, and
-  having it only through another package, got its module in the outer app's
-  `web/pkg/`, its own left empty, and nothing was printed. The search now
-  stops at the project's root.
-- **A web build that finds no app says so, and runs again once the
-  project's `pubspec.yaml` changes** — it printed one line to stdout, which
-  Flutter shows only under `--verbose`; it now prints a message to stderr
-  naming the `pubspec.yaml` to put the define in, and `init()`'s error says
-  the same, since a build answered from the hook runner's cache prints
-  nothing. Such a build was also served from that cache after the app came
-  to name `openmls` itself, leaving `web/pkg/` empty; it now declares the
-  project's `pubspec.yaml`, so a change there runs the hook again. Measured
-  on Flutter 3.38.4 and 3.50.1.
+- **The web's WASM module ships in the package, and loads with nothing to set
+  up** — `openmls` now carries `openmls_frb.js` and `openmls_frb_bg.wasm` in
+  its own `wasm/` directory, declared as a Flutter web asset, and `init()`
+  loads them from `assets/packages/openmls/wasm/`. The build hook used to copy
+  them into the `web/pkg/` of the app being built, which it could not find in
+  a pub workspace or in an app that has `openmls` only through another
+  package; every such app now gets the module, and `flutter build web
+  --web-content-hash` and an `assetBase` work. The module declares a global of
+  its own, `openmls_frb_wasm_bindgen`, so `openmls` loads beside other
+  flutter_rust_bridge packages in one app, and a Content Security Policy needs
+  `'wasm-unsafe-eval'` but not `'unsafe-eval'`. Flutter before 3.41 also
+  bundles the module into Android, iOS and desktop builds, which never load
+  it. An app's `web/pkg/`, and any `.gitignore` line for it, can go. See *Web:
+  how the WASM module reaches your app* in the README.
 
 #### Documentation
 
@@ -54,6 +35,32 @@
 
 #### Changed
 
+- **Copier template v4.27.1 → v4.28.0** — the web module ships in the package:
+  `pubspec.yaml` declares `wasm/` as a web-only Flutter asset, the build hook
+  does nothing for a web build any more, and
+  `lib/src/platform/platform_web.dart` loads the module itself, asking
+  Flutter's asset manager for both URLs. `make release` installs the module
+  the native build released for the crate version (`make fetch-web`: checksums
+  file and build attestation verified) and commits it with `web_module.json`;
+  CI and `publish.yml` check the committed module against that attested
+  release (`make verify-web-release`), and the pre-commit hook against its
+  manifest (`make verify-web-staged`). `flutter_rust_bridge.yaml` names the
+  module's global `openmls_frb_wasm_bindgen`, `make codegen` wrote it into the
+  two generated files that name it, and `make build-web` gives the loader
+  script that global. The module of crate 2.6.0 declares the old one, so stage
+  2 needs a new crate first, and `make release` refuses until then.
+  `rust/Cargo.toml` asks for wasm-bindgen 0.2.93 or later. The pre-commit hook
+  now clears the committing make's variables, which made a release's commit
+  fail it. The two merge conflicts were positional: in `rust/Cargo.toml` the
+  template's wasm-bindgen floor replaces this project's `wasm-bindgen =
+  "0.2"`, after its `idb` and `web-time` lines; in `CONTRIBUTING.md` the
+  template inserted its *Releasing* section where this project has its own
+  further down, so only the new stage-2 step, installing the module, was
+  carried there. The staged module check reads the index's blobs rather than
+  a checkout, as the template's next release does: on Windows
+  `git checkout-index` converted the loader script's line endings, and two of
+  its tests failed. `example/.gitignore` drops `web/pkg/`, which nothing
+  writes any more.
 - **Copier template v4.26.0 → v4.27.1** — `build-openmls.yml` publishes only
   from the crate's own tag: `create-release` also requires a tag ref, and
   `check-release` compares the whole tag name with

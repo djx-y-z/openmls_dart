@@ -1,15 +1,32 @@
 /// Web-specific platform implementations.
 library;
 
-import 'dart:js_interop';
+import 'dart:async';
+import 'dart:js_interop_unsafe';
 
-import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
+// The web half of flutter_rust_bridge by name, not through the conditional
+// export the generated code uses: the analyzer resolves that one for the VM,
+// where `ExternalLibrary` has no constructor this file could call. This file
+// is compiled for the web only (see platform.dart).
+import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated_web.dart';
+
+import 'web_asset_url.dart';
 
 /// Whether we're running on web.
 const bool kIsWeb = true;
 
-/// This package's name, as its build hook reads user-defines under it.
+/// This package's name: Flutter serves a dependency's assets under it.
 const _packageName = 'openmls';
+
+/// The WASM module's directory as Flutter keys the assets of a dependency:
+/// `packages/<package>/<directory in the package>`. The package declares it
+/// under `flutter: assets:` in its pubspec.yaml, for the web only.
+const _moduleAssetDir = 'packages/$_packageName/wasm';
+
+/// The module's two files: wasm-bindgen's `no-modules` loader script, and the
+/// module that script instantiates.
+const _moduleScript = 'openmls_frb.js';
+const _moduleWasm = 'openmls_frb_bg.wasm';
 
 /// Web doesn't have isolates in the same way, use a constant.
 int getIsolateId() => 0;
@@ -21,8 +38,8 @@ ExternalLibrary? tryLoadNativeAsset(String assetId) => null;
 /// Throws [UnsupportedError].
 ExternalLibrary openLibraryFromPath(String path) {
   throw UnsupportedError(
-    'Custom library paths are not supported on web. '
-    'The WASM module is loaded from the default location.',
+    'Custom library paths are not supported on web: the WASM module ships in '
+    'the package, as a Flutter web asset.',
   );
 }
 
@@ -30,25 +47,88 @@ ExternalLibrary openLibraryFromPath(String path) {
 /// nor an isolate count there, and its init steps for both are no-ops.
 void countIsolateInLibrary(ExternalLibrary library) {}
 
-/// Throws a [StateError] when the WASM module's loader script,
-/// `<moduleRoot>.js`, is not served — where flutter_rust_bridge would wait
-/// forever.
+/// Loads this package's WASM module and returns what `RustLib.init` takes.
 ///
-/// flutter_rust_bridge loads that script through a `<script>` tag and waits for
-/// its `load` event, with no error path and no timeout. A missing module never
-/// fires it: a 404 does not, and neither does the HTML page a development
-/// server sends in its place with a 200. `RustLib.init` then never completes
-/// and reports nothing, which is how an empty `web/pkg/` looks to the
-/// application. The usual cause is a `flutter run -d chrome` on Flutter
-/// 3.38 to 3.41 that skipped the build hook because a run for another platform
-/// left its `dart_build` stamp behind.
+/// The module ships inside the package as a Flutter web asset, so Flutter
+/// bundles it into every web app that depends on the package — directly,
+/// through another package, or as a member of a pub workspace — and serves it
+/// under `assets/`. No build hook is involved: a hook could not tell which
+/// app of a workspace was being built, and Flutter's master no longer runs
+/// hooks for a web build while data assets are off.
 ///
-/// Only a definite answer throws: a response that is not a success, or one
-/// that is HTML. When the request itself fails — a Content Security Policy
-/// that does not allow `fetch`, say — the script tag may still load, so this
-/// stays out of the way and flutter_rust_bridge's loader runs as before.
-Future<void> ensureWasmModuleServed(String moduleRoot) async {
-  final url = '$moduleRoot.js';
+/// [wasmBindgenName] is the global the module's script declares, the name
+/// the generated bindings read the module by (their `wasmBindgenName`, from
+/// `wasm_bindgen_name` in flutter_rust_bridge.yaml), after which `make
+/// build-web` names the script's global. wasm-bindgen's own name,
+/// `wasm_bindgen`, is every package's, and two packages that kept it could not
+/// load in one page.
+///
+/// Both URLs are asked of Flutter's asset manager ([webAssetUrl]) rather than
+/// built from one prefix. Under `flutter build web --web-content-hash`
+/// (Flutter 3.50 and later) each file is renamed by its own hash, which only
+/// the asset manager knows, and the asset base an app sets applies to both.
+/// Otherwise this does what `initializeWasmModule` of flutter_rust_bridge
+/// 2.13.0 does, and has to be read against it again at every
+/// flutter_rust_bridge upgrade. Four differences are deliberate:
+///
+/// - The module's URL is handed to wasm-bindgen's init function. That loader
+///   calls the function through `Function.prototype.call`, which passes the
+///   URL as `this` and no argument, so the function derives the URL from the
+///   script's, which content hashing breaks.
+/// - No `Function` constructor. That loader copies the script's `let` global
+///   onto `window` through one, which a page's Content Security Policy allows
+///   only with 'unsafe-eval'; `make build-web` declares it with `var`, already
+///   a property of `window`.
+/// - A file that does not load is an error, rather than a wait that never
+///   ends.
+/// - No warning about cross-origin isolation, which flutter_rust_bridge only
+///   logs.
+Future<ExternalLibrary> loadWebModule(String wasmBindgenName) async {
+  final scriptUrl = webAssetUrl('$_moduleAssetDir/$_moduleScript');
+  final wasmUrl = webAssetUrl('$_moduleAssetDir/$_moduleWasm');
+  await _ensureServed(scriptUrl);
+  await _loadScript(scriptUrl);
+  // `make build-web` declares the script's global with `var` at the top level
+  // of a classic script, which makes it a property of `window`, where the
+  // bindings look for it.
+  final global = globalContext.getProperty<JSAny?>(wasmBindgenName.toJS);
+  if (global == null || !global.isA<JSFunction>()) {
+    throw StateError(
+      '$scriptUrl loaded, but put no `$wasmBindgenName` on window: what is '
+      "served there is not this package's module loader script, or one that "
+      'declares another global. A module built before the bindings named this '
+      'one needs a new crate release; bindings generated before the module '
+      'need `make codegen`, then `make build-web`.',
+    );
+  }
+  final init = globalContext.getProperty<JSFunction>(wasmBindgenName.toJS);
+  // One object, as wasm-bindgen's init function takes it from 0.2.93 on
+  // (rust/Cargo.toml asks for no older): positional arguments log a
+  // deprecation warning there.
+  final options = JSObject()..['module_or_path'] = wasmUrl.toJS;
+  try {
+    await (init.callAsFunction(null, options)! as JSPromise<JSAny?>).toDart;
+  } catch (e) {
+    await _ensureServed(wasmUrl);
+    throw StateError('The WASM module $wasmUrl did not load: $e');
+  }
+  return ExternalLibrary(
+    debugInfo: 'script=$scriptUrl wasm=$wasmUrl',
+    wasmBindgenName: wasmBindgenName,
+  );
+}
+
+/// Throws a [StateError] when [url] is not served, with what to do about it.
+///
+/// A missing loader script would not always fail on its own: a server that
+/// answers an unknown path with the app's HTML page and a 200 (Flutter 3.38's
+/// `flutter run --release`, or a host that sends every path to index.html)
+/// lets the `<script>` tag load that page and report success. So the script
+/// is fetched first, and a response that is not a success, or one that is
+/// HTML, is an error. When the request itself fails — an asset base on
+/// another origin that sends no CORS headers, say — the script tag may still
+/// load, so this stays out of the way.
+Future<void> _ensureServed(String url) async {
   final _Response response;
   try {
     response = await _fetch(url.toJS).toDart;
@@ -59,16 +139,33 @@ Future<void> ensureWasmModuleServed(String moduleRoot) async {
   if (response.ok && !(contentType ?? '').contains('text/html')) return;
   throw StateError(
     '$url is not served (HTTP ${response.status}, '
-    '${contentType ?? 'no content type'}), so the WASM module cannot load and '
-    'init() would never complete. The build hook copies the module into '
-    'web/pkg/. If `flutter run -d chrome` skipped the hook — on Flutter 3.38 '
-    'to 3.41 a run for another platform makes it skip — run `flutter build '
-    'web` once, or delete build/*/dart_build.stamp, and run again. In a pub '
-    'workspace, or with $_packageName only through another package, the hook '
-    'cannot find the app on its own: name it under hooks: user_defines: '
-    '$_packageName: web_app_root: in the pubspec.yaml at the root of the '
-    'workspace or project. One app per workspace.',
+    '${contentType ?? 'no content type'}), so the WASM module cannot load. '
+    '$_packageName ships it in the wasm/ directory of the package, as a '
+    'Flutter web asset, which Flutter bundles into the web build of an app '
+    'that depends on the package (not as a dev_dependency only). A checkout '
+    "from before the package's first release holds none: `make build-web` "
+    'builds one. A web app built without Flutter gets no Flutter assets: serve '
+    "the package's wasm/ files at that URL. And a server that does not serve "
+    'assets/ from the build output does not serve the module either.',
   );
+}
+
+/// Adds a `<script>` for [url] and completes once it has run, or throws when
+/// it does not load.
+Future<void> _loadScript(String url) {
+  final document = globalContext['document']! as JSObject;
+  final script = document.callMethod<JSObject>(
+    'createElement'.toJS,
+    'script'.toJS,
+  );
+  final loaded = Completer<void>();
+  script['onload'] = ((JSAny? _) => loaded.complete()).toJS;
+  script['onerror'] = ((JSAny? _) => loaded.completeError(
+    StateError('The WASM module loader script $url did not load.'),
+  )).toJS;
+  script['src'] = url.toJS;
+  (document['head']! as JSObject).callMethod<JSAny?>('append'.toJS, script);
+  return loaded.future;
 }
 
 @JS('fetch')

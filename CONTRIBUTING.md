@@ -247,6 +247,7 @@ make build-android ARGS="--target arm64-v8a"    # needs ANDROID_HOME and an NDK
 make test-example ARGS="-d <emulator id>"
 
 make build-web && make test-example-web CHROMEDRIVER=/path/to/chromedriver
+make restore-web    # build-web installs over the committed wasm/; never commit it
 ```
 
 **A new function in `rust/src/api/` needs a test there too.** Add it under
@@ -803,9 +804,12 @@ are versioned and released separately.
    Verifies the stage-1 `openmls_frb-<crate>` release exists, validates with
    a publish dry-run (on the clean, pre-bump tree), bumps `pubspec.yaml`,
    finalizes the CHANGELOG (`[Unreleased]` → `[X.Y.Z]` + compare links; no empty
-   `[Unreleased]` is left behind — the next unreleased change recreates it), then
-   creates a **signed** commit + tag `vX.Y.Z` and pushes. `publish.yml` publishes
-   to pub.dev.
+   `[Unreleased]` is left behind — the next unreleased change recreates it),
+   installs the web module the native build released for the crate version
+   (`make fetch-web`: checksum and build attestation verified) with its
+   `web_module.json`, then creates a **signed** commit + tag `vX.Y.Z` and pushes.
+   `publish.yml` publishes to pub.dev, after checking the tagged module
+   against the release again.
 
    > **Do not delete the footer `[Unreleased]:` compare link** even when no
    > `## [Unreleased]` heading is present between releases — it is load-bearing

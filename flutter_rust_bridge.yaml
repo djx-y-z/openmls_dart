@@ -5,3 +5,12 @@ rust_input: crate::api
 rust_root: rust/
 dart_output: lib/src/rust
 full_dep: true
+# The global the web module's loader script declares. wasm-bindgen's own name,
+# `wasm_bindgen`, is every package's, so two packages that kept it could not
+# load in one web page. `make codegen` writes it into the bindings, which read
+# the module by it, and `make build-web` takes it from them for the script's
+# global: change it only together with `make codegen` and a new crate release.
+# flutter_rust_bridge's worker pool, which runs functions that are neither
+# `#[frb(sync)]` nor `async`, keeps reading `wasm_bindgen`; this web build has
+# no threads for it, so such functions do not run on the web either way.
+wasm_bindgen_name: openmls_frb_wasm_bindgen

@@ -27,7 +27,7 @@ cd rust && cargo build --release
 | `make build ARGS="--target <rust-target>"` | Specific Rust target | `rust/target/<target>/release/` |
 | `make build-android` | All Android ABIs via cargo-ndk | `rust/target/<target>/release/` |
 | `make build-android ARGS="--target arm64-v8a"` | One Android ABI | `rust/target/<target>/release/` |
-| `make build-web` | WASM via wasm-pack | `rust/target/wasm32/` |
+| `make build-web` | WASM via wasm-pack | `rust/target/wasm32/`, installed in `wasm/` (`make restore-web` undoes it) |
 
 The library artifact is `libopenmls_frb.{dylib,so}` / `openmls_frb.dll`
 (web: `openmls_frb.js` + `openmls_frb_bg.wasm`).

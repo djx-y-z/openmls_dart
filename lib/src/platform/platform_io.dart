@@ -145,9 +145,10 @@ void countIsolateInLibrary(ExternalLibrary library) {
   );
 }
 
-/// Nothing to check on native platforms, which load no WASM module.
+/// Native platforms load no WASM module: the web's loader, never called here.
 // coverage:ignore-start
-Future<void> ensureWasmModuleServed(String moduleRoot) async {}
+Future<ExternalLibrary> loadWebModule(String wasmBindgenName) =>
+    throw UnsupportedError('The WASM module is loaded on the web only.');
 // coverage:ignore-end
 
 /// This isolate's entry in the count of each native library it was counted in,

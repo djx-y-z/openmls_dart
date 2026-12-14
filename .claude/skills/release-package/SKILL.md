@@ -60,6 +60,14 @@ command:
    unreleased change recreates it), and updates the bottom compare links
    (`[Unreleased]` → `vX.Y.Z...HEAD`, retained, and a new `[X.Y.Z]` →
    `vPREV...vX.Y.Z`).
+   **Then it installs the web module**: `make fetch-web` puts the module the
+   native build released for the crate version in `wasm/`, with
+   `web_module.json`, only once the release archive matches its checksums file
+   and its build attestation names the release tag and `build-openmls.yml`
+   (gh 2.68.0 or later). A module built before the bindings named its global is
+   refused: release a new crate. It then checks that the package archive would
+   hold the module, and runs `make verify-web` before the commit, which carries
+   `wasm/` and `web_module.json`. A failure puts the release's files back.
 6. **Measures the files pub.dev limits**, as this release will commit them:
    `README.md`, `CHANGELOG.md`, `LICENSE` and the example against 256 KiB,
    `pubspec.yaml` against 128 KiB. pub.dev refuses the upload over either, the

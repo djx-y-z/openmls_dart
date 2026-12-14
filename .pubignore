@@ -66,9 +66,6 @@ example/integration_test/
 example/test_driver/
 example/coverage/
 
-# Downloaded WASM files (auto-downloaded by hook/build.dart)
-example/web/pkg/
-
 # FVM
 .fvm/
 

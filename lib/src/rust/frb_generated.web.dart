@@ -3080,7 +3080,7 @@ class RustLibWire implements BaseWire {
       );
 }
 
-@JS('wasm_bindgen')
+@JS('openmls_frb_wasm_bindgen')
 external RustLibWasmModule get wasmModule;
 
 @JS()

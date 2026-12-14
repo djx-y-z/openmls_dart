@@ -266,70 +266,42 @@ A `dependency_override` in the host app does not work around it. This package's 
 
 The Rust core of openmls ships as a `.wasm` module in both modes — `--wasm` only changes what the *Dart* code compiles to. Crypto performance and functionality are equivalent.
 
-### Web: on Flutter 3.38 to 3.41, `flutter run -d chrome` can skip the build hook and leave `web/pkg/` empty
+### Web: how the WASM module reaches your app
 
-The build hook provisions the WASM module into your app's `web/pkg/` directory.
-`flutter build web` always reaches it. On Flutter 3.38 to 3.41, `flutter run -d chrome`
-reaches it only while Flutter's build system considers its `dart_build` target out of
-date — and that target's cache key does **not** include the target platform. A debug
-`flutter run` keys its build directory on the engine revision, the entrypoint, the build
-mode and the output path alone, so a debug run for *another* platform (`flutter run -d
-macos`, say) leaves behind a `dart_build` stamp naming its own dependencies; the next
-`flutter run -d chrome` finds every one of them unchanged, logs `Skipping target:
-dart_build`, and never invokes the hook. From Flutter 3.44 on, `flutter run` runs build
-hooks for each target platform with a cache of their own, outside that stamp, so a run
-for another platform no longer makes the web run skip them.
+Nothing to set up. The package carries its WASM module (`openmls_frb_bg.wasm`, and the
+`openmls_frb.js` that loads it) in its own `wasm/` directory, declared as a Flutter web
+asset, so Flutter bundles it into every web build of an app that depends on
+`openmls` — directly, through another package of yours, or as a member of a pub
+workspace — under `assets/packages/openmls/wasm/`, and `init()` loads it from there.
+`flutter build web --web-content-hash` (Flutter 3.50 and later) and an `assetBase` work:
+`init()` asks Flutter's asset manager for the module's URLs.
 
-With `web/pkg/` not provisioned, `init()` throws a `StateError` that names the missing
-`pkg/openmls_frb.js`. It checks for the module before handing it to
-flutter_rust_bridge's loader, which loads `pkg/openmls_frb.js` through a `<script>` tag and
-waits for its `load` event with no error path or timeout: a missing module — a 404, or,
-under `flutter run`, the app's own HTML page served in its place with a 200 — would leave
-the call pending with nothing reported to Dart.
+- **Served from `assets/`.** A server or a Content Security Policy that lets a page fetch
+  only from some paths has to let it fetch `openmls_frb.js` and `openmls_frb_bg.wasm` from there.
+- **Content Security Policy.** `init()` adds `openmls_frb.js` as a `<script>` element and
+  compiles the module, so `script-src` has to allow that URL and `'wasm-unsafe-eval'` (or
+  `'unsafe-eval'`). Nothing goes through the `Function` constructor, so `'unsafe-eval'` itself
+  is not needed. A page that requires Trusted Types for scripts cannot load it.
+- **Flutter only.** A web app built without Flutter (`dart compile js`) gets no Flutter
+  assets, so `init()` stops with an error naming the URL it could not load.
+- **Next to other packages.** The module declares a global of its own,
+  `openmls_frb_wasm_bindgen`, so the app can use other flutter_rust_bridge packages on the
+  web as well. Two packages that both keep wasm-bindgen's default name, `wasm_bindgen`, cannot
+  load in one page.
+- **Flutter before 3.41** does not read `platforms: [web]` on an asset, so it bundles the
+  module into Android, iOS and desktop builds too, which never load it. Flutter 3.41 and
+  later leave it out.
+- **From git.** The module is committed with each release, so a `git:` dependency has it
+  as well: depend on a version tag (`vX.Y.Z`), which carries the module its bindings were
+  built for. Between a native crate's release and the next package release, `main` can hold
+  bindings and a module that do not match.
+- **Earlier versions** copied the module into your app's `web/pkg/` with a build hook. That
+  directory, and any `.gitignore` line for it, can go.
 
-The hook cannot defend against this — the skip happens above `hooks_runner`, so nothing
-the hook declares as a dependency is ever read. Any one of these unblocks it, and
-`flutter run -d chrome` serves `web/pkg/` normally afterwards:
-
-```bash
-flutter build web                 # provisions web/pkg/ through the same hook
-rm -f build/*/dart_build.stamp    # drop the stale stamp, then run again
-flutter clean                     # the blunt version of the same thing
-```
-
-### Web: in a pub workspace, or with openmls only through another package, name the app
-
-Unless told otherwise, the build hook copies the WASM module into the `web/pkg/` of the
-project being built — the directory holding the build's `.dart_tool/` — if it has a `web/`
-directory and its `pubspec.yaml` names `openmls`. It never looks above that directory. In a
-pub workspace that directory is the workspace's root, and an app that gets `openmls` through
-another package does not name it, so in both cases the app being built is not found: the
-build succeeds, its `web/pkg/` stays empty, and it fails at `init()`. (A workspace root
-that is itself a web app naming `openmls` gets the module instead.) When nothing is found
-the build prints a message saying so, but only in a build that runs the hook — one
-answered from the hook runner's cache prints nothing — which is why the `StateError` says
-it too.
-
-Name the app instead, in the `pubspec.yaml` at the root of the workspace (outside a
-workspace, the app's own). Flutter reads user-defines from that file only: a define in a
-workspace member's `pubspec.yaml` never reaches the hook.
-
-```yaml
-hooks:
-  user_defines:
-    openmls:
-      web_app_root: apps/my_app/   # relative to this pubspec.yaml, or absolute
-```
-
-- The directory must hold a `pubspec.yaml` and a `web/` directory, or the build stops with
-  an error and writes nothing.
-- A `#`, `?` or `%` in the path is refused: the hooks package reads the value as a URI, and
-  each of them would change which directory it names.
-- **One app per workspace.** The hook runs once for all the apps of a workspace, so a define
-  names one: building another app of the same workspace fills the named app's `web/pkg/`
-  and leaves its own empty, without a word.
-- Measured with `flutter build web` on Flutter 3.38.4 and 3.50.1; not measured under
-  `flutter run`.
+The module is the one the package's release workflow built and attested: `make release`
+commits it only after checking it against the release's checksums and its build
+attestation, and the publish workflow checks it again before the upload (see
+[SECURITY.md](SECURITY.md)).
 
 ### Web: protection against a second tab needs a secure context
 
@@ -414,8 +386,9 @@ make test
 
 ### Building Native Libraries
 
-Native libraries are pre-built and downloaded automatically via build hooks.
-If you need to build them locally:
+Native libraries are pre-built and downloaded automatically via build hooks,
+and the web's WASM module ships in the package, in `wasm/`. If you need to build them
+locally:
 
 ```bash
 # Build for current platform
@@ -430,8 +403,9 @@ make build-android
 # Build for iOS (device and both simulators)
 make build-ios
 
-# Build for Web (WASM)
+# Build for Web (WASM): installed over the committed wasm/
 make build-web
+make restore-web    # back to the committed module
 ```
 
 ## CI / Version Management
