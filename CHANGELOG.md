@@ -9,6 +9,7 @@
   `--web-content-hash` too, and `openmls` loads beside other
   flutter_rust_bridge packages in one app.
 - **openmls v0.9.2** — unchanged this release.
+- **openmls_frb v2.6.1** — Rust FFI bindings
 
 #### Changed
 
