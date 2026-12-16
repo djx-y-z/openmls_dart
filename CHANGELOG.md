@@ -4,6 +4,30 @@
 
 #### Changed
 
+- **copier template adopted: v4.28.2 → v4.29.0** — Android build retries and
+  repair-build safeguards, with consistent quotes and a token for update checks.
+  `.copier-answers.yml` now records `_commit: v4.29.0`. In
+  `.github/workflows/integration-reusable.yml`, emulator and Android packaging
+  jobs restore `~/.gradle/caches/modules-2`, keyed by runner OS, Flutter version
+  and the app's Gradle files; only the profile emulator leg saves a cache, on a
+  push to `main`. Emulator builds use `pipefail` and retry a build reporting
+  `Received status code 429` after 90 and 180 seconds. The packaging retry also
+  recognizes that 429. `test/scripts/example_run_test.dart` now expects the
+  wrapper that calls `make build-example` and checks its build arguments.
+  `.github/workflows/repair-build.yml` splits renames with `--no-renames` in its
+  path checks and refuses changes to `deny.toml`, `.deny.toml` or `.cargo/`
+  paths, including in the post-apply check: these files can change what the
+  dependency checks accept. `.github/agent-prompts/repair-build.md` names the
+  dependency policy and cargo configuration as a fourth deliberate exclusion. In
+  `scripts/src/common.dart`, `withStraightQuotes` is now shared from the common
+  helpers; `scripts/src/update_template.dart` applies it to adoption entries
+  before wrapping them. `test/scripts/update_template_test.dart` adds coverage
+  for curly quotes in an adoption entry. In
+  `.github/workflows/check-openmls-updates.yml`, the update-changelog step now
+  receives `GITHUB_TOKEN: ${{ github.token }}` so its GitHub API calls do not
+  run anonymously. The new `test/scripts/workflow_tokens_test.dart` parses
+  workflows for steps running API-calling make targets and checks their
+  effective token environment.
 - **copier template adopted: v4.28.0 → v4.28.2** — release checks can rerun
   automatically if they never got a runner.
   `.github/workflows/rerun-unstarted.yml` now listens for `Publish to pub.dev`

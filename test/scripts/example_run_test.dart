@@ -1099,16 +1099,19 @@ $_start$_loaded{"testID":1,"error":"Failed to load \\"/repo/example/integration_
           contains(line.contains('--drive') ? r'$HANG_DRIVE"' : r'$HANG_TEST"'),
         );
       }
+      // Both builds go through the step's retry after a 429, which hands its
+      // argument to `make build-example` as it is.
+      expect(reusable, contains(r'make build-example ARGS="$1"'));
       expect(
         reusable,
         contains(
-          r'make build-example ARGS="apk --debug --target-platform android-x64 $HANG_TEST"',
+          r'build "apk --debug --target-platform android-x64 $HANG_TEST"',
         ),
       );
       expect(
         reusable,
         contains(
-          r'make build-example ARGS="apk --profile --target-platform android-x64 $HANG_DRIVE"',
+          r'build "apk --profile --target-platform android-x64 $HANG_DRIVE"',
         ),
       );
     });
