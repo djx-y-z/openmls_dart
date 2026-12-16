@@ -975,7 +975,9 @@ String insertContributorChangelogEntry({
 }) {
   // Wrapped here, in code: rule 2 of the prompt asks for 80 columns, and an
   // entry has come back one line per paragraph regardless. See [wrapListItem].
-  final item = wrapListItem(entry);
+  // Its quotes are made straight first, as the upstream entry's are: a model
+  // writes `’` whatever the CHANGELOG around it uses. See [withStraightQuotes].
+  final item = wrapListItem(withStraightQuotes(entry));
   final lines = currentChangelog.split('\n');
 
   final unreleasedIdx = lines.indexWhere(

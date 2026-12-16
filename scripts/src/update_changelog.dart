@@ -2188,17 +2188,6 @@ String stripLeadingListMarker(String highlight) {
   return marker == null ? trimmed : trimmed.substring(marker.end).trim();
 }
 
-/// [text] with typographic quotes and apostrophes made straight, as everything
-/// else in the CHANGELOG is. Pure; exposed for testing.
-///
-/// A model writing prose reaches for `’` whatever the prompt shows (see
-/// [breakingContradictsNoImpact]), and the entry then mixes it with the
-/// straight apostrophe of [noImpactPhrase] inside one paragraph. Replayed on the
-/// last three upstream bumps, gpt-6-luna did that in two entries of three. The
-/// meaning never changes, so it is settled here rather than asked for.
-String withStraightQuotes(String text) =>
-    text.replaceAll(RegExp('[‘’ʼ]'), "'").replaceAll(RegExp('[“”]'), '"');
-
 /// The `#### Changed` entry as written: the model's [entry], its last sentence
 /// closed, then the script's own [paragraph] when there is one. Pure; exposed
 /// for testing.
