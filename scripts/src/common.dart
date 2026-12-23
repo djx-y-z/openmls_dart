@@ -658,6 +658,17 @@ String? _formatEpochSeconds(String? value) {
 /// The width CHANGELOG entries are wrapped to.
 const changelogWidth = 80;
 
+/// [text] with typographic quotes and apostrophes made straight, as everything
+/// else in the CHANGELOG is. Pure; exposed for testing.
+///
+/// A model writing prose reaches for `’` whatever the prompt shows, and the
+/// entry then mixes it with the straight apostrophes around it. Replayed on the
+/// last three upstream bumps, gpt-6-luna did that in two entries of three; a
+/// template adoption's entry did it too. The meaning never changes, so both
+/// writers settle it here rather than ask for it.
+String withStraightQuotes(String text) =>
+    text.replaceAll(RegExp('[‘’ʼ]'), "'").replaceAll(RegExp('[“”]'), '"');
+
 /// A whole token that must not open a line: one that would turn it into a
 /// list item (`-`, `+`, `*`, `1.`, `1)`), a heading (`#`) or a quote (`>`),
 /// and a dash, which reads as a stray mark there and belongs after the bold

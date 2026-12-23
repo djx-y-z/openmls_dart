@@ -352,6 +352,15 @@ jobs:
           CURRENT_VERSION: ${{ steps.check.outputs.current_version }}
           BINDINGS: ${{ steps.codegen.outputs.bindings || 'not-run' }}
           PRERELEASE: ${{ steps.check.outputs.is_prerelease }}
+          # `make update-changelog` gathers the evidence again before it asks a
+          # model — the release notes, the compare, the patches — through the
+          # same GitHub helpers the evidence step above uses, and so needs the
+          # same token. Actions does not export GITHUB_TOKEN to a step by
+          # itself: without this line those calls are anonymous, 60 an hour
+          # per runner address shared with every other job on it, and a refused
+          # compare does not stop the entry — it is written without the range.
+          # This job's token can only read.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           # A pre-release is never eligible to be merged unread; the script
           # records that in its verdict, which is the one place it is decided.

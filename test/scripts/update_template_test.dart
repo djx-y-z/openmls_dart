@@ -113,6 +113,22 @@ void main() {
       expect(result, contains(wrapped));
     });
 
+    // As a model wrote it on a real adoption: `’` in prose whose CHANGELOG
+    // uses `'` everywhere else.
+    test('makes its quotes straight', () {
+      const curly =
+          '- **copier template adopted: v1.0.0 → v1.1.0** — loads it through '
+          'Flutter’s asset manager, for the loader’s “init” call.';
+      final result = insertContributorChangelogEntry(
+        currentChangelog: changelog(unreleasedBody: ''),
+        entry: curly,
+      );
+      expect(result, isNot(contains(RegExp('[‘’“”]'))));
+      expect(result, contains("Flutter's"));
+      expect(result, contains('"init"'));
+      expect(result, contains(wrapListItem(withStraightQuotes(curly))));
+    });
+
     test('inserts at the top of an existing For Contributors → Changed', () {
       final result = insertContributorChangelogEntry(
         currentChangelog: changelog(
