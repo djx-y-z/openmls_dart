@@ -1364,7 +1364,7 @@ jobs:
 
       - name: Run the agent (Claude Code)
         if: needs.detect.outputs.engine == 'claude-code' && steps.regenerate.outputs.recovered != 'true'
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # Read-only, and only so the action can resolve repository context.
@@ -2001,7 +2001,7 @@ jobs:
           fi
 
           echo "changed=true" >> "$GITHUB_OUTPUT"
-          git diff --cached --name-only
+          git diff --cached --name-only --no-renames
 
       # The allowlist, enforced here rather than trusted to the prompt. Two
       # exclusions carry their own reason and are not incidental:
@@ -2015,13 +2015,20 @@ jobs:
       # widened API comes with its README and CHANGELOG entry, and a repair
       # that changes what a consumer observes has to say so. Without them that
       # work was refused here, after the agent had done it as asked.
+      #
+      # Every list below is taken with `--no-renames`. By default `git diff`
+      # pairs a deleted file with an added one and names only the new path, so
+      # `.github/workflows/test.yml` moved to `rust/x.yml` was listed as
+      # `rust/x.yml` alone and passed, and the commit that follows would carry
+      # the workflow's deletion. Split, a rename is a deletion and an addition,
+      # and each side is held to the rules.
       - name: Reject changes outside the allowlist
         if: steps.verdict.outputs.status == 'fixed'
         env:
           ALLOWED: '^(rust|lib|test|hook|scripts|example)/|^(Makefile|pubspec\.yaml|analysis_options\.yaml|CHANGELOG\.md|README\.md|SECURITY\.md)$'
         run: |
           set -euo pipefail
-          OUTSIDE=$(git diff --cached --name-only | grep -Ev "$ALLOWED" || true)
+          OUTSIDE=$(git diff --cached --name-only --no-renames | grep -Ev "$ALLOWED" || true)
           if [ -n "$OUTSIDE" ]; then
             echo "::error::The agent changed files outside the allowlist:"
             printf '%s\n' "$OUTSIDE"
@@ -2042,11 +2049,40 @@ jobs:
           #   what verifies it, and produces a change that CANNOT go green. A
           #   refusal here is a `cannot-fix` with a reason; the alternative is a
           #   pull request that fails a bookkeeping check nobody can explain.
-          MANIFEST=$(git diff --cached --name-only \
+          MANIFEST=$(git diff --cached --name-only --no-renames \
                      | grep -E '^rust/Cargo\.(toml|lock)$' || true)
           if [ -n "$MANIFEST" ]; then
             printf '%s\n' "$MANIFEST"
             echo "::error::The repair changes the dependency manifest or lockfile. That is not a repair this workflow can complete: the notice inventory generated from the dependency graph is outside the paths an agent may change, so the result could never pass its own checks."
+            exit 1
+          fi
+
+          # Inside the allowlist by path, and refused anyway: files that decide
+          # whether a check passes rather than what it checks. `rust/deny.toml`
+          # is cargo-deny's policy — the advisories it ignores, whether a
+          # yanked version passes, the licences and sources it allows — and
+          # `rust/.cargo/config.toml` holds the flags of the wasm32 build. A
+          # change to either moves what a check accepts rather than what is
+          # built, and widening a policy is the cheapest way to turn its red
+          # green: the reason `.github/**` is out.
+          #
+          # Matched by what the tools read rather than by those two names.
+          # cargo-deny takes `deny.toml`, `.deny.toml` or `.cargo/deny.toml`,
+          # whichever it meets first; cargo reads `.cargo/config` BEFORE
+          # `config.toml` when both exist, and cargo-audit `.cargo/audit.toml`.
+          # So any `deny.toml` or `.deny.toml`, and anything under a `.cargo`
+          # directory or replacing one, at any depth and in any case.
+          #
+          # ⚠ This refuses files; it is not a sandbox. A Makefile recipe, a
+          # build script and the sources all run under commands the agent may
+          # run, and each can weaken what a check sees. What stands between
+          # that and `main` is that a repair only ever lands in a pull request
+          # — its own, or the update's it repairs — and a human reads it.
+          POLICY=$(git diff --cached --name-only --no-renames \
+                   | grep -Ei '(^|/)\.?deny\.toml$|(^|/)\.cargo(/|$)' || true)
+          if [ -n "$POLICY" ]; then
+            printf '%s\n' "$POLICY"
+            echo "::error::The repair changes the dependency policy or the cargo configuration. Those decide what a check accepts rather than what is built, and a change to either has to be a human's."
             exit 1
           fi
 
@@ -2296,7 +2332,7 @@ jobs:
           ALLOWED: '^(rust|lib|test|hook|scripts|example)/|^(Makefile|pubspec\.yaml|analysis_options\.yaml|CHANGELOG\.md|README\.md|SECURITY\.md)$'
         run: |
           set -euo pipefail
-          OUTSIDE=$(git diff --cached --name-only | grep -Ev "$ALLOWED" || true)
+          OUTSIDE=$(git diff --cached --name-only --no-renames | grep -Ev "$ALLOWED" || true)
           if [ -n "$OUTSIDE" ]; then
             echo "::error::Patch touches files outside the allowlist after apply:"
             printf '%s\n' "$OUTSIDE"
@@ -2372,7 +2408,7 @@ jobs:
           } > "$RUNNER_TEMP/pr-body.md"
 
       - name: Create Pull Request
-        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.app-token.outputs.token }}
           # Required: the Signing commit ruleset applies to ~ALL branches with
@@ -2461,15 +2497,20 @@ jobs:
           ALLOWED: '^(rust|lib|test|hook|scripts|example)/|^(Makefile|pubspec\.yaml|analysis_options\.yaml|CHANGELOG\.md|README\.md|SECURITY\.md)$'
         run: |
           set -euo pipefail
-          OUTSIDE=$(git diff --cached --name-only | grep -Ev "$ALLOWED" || true)
+          OUTSIDE=$(git diff --cached --name-only --no-renames | grep -Ev "$ALLOWED" || true)
           if [ -n "$OUTSIDE" ]; then
             echo "::error::Patch touches files outside the allowlist after apply:"
             printf '%s\n' "$OUTSIDE"
             exit 1
           fi
-          MANIFEST=$(git diff --cached --name-only | grep -E '^rust/Cargo\.(toml|lock)$' || true)
+          MANIFEST=$(git diff --cached --name-only --no-renames | grep -E '^rust/Cargo\.(toml|lock)$' || true)
           if [ -n "$MANIFEST" ]; then
             echo "::error::Patch touches the dependency manifest or lockfile after apply. On this branch that pin is the premise of the failure, not its cause."
+            exit 1
+          fi
+          POLICY=$(git diff --cached --name-only --no-renames | grep -Ei '(^|/)\.?deny\.toml$|(^|/)\.cargo(/|$)' || true)
+          if [ -n "$POLICY" ]; then
+            echo "::error::Patch touches the dependency policy or the cargo configuration after apply."
             exit 1
           fi
 
