@@ -1,5 +1,45 @@
 ## [Unreleased]
 
+### For Users
+
+#### ✨ Highlights
+
+- **openmls v0.10.0** — exposed validation and message-processing behavior
+  changes, plus X-Wing interoperability changes
+
+#### Changed
+
+- **openmls v0.10.0 changes behavior callers can observe in key-package
+  validation, message processing and group operations** —
+  [compare](https://github.com/openmls/openmls/compare/8a8f83b4b61fc45f28facec25e914992b3465de6...b6ba93c45caede1161d2397e1d346b819ba53d1c).
+  The exposed X-Wing ciphersuite follows the updated PQ draft: its HPKE key
+  derivation changes, so X-Wing groups, key packages and group state from
+  OpenMLS 0.9.x or earlier cannot interoperate with or be used by this version.
+  The draft PQ ciphersuite code points also move to the draft-08 values. The
+  lockfile moves the transitive libcrux crate versions; that version move alone
+  does not establish what changed inside those crates.
+
+  `KeyPackageIn::validate` now reports an unsupported ciphersuite distinctly
+  when the provider does not support it. Leaf construction now validates
+  capabilities against the leaf and group requirements, and unset capabilities
+  are no longer populated with hardcoded ciphersuite and Basic-credential
+  defaults. Message processing accepts external-sender PSK proposals, and a
+  failed private-message processing attempt no longer consumes a sender-ratchet
+  generation. Commits list member-specific Update, Remove and SelfRemove
+  proposals in ascending leaf order. Group deletion and replacement now clean up
+  encryption key pairs across epochs and other old group state; clearing or
+  removing a pending self-update also deletes its leaf node and key pair.
+
+  The `openmls_libcrux_crypto` source adds ML-DSA and ECDSA support, including
+  P-256 and P-384, but this package reaches that provider only for X-Wing.
+  RustCrypto separates ML-DSA operations so other signature schemes no longer
+  reserve the ML-DSA stack. `openmls_basic_credential` changes credential
+  generation and signing to use the crypto provider. Subgroup branching and
+  group reinitialization add upstream APIs this package does not call. Upstream
+  storage implementations, tests, interop tooling and documentation are in
+  crates or files this package does not bind; this package uses its own storage
+  provider.
+
 ### For Contributors
 
 #### Changed
