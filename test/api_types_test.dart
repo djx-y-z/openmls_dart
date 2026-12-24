@@ -46,6 +46,7 @@ void main() {
           MlsCiphersuite.mls128DhkemX25519Aes128GcmSha256Ed25519,
           MlsCiphersuite.mls128DhkemX25519Chacha20Poly1305Sha256Ed25519,
           MlsCiphersuite.mls128DhkemP256Aes128GcmSha256P256,
+          MlsCiphersuite.mls256DhkemP384Aes256GcmSha384P384,
           // Experimental post-quantum, provisional code points.
           MlsCiphersuite.mls256XwingChacha20Poly1305Sha256Ed25519,
           MlsCiphersuite.mls192Mlkem1024Aes256GcmSha384P384,

@@ -52,9 +52,9 @@ class _PostQuantumDemoTabState extends State<PostQuantumDemoTab> {
 
       // 3. ML-KEM-768 + X25519 with an ML-DSA-44 signature. Two things only
       //    this suite covers: it shares X-Wing's KEM yet must run on
-      //    RustCrypto (a routing regression would send it to libcrux, which
-      //    has no ML-DSA and rejects it outright), and it is the only
-      //    post-quantum *signature* in this demo.
+      //    RustCrypto (libcrux can run it as well, so a routing regression
+      //    would not show here: the crate's own tests pin the routing), and it
+      //    is the only post-quantum *signature* in this demo.
       const mldsa =
           MlsCiphersuite.mls128Mlkem768X25519Chacha20Poly1305Sha384Mldsa44;
       r.writeln('3. ML-KEM-768+X25519 / ML-DSA-44 lifecycle ($mldsa)');

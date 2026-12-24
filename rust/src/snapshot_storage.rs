@@ -163,8 +163,14 @@ impl SnapshotStorageProvider {
     /// what replaces the group also deletes all of it — the entries OpenMLS
     /// itself would not delete included.
     pub(crate) fn forget_group(&self, group_id: &[u8]) {
+        self.forget_where(|key| key_belongs_to_group(key, group_id));
+    }
+
+    /// Takes every entry whose key `matches` out of the snapshot, wiping what
+    /// it held.
+    fn forget_where(&self, matches: impl Fn(&[u8]) -> bool) {
         self.current.lock().retain(|key, value| {
-            if key_belongs_to_group(key, group_id) {
+            if matches(key) {
                 value.zeroize();
                 false
             } else {
@@ -1011,6 +1017,20 @@ impl StorageProvider<{ CURRENT_VERSION }> for SnapshotStorageProvider {
         Ok(())
     }
 
+    fn delete_all_encryption_epoch_key_pairs<GroupId: traits::GroupId<{ CURRENT_VERSION }>>(
+        &self,
+        group_id: &GroupId,
+    ) -> Result<(), Self::Error> {
+        // The start `build_epoch_key` gives every key of the group. A
+        // serialized ID ends in a closing bracket, so it is never the start of
+        // another one: see `key_belongs_to_group`.
+        let mut prefix = EPOCH_KEY_PAIRS_LABEL.to_vec();
+        serde_json::to_writer(&mut prefix, group_id)
+            .map_err(|e| SnapshotStorageError::Serialization(e.to_string()))?;
+        self.forget_where(|key| key.starts_with(&prefix));
+        Ok(())
+    }
+
     fn delete_key_package<KeyPackageRef: traits::HashReference<{ CURRENT_VERSION }>>(
         &self,
         hash_ref: &KeyPackageRef,
@@ -1120,6 +1140,42 @@ mod tests {
         let updates = provider.into_updates();
         assert!(updates.upserts.is_empty());
         assert_eq!(updates.deletes, vec![group_key]);
+    }
+
+    /// `delete_all_encryption_epoch_key_pairs` takes the group's key pairs of
+    /// every epoch and leaf, and nothing else: not another group's, whose ID
+    /// may start with the same bytes, and not the group's other entries. The
+    /// keys come from the writer the trait's other methods use, so a change to
+    /// their format cannot leave this one behind.
+    #[test]
+    fn deleting_all_epoch_key_pairs_takes_one_groups_alone() {
+        use openmls::prelude::{GroupEpoch, GroupId};
+        let epoch_key = |id: &[u8], epoch: u64, leaf: u32| {
+            build_epoch_key::<CURRENT_VERSION>(
+                &GroupId::from_slice(id),
+                &GroupEpoch::from(epoch),
+                leaf,
+            )
+            .unwrap()
+        };
+        let mut doomed =
+            vec![epoch_key(b"group", 0, 0), epoch_key(b"group", 0, 1), epoch_key(b"group", 7, 1)];
+        let kept = [
+            epoch_key(b"group-2", 0, 0),
+            epoch_key(b"grou", 0, 0),
+            build_key_serde::<CURRENT_VERSION>(TREE_LABEL, &GroupId::from_slice(b"group")).unwrap(),
+        ];
+        let provider = SnapshotStorageProvider::from_entries(
+            doomed.iter().chain(&kept).map(|key| (key.clone(), b"secret".to_vec())).collect(),
+        );
+
+        provider.delete_all_encryption_epoch_key_pairs(&GroupId::from_slice(b"group")).unwrap();
+
+        let mut updates = provider.into_updates();
+        assert!(updates.upserts.is_empty());
+        updates.deletes.sort();
+        doomed.sort();
+        assert_eq!(updates.deletes, doomed);
     }
 
     #[test]

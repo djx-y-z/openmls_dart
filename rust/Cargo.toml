@@ -2,12 +2,11 @@
 name = "openmls_frb"
 version = "2.6.1"
 edition = "2024"
-# 1.91 is the floor openmls's workspace declares (since 0.9.0), and that is what
-# sets this now. The previous 1.89 was ours: `std::fs::File::try_lock`, the
-# single-writer sidecar lock in `encrypted_db.rs`, whose alternative
-# `libc::flock` is an `unsafe fn` this crate would have to make an exception
-# for. That requirement still holds; it is simply no longer the binding one.
-rust-version = "1.91"
+# 1.94 is the floor openmls's workspace declares (since 0.10.0), and that is
+# what sets this. Our own is 1.89: `std::fs::File::try_lock`, the single-writer
+# sidecar lock in `encrypted_db.rs`, whose alternative `libc::flock` is an
+# `unsafe fn` this crate would have to make an exception for.
+rust-version = "1.94.0"
 description = "Dart wrapper for OpenMLS — a Rust implementation of the Messaging Layer Security (MLS) protocol (RFC 9420)"
 repository = "https://github.com/djx-y-z/openmls_dart"
 license = "MIT"
@@ -48,39 +47,48 @@ openmls_rust_crypto = { version = "0.7.0", features = ["draft-ietf-mls-pq-cipher
 # backtrace.
 openmls_basic_credential = { version = "0.7.0", features = ["test-utils", "draft-ietf-mls-pq-ciphersuites"] }
 openmls_traits = { version = "0.7.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
-# libcrux-based provider: only used for the X-Wing hybrid post-quantum KEM
-# (HpkeKemType::XWingKemDraft6); everything else stays on openmls_rust_crypto.
-openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
+# libcrux-based provider: used for one ciphersuite, X-Wing (0x004D); everything
+# else stays on openmls_rust_crypto.
+#
+# `legacy-pq-key-derivation` keeps that suite deriving its HPKE key pairs the
+# way openmls_libcrux_crypto 0.4.0 did (openmls_frb 2.1.0 to 2.6.1). Without it
+# a commit with an update path made by one version fails on the other, so a
+# 0x004D group with members on both would stop at the first such commit. The
+# price: a stack on openmls 0.10 built WITHOUT the feature is the one that
+# cannot join in. `xwing_key_derivation_is_the_one_earlier_releases_use`
+# (`src/hybrid_crypto.rs`) goes red if the feature is lost.
+openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-ciphersuites", "legacy-pq-key-derivation"] }
 
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-rusqlite = { version = "0.37", features = ["bundled-sqlcipher-vendored-openssl"] }
+# Not below 0.44, which bundles SQLCipher 4.21.0. The 4.19.0 of 0.41 wipes its
+# keys when the process exits, even while another thread is still writing to a
+# database: 10 of 42,000 such exits left the file damaged. And 4.11 to 4.15
+# overflow the stack on Windows under `cipher_memory_security = ON`, which
+# `encrypted_db.rs` sets (pull requests #19 and #21). openmls would hold this at
+# 0.41, see `[patch.crates-io]` below.
+#
+# Another rusqlite is another SQLCipher: read SQLCipher's changelog before taking
+# one, because no test here shows the first of these.
+rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # OpenMLS requires `js` feature for WASM: enables fluvio_wasm_timer for time access
 # Cargo merges features from [dependencies] and [target.*.dependencies]
 openmls = { version = "=0.10.0", features = ["js"] }
-# getrandom refuses to compile for wasm32-unknown-unknown until its browser
-# backend is selected by name, and three majors coexist in a modern Rust crypto
-# graph. Cargo unions features per package version and per target, so declaring
-# each here is what turns the backend on for every crate that reaches it on the
-# Web, and changes nothing for the native builds.
+# getrandom does not compile for wasm32-unknown-unknown until its browser
+# backend is selected, and 0.4 takes that from the `wasm_js` feature alone.
+# Cargo unions features per package version and per target, so asking for it
+# here turns it on for every crate that reaches getrandom on the web (the
+# RustCrypto stack through crypto-common, openmls_libcrux_crypto through
+# rand 0.10) and changes nothing for the native builds. `encrypted_db.rs` also
+# calls it, for the IV of each stored value.
 #
-# 0.4 is the one that is easy to miss. The RustCrypto stack reaches it through
-# aead 0.6 -> crypto-common, which declares it with NO target cfg, so it is
-# compiled for wasm32 as well — and a `--cfg getrandom_backend="wasm_js"` in
-# .cargo/config.toml does NOT cover it: 0.4 does not recognise that value and
-# selects its backend from the feature alone. Here it arrives a second way too,
-# through openmls_libcrux_crypto via rand 0.10 (hpke-rs-libcrux).
-#
-# Getting it wrong is loud rather than silently weak: getrandom `compile_error!`s
-# when it has no backend for this target, so `make build-web` fails closed.
-# If one of these is genuinely unreachable, `cargo tree --target
-# wasm32-unknown-unknown -i getrandom@<version>` says so — the declaration is
-# then the only thing holding it in the graph and can be dropped.
-getrandom_02 = { package = "getrandom", version = "0.2", features = ["js"] }
-getrandom = { version = "0.3", features = ["wasm_js"] }
-getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+# 0.2 and 0.3 were declared here too while something in the graph used them;
+# since openmls 0.10 nothing does. If an update brings another version back,
+# the build says so: getrandom `compile_error!`s when it has no backend, so
+# `make build-web` fails closed. Declare that version here then, renamed.
+getrandom = { version = "0.4", features = ["wasm_js"] }
 idb = "0.6"
 # `Lifetime::validate_with_time` (reached by `checkLifetimeAt` in
 # `api/engine.rs`) takes a `SystemTime`, and openmls's `lifetime.rs` selects
@@ -157,3 +165,18 @@ unexpected_cfgs = { level = "warn", check-cfg = ["cfg(frb_expand)"] }
 # Sync` (on the two impls). Neither is module-wide, so adding `unsafe` anywhere
 # else in either file is still a compile error.
 unsafe_code = "deny"
+
+# openmls has a storage crate of its own, `openmls_sqlite_storage`. This crate
+# does not use it and nothing builds it, but the feature list of openmls's
+# `draft-ietf-mls-pq-ciphersuites` names it, and that alone puts it into
+# Cargo.lock (rust-lang/cargo#10801) together with the rusqlite it requires.
+# `libsqlite3-sys` is `links = "sqlite3"`, of which cargo admits one per graph,
+# so an unused crate would decide which SQLCipher ships. An empty one takes its
+# place instead.
+#
+# When an openmls release requires another version of it, cargo takes the real
+# crate again and stops at the two `libsqlite3-sys`: move the version in
+# `stand-ins/openmls_sqlite_storage/Cargo.toml`. `fuzz/Cargo.toml` repeats this
+# entry, because cargo reads `[patch]` from the manifest it is started on.
+[patch.crates-io]
+openmls_sqlite_storage = { path = "stand-ins/openmls_sqlite_storage" }

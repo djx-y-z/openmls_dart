@@ -7959,6 +7959,12 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// `createGroup` with the rest of OpenMLS's group builder: lifetime,
   /// extensions and capabilities.
   ///
+  /// The creator's leaf has to support the group it starts. The type of
+  /// every extension of the application's own in `groupContextExtensions`
+  /// has to be in `capabilities.extensions`, and what a RequiredCapabilities
+  /// extension there asks for in the list it concerns. No default adds them:
+  /// without them the call fails.
+  ///
   /// Fails when this engine already stores a group under `groupId`, as
   /// `createGroup` does.
   Future<CreateGroupResult> createGroupWithBuilder({
@@ -7989,15 +7995,10 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// Builds a key package with OpenMLS's defaults for everything except the
   /// ciphersuite and the credential.
   ///
-  /// Those defaults include the advertised capabilities, and the ciphersuite
-  /// list inside them is every suite `supportedCiphersuites` returns — ten of
-  /// them experimental post-quantum suites on provisional code points. A peer
-  /// reading this key package may therefore pick one of those for a group.
-  ///
-  /// To advertise a narrower set, or to change the lifetime, mark the package
-  /// last-resort, or attach extensions, use `createKeyPackageWithOptions`
-  /// instead: `KeyPackageOptions.capabilities` is where the ciphersuite list
-  /// goes.
+  /// Its leaf advertises that ciphersuite alone, and the credential's type.
+  /// To advertise more, to change the lifetime, mark the package last-resort,
+  /// or attach extensions, use `createKeyPackageWithOptions` instead:
+  /// `KeyPackageOptions.capabilities` is where the lists go.
   Future<KeyPackageResult> createKeyPackage({
     required MlsCiphersuite ciphersuite,
     required List<int> signerBytes,
@@ -8017,10 +8018,11 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// alone.
   ///
   /// Every field of `KeyPackageOptions` is optional and an unset one keeps
-  /// OpenMLS's default. `capabilities` is the one with a wire consequence:
-  /// setting `MlsCapabilities.ciphersuites` to an explicit list of raw code
-  /// points is the only way to stop a key package advertising every suite
-  /// this provider supports, experimental ones included.
+  /// OpenMLS's default. `capabilities` is the one other clients act on: a
+  /// group can use only the extensions, proposals and credential types that
+  /// every member's leaf lists. By default the leaf lists what this key
+  /// package uses itself, so name there whatever else the client is to be
+  /// ready for.
   Future<KeyPackageResult> createKeyPackageWithOptions({
     required MlsCiphersuite ciphersuite,
     required List<int> signerBytes,

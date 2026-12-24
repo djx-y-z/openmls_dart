@@ -30,9 +30,9 @@ Dart bindings for [OpenMLS](https://github.com/openmls/openmls), providing a Rus
 
 ## Post-Quantum Support (Experimental)
 
-`supportedCiphersuites()` returns thirteen ciphersuites. Three are the
+`supportedCiphersuites()` returns fourteen ciphersuites. Four are
 IANA-registered MLS 1.0 suites from RFC 9420; **the other ten are experimental
-post-quantum suites on provisional code points.** All thirteen are exercised
+post-quantum suites on provisional code points.** All fourteen are exercised
 end-to-end by the test suite — a full group lifecycle each, not merely a key
 generation.
 
@@ -43,6 +43,7 @@ generation.
 | `mls128DhkemX25519Aes128GcmSha256Ed25519` | 0x0001 |
 | `mls128DhkemP256Aes128GcmSha256P256` | 0x0002 |
 | `mls128DhkemX25519Chacha20Poly1305Sha256Ed25519` | 0x0003 |
+| `mls256DhkemP384Aes256GcmSha384P384` | 0x0007 |
 
 ### The post-quantum suites (experimental)
 
@@ -50,28 +51,30 @@ generation.
 confidential if *either* half holds. `PQ-only` means there is **no classical
 fallback**: a break of ML-KEM (or ML-DSA) breaks the suite outright.
 
-| Suite | Value | KEM | Signature |
-|---|---|---|---|
-| `mls256XwingChacha20Poly1305Sha256Ed25519` | 0x004D | Hybrid (X-Wing) | Ed25519 |
-| `mls192Mlkem1024Aes256GcmSha384P384` | 0x0042 | PQ-only ML-KEM-1024 | ECDSA P-384 |
-| `mls128Mlkem768X25519Aes256GcmSha384Ed25519` | 0x004E | Hybrid (ML-KEM-768 + X25519) | Ed25519 |
-| `mls128Mlkem768X25519Aes128GcmSha256Ed25519` | 0x004F | Hybrid (ML-KEM-768 + X25519) | Ed25519 |
-| `mls128Mlkem768Aes256GcmSha384P256` | 0x0050 | PQ-only ML-KEM-768 | ECDSA P-256 |
-| `mls192Mlkem768Aes256GcmSha384Mldsa65` | 0x0051 | PQ-only ML-KEM-768 | ML-DSA-65 |
-| `mls128Mlkem768X25519Chacha20Poly1305Sha384Mldsa44` | 0x0052 | Hybrid (ML-KEM-768 + X25519) | ML-DSA-44 |
-| `mls256Mlkem1024Aes256GcmSha512Mldsa87` | 0x0906 | PQ-only ML-KEM-1024 | ML-DSA-87 |
-| `mls256Mlkem1024Aes256GcmSha384Mldsa87` | 0x0907 | PQ-only ML-KEM-1024 | ML-DSA-87 |
-| `mls128Mlkem768Aes256GcmSha384Ed25519` | 0xF042 | PQ-only ML-KEM-768 | Ed25519 |
+| Suite | Value | Up to 4.2.0 | KEM | Signature |
+|---|---|---|---|---|
+| `mls256XwingChacha20Poly1305Sha256Ed25519` | 0x004D | 0x004D | Hybrid (X-Wing) | Ed25519 |
+| `mls128Mlkem768X25519Aes128GcmSha256Ed25519` | 0x0010 | 0x004F | Hybrid (ML-KEM-768 + X25519) | Ed25519 |
+| `mls128Mlkem768X25519Aes256GcmSha384Ed25519` | 0x0011 | 0x004E | Hybrid (ML-KEM-768 + X25519) | Ed25519 |
+| `mls128Mlkem768X25519Chacha20Poly1305Sha384Mldsa44` | 0x0020 | 0x0052 | Hybrid (ML-KEM-768 + X25519) | ML-DSA-44 |
+| `mls128Mlkem768Aes256GcmSha384Ed25519` | 0x0015 | 0xF042 | PQ-only ML-KEM-768 | Ed25519 |
+| `mls128Mlkem768Aes256GcmSha384P256` | 0x0016 | 0x0050 | PQ-only ML-KEM-768 | ECDSA P-256 |
+| `mls192Mlkem768Aes256GcmSha384Mldsa65` | 0x0021 | 0x0051 | PQ-only ML-KEM-768 | ML-DSA-65 |
+| `mls192Mlkem1024Aes256GcmSha384P384` | 0x0017 | 0x0042 | PQ-only ML-KEM-1024 | ECDSA P-384 |
+| `mls256Mlkem1024Aes256GcmSha384Mldsa87` | 0x0022 | 0x0907 | PQ-only ML-KEM-1024 | ML-DSA-87 |
+| `mls256Mlkem1024Aes256GcmSha512Mldsa87` | 0x0906 | 0x0906 | PQ-only ML-KEM-1024 | ML-DSA-87 |
 
 **Read before using — honest limitations:**
 
 - **Experimental, not standardized.** None of these code points is registered
-  with IANA. The nine `MLKEM`/`MLDSA` suites carry the provisional values from
-  [draft-ietf-mls-pq-ciphersuites](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites),
-  which may be renumbered or withdrawn before publication; X-Wing (0x004D) comes
-  from an *expired individual* draft. When official suites are published, groups
-  created on these will need to migrate. We will track the official suites and
-  provide a migration path.
+  with IANA. Eight are the values
+  [draft-ietf-mls-pq-ciphersuites](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites)
+  proposes; the draft dropped the suite on 0x0906, which keeps a value of
+  OpenMLS's own; X-Wing (0x004D) comes from an *expired individual* draft. All
+  of them may be renumbered, changed or withdrawn before publication, and the
+  first two have happened: see
+  [Post-quantum groups from package 4.2.0 and earlier](#post-quantum-groups-from-package-420-and-earlier).
+  Plan for replacing a group created on one of them by a new group.
 - **Limited interoperability.** In practice only OpenMLS-based stacks (and, for
   X-Wing, ts-mls) implement these. Use them in closed deployments where every
   client uses this library or OpenMLS — not for cross-vendor federation.
@@ -97,18 +100,72 @@ other suite, classical and post-quantum alike, runs on RustCrypto.
 - The X-Wing construction itself is peer-reviewed
   ([IND-CCA secure if either ML-KEM-768 or X25519 holds](https://eprint.iacr.org/2024/039))
   and its wire format has been stable across draft revisions.
+- **A member built on OpenMLS itself needs one setting.** MLS members derive
+  the key pairs of a commit from shared secrets, so they all have to derive them
+  the same way. This package does it as the X-Wing draft says
+  (`DeriveKeyPair` is `SHAKE256` of the input, unlabeled), which is what
+  OpenMLS did up to 0.9. OpenMLS 0.10 derives them as `draft-ietf-hpke-pq` does
+  unless its `openmls_libcrux_crypto` is built with the
+  `legacy-pq-key-derivation` feature; without it, that member and the members
+  on this package cannot apply each other's commits.
 
 ### What your peers see
 
-A leaf node advertises the ciphersuites you are willing to accept. Unless you
-pass explicit `capabilities`, OpenMLS fills that list with **all thirteen**
-suites above — so peers may choose an experimental one for a group you join.
-To advertise a narrower set, pass `MlsCapabilities` with an explicit
-`ciphersuites` list (as raw `u16` values) to `createGroupWithBuilder` or
-`proposeSelfUpdate`. `createKeyPackage` itself takes no capabilities argument,
-so a key package built with it advertises the full list — use
-`createKeyPackageWithOptions` and set `KeyPackageOptions.capabilities` to narrow
-that one too.
+A leaf node lists the ciphersuites its client can use. Unless you pass explicit
+`capabilities`, the leaf of a group or a key package lists **one**: the suite it
+is made for. That is all MLS asks of it, and it promises your peers nothing you
+did not choose. An empty `ciphersuites` list means the same.
+
+To tell your peers that you can also take part in groups on other suites, pass
+`MlsCapabilities` with an explicit `ciphersuites` list (raw `u16` values, the
+leaf's own suite among them) to `createGroupWithBuilder`,
+`createKeyPackageWithOptions` or `proposeSelfUpdate`.
+
+Credential types work the same way, with one difference: MLS wants every member
+to list every type in use in the group. So in a group with both Basic and X.509
+members, each of them needs `credentials: [1, 2]`.
+
+An update keeps the lists its leaf has. If it brings an extension of a type that
+is not among them, `proposeSelfUpdate` fails unless you pass
+`leafNodeCapabilities` as well. Empty lists will do: they are filled with what
+the new leaf uses.
+
+Up to package 4.2.0 an empty list meant **every** suite the package supports,
+the post-quantum ones included, and a leaf made then keeps that list until it is
+replaced: `proposeSelfUpdate` with explicit `leafNodeCapabilities` replaces it.
+
+### Post-quantum groups from package 4.2.0 and earlier
+
+**X-Wing groups (0x004D) carry over.** They keep their state, and members on
+4.2.0 and members on later releases work in one group.
+
+**On the nine ML-KEM suites, members on the two sides of the upgrade cannot work
+together.** The current drafts derive the key pairs of a commit differently, so
+neither side can apply the other's commits.
+
+- **0x0906 keeps its code point, and a group on it carries over as a whole.** It
+  goes on once all its members have upgraded and nothing an earlier release made
+  for it is still under way: a commit, a Welcome or a group info. If you cannot
+  make sure of that, replace the group as below.
+- **The other eight have new code points** (the table above has both), **and
+  their groups do not carry over.** MLS has no way to move a group to another
+  suite. An upgraded client can still read such a group, and the messages sent
+  in the epoch the group is in. It refuses the next commit, so what was sent
+  after that commit is lost to it. The calls that make something for the other
+  members, such as a message, a commit or a proposal, fail with an error that
+  points here, and key packages of earlier releases are refused.
+
+To replace a group:
+
+1. Stop making commits in it, and let every client process what has been sent.
+2. Upgrade every client.
+3. Read what you still need from the old group, the list of its members
+   (`groupMembers`) for one.
+4. Delete it on every client with `deleteGroup`.
+5. Let every client publish a new key package, and create the group again.
+
+If your application keeps raw code points, for `MlsCapabilities.ciphersuites` or
+of its own, replace them as well.
 
 ## Implementation Status
 
@@ -327,7 +384,7 @@ origin. See [SECURITY.md](SECURITY.md) for the full statement.
 ### For Contributors / Source Builds
 
 - [Flutter](https://flutter.dev/docs/get-started/install) (>=3.38.0)
-- [Rust](https://rustup.rs/) (1.91+) — must match `rust-version` in `rust/Cargo.toml`
+- [Rust](https://rustup.rs/) (1.94.0+) — must match `rust-version` in `rust/Cargo.toml`
 - [FVM](https://fvm.app/) (recommended for version management)
 - Make (for build commands; see the Windows note in CONTRIBUTING.md)
 

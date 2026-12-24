@@ -15,6 +15,11 @@ libfuzzer-sys = "0.4"
 [dependencies.openmls_frb]
 path = ".."
 
+# The same entry as in `../Cargo.toml`, which says what it is for. Without it
+# this crate does not resolve.
+[patch.crates-io]
+openmls_sqlite_storage = { path = "../stand-ins/openmls_sqlite_storage" }
+
 # Keep overflow and debug-assertion checks on even for optimized fuzzing runs
 # so arithmetic bugs surface as crashes instead of silent wraparound.
 [profile.release]

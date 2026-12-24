@@ -158,8 +158,7 @@ impl EncryptedDb {
         // exists with the default world-readable mode.
         restrict_permissions(&db_path);
 
-        let conn = rusqlite::Connection::open(&db_path)
-            .map_err(|e| format!("Failed to open database: {e}"))?;
+        let conn = connect(&db_path).map_err(|e| format!("Failed to open database: {e}"))?;
 
         // Before the key, because this governs how SQLCipher allocates every
         // buffer that follows: with it on, SQLCipher wipes its own working
@@ -484,6 +483,23 @@ impl EncryptedDb {
         // Dropping self closes the connection.
         Ok(())
     }
+}
+
+/// Open a connection, once SQLite and SQLCipher are both ready for one.
+///
+/// SQLCipher sets itself up after SQLite has already declared itself
+/// initialized. Of two databases opened at once, first thing in the process,
+/// one can therefore reach its key too early and fail to open. In a C program
+/// that opened eight at once on SQLCipher 4.21.0, 26 of 4,000 starts failed,
+/// and none of 4,000 with the same wait as here. SQLCipher closes the gap
+/// itself where it is built with `SQLITE_EXTRA_INIT_MUTEXED`, which
+/// `libsqlite3-sys` 0.41 does not set.
+#[cfg(not(target_arch = "wasm32"))]
+fn connect(path: &str) -> rusqlite::Result<rusqlite::Connection> {
+    static READY: std::sync::Once = std::sync::Once::new();
+    // Whatever fails here fails again for `path`, and is reported there.
+    READY.call_once(|| drop(rusqlite::Connection::open_in_memory()));
+    rusqlite::Connection::open(path)
 }
 
 /// Build the SQLCipher `PRAGMA key` value for a raw 32-byte key.
@@ -1444,7 +1460,7 @@ mod tests {
     /// its own. `open` layers the sidecar over this; these tests need the
     /// connection-level mechanism in isolation to attribute a refusal to it.
     fn keyed_connection(path: &str) -> rusqlite::Connection {
-        let conn = rusqlite::Connection::open(path).expect("open connection");
+        let conn = connect(path).expect("open connection");
         conn.execute_batch("PRAGMA cipher_memory_security = ON;")
             .expect("cipher_memory_security");
         let pragma = raw_key_pragma(&[0x5a; 32]);
@@ -1657,7 +1673,7 @@ mod tests {
     fn plant_wal(target: &TempDb, page_size: u32) {
         let header = std::fs::read(&target.path).expect("read the target");
         let donor = TempDb::new("wal_donor");
-        let conn = rusqlite::Connection::open(donor.as_str()).expect("open the donor");
+        let conn = connect(donor.as_str()).expect("open the donor");
         // SQLCipher's raw key with an explicit salt: "x'<key><salt>'".
         let mut key = raw_key_pragma(&[0x5a; 32]);
         key.pop();
@@ -1685,12 +1701,12 @@ mod tests {
 
     #[test]
     fn a_planted_wal_with_smaller_pages_fails_authentication() {
-        // RUSTSEC-2026-0459 (CVE-2026-119375): before 3.54.0, SQLite read a WAL
-        // frame smaller than the database's page into the page buffer and left
-        // the rest of it uninitialized. The SQLCipher this crate bundles is on
-        // SQLite 3.46.1. A log next to the database is read whatever journal
-        // mode the file is in, from the first read on: the key check in `open`,
-        // before `apply_pragmas` leaves WAL mode.
+        // A log next to the database is read whatever journal mode the file is
+        // in, from the first read on: the key check in `open`, before
+        // `apply_pragmas` leaves WAL mode. Until 3.54.0, SQLite read a frame
+        // smaller than the database's page into the page buffer and left the
+        // rest of it uninitialized (RUSTSEC-2026-0459 and -0502). The SQLite
+        // bundled here zeroes the rest.
         //
         // The control: a log with the database's own key, salt and page size is
         // read, authenticated and applied. Without it, the refusal below could
@@ -1711,8 +1727,8 @@ mod tests {
         drop(db);
 
         // The same key and salt with smaller pages. SQLCipher keeps each page's
-        // IV and HMAC at its end, so they lie in the part the frame leaves
-        // stale, and the page fails authentication before any of it reaches a
+        // IV and HMAC at its end, so they lie in the part the frame does not
+        // fill, and the page fails authentication before any of it reaches a
         // query.
         let target = TempDb::new("planted_wal_small_pages");
         let db = open_db(target.as_str()).expect("create the database");
