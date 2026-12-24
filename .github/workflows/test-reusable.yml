@@ -335,6 +335,9 @@ jobs:
 
     name: Test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      attestations: read   # make verify-web-release
     # Measured in a generated project, over its last 40 runs: 15 minutes at the
     # most, on Windows with a cold Rust cache, and 13 on Linux. Without a limit of
     # its own a job gets GitHub's six hours, and a runner whose apt hung on its DNS
@@ -394,6 +397,28 @@ jobs:
         run: make rust-test
         shell: bash
 
+      # The web's WASM module is committed in wasm/, and a WASM diff cannot be
+      # reviewed. So the files must be what web_module.json records, nothing
+      # may sit beside them, and they must be the module released for the
+      # crate version the manifest names, build attestation included: a pull
+      # request that swaps the module has to change the manifest as well, and
+      # that is text, reviewed like any other. publish.yml also holds that
+      # version to rust/Cargo.toml's.
+      - name: Verify the committed web module
+        if: matrix.name == 'Linux x86_64'
+        # Online (the release, the attestation API, Sigstore's trust root):
+        # three tries, so a passing outage does not fail every pull request.
+        # A module that is not the release fails all three.
+        run: |
+          for attempt in 1 2 3; do
+            make verify-web-release && exit 0
+            [ "$attempt" = 3 ] || sleep 30
+          done
+          exit 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+
       # The Web target is compiled by nothing else in this workflow: `make
       # build` is host-only, so without this step a change that breaks the
       # wasm32 build reaches a release tag before anyone finds out.
@@ -405,6 +430,13 @@ jobs:
       - name: Build WASM
         if: matrix.name == 'Linux x86_64'
         run: make build-web
+        shell: bash
+
+      # `make build-web` installs its module over the committed one; the steps
+      # below measure the package as it is committed.
+      - name: Put the committed web module back
+        if: matrix.name == 'Linux x86_64'
+        run: make restore-web
         shell: bash
 
       # The other half of the lint, and the half `Rust clippy` above

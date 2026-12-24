@@ -73,24 +73,4 @@ void main() {
       expect(libraryProblems([], LibrarySource.released), isNotEmpty);
     });
   });
-
-  group('webModuleProblems', () {
-    test('a local module is built, a version is released', () {
-      expect(webModuleProblems('local-dev\n', LibrarySource.built), isEmpty);
-      expect(webModuleProblems('8.0.0\n', LibrarySource.released), isEmpty);
-    });
-
-    test('the other way round is a problem', () {
-      expect(webModuleProblems('8.0.0\n', LibrarySource.built), isNotEmpty);
-      expect(
-        webModuleProblems('local-dev\n', LibrarySource.released),
-        isNotEmpty,
-      );
-    });
-
-    test('no marker is a problem whichever is wanted', () {
-      expect(webModuleProblems(null, LibrarySource.built), isNotEmpty);
-      expect(webModuleProblems(null, LibrarySource.released), isNotEmpty);
-    });
-  });
 }

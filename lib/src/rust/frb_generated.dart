@@ -76,7 +76,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
         stem: 'openmls_frb',
         ioDirectory: 'rust/target/release/',
         webPrefix: 'pkg/',
-        wasmBindgenName: 'wasm_bindgen',
+        wasmBindgenName: 'openmls_frb_wasm_bindgen',
       );
 }
 
@@ -7959,6 +7959,12 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// `createGroup` with the rest of OpenMLS's group builder: lifetime,
   /// extensions and capabilities.
   ///
+  /// The creator's leaf has to support the group it starts. The type of
+  /// every extension of the application's own in `groupContextExtensions`
+  /// has to be in `capabilities.extensions`, and what a RequiredCapabilities
+  /// extension there asks for in the list it concerns. No default adds them:
+  /// without them the call fails.
+  ///
   /// Fails when this engine already stores a group under `groupId`, as
   /// `createGroup` does.
   Future<CreateGroupResult> createGroupWithBuilder({
@@ -7989,15 +7995,10 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// Builds a key package with OpenMLS's defaults for everything except the
   /// ciphersuite and the credential.
   ///
-  /// Those defaults include the advertised capabilities, and the ciphersuite
-  /// list inside them is every suite `supportedCiphersuites` returns — ten of
-  /// them experimental post-quantum suites on provisional code points. A peer
-  /// reading this key package may therefore pick one of those for a group.
-  ///
-  /// To advertise a narrower set, or to change the lifetime, mark the package
-  /// last-resort, or attach extensions, use `createKeyPackageWithOptions`
-  /// instead: `KeyPackageOptions.capabilities` is where the ciphersuite list
-  /// goes.
+  /// Its leaf advertises that ciphersuite alone, and the credential's type.
+  /// To advertise more, to change the lifetime, mark the package last-resort,
+  /// or attach extensions, use `createKeyPackageWithOptions` instead:
+  /// `KeyPackageOptions.capabilities` is where the lists go.
   Future<KeyPackageResult> createKeyPackage({
     required MlsCiphersuite ciphersuite,
     required List<int> signerBytes,
@@ -8017,10 +8018,11 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// alone.
   ///
   /// Every field of `KeyPackageOptions` is optional and an unset one keeps
-  /// OpenMLS's default. `capabilities` is the one with a wire consequence:
-  /// setting `MlsCapabilities.ciphersuites` to an explicit list of raw code
-  /// points is the only way to stop a key package advertising every suite
-  /// this provider supports, experimental ones included.
+  /// OpenMLS's default. `capabilities` is the one other clients act on: a
+  /// group can use only the extensions, proposals and credential types that
+  /// every member's leaf lists. By default the leaf lists what this key
+  /// package uses itself, so name there whatever else the client is to be
+  /// ready for.
   Future<KeyPackageResult> createKeyPackageWithOptions({
     required MlsCiphersuite ciphersuite,
     required List<int> signerBytes,
@@ -8732,6 +8734,18 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
         credentialBytes: credentialBytes,
       );
 
+  /// Proposes an update of this member's leaf: a new encryption key and,
+  /// where given, new capabilities and extensions. It takes effect once
+  /// another member commits it.
+  ///
+  /// What is not given stays as the leaf has it. That includes the lists of
+  /// its capabilities, so an extension of a type they do not name makes the
+  /// call fail unless `leafNodeCapabilities` is given as well. Those replace
+  /// all of the leaf's lists: an empty one stands for what the new leaf uses
+  /// itself, so name again whatever else the group needs of this member, such
+  /// as a second credential type.
+  ///
+  /// `proposeSelfUpdateWithNewSigner` replaces the signature key too.
   Future<ProposalResult> proposeSelfUpdate({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
@@ -8766,6 +8780,11 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// credential built from `newCredentialIdentity` /
   /// `newSignerPublicKey` / `newCredentialBytes` is always the one that gets
   /// folded in.
+  ///
+  /// `leafNodeCapabilities` and `leafNodeExtensions` work as in
+  /// `proposeSelfUpdate`. A new credential of another type is refused until
+  /// every member's leaf lists that type, this member's present one included:
+  /// it takes a `proposeSelfUpdate` with the type in its lists first.
   ///
   /// The new signer is stored before the proposal is created, matching
   /// `selfUpdateWithNewSigner`, so the key is available to sign with once the

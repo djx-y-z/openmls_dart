@@ -5,8 +5,8 @@ import 'package:test/test.dart';
 
 import 'test_helpers.dart';
 
-/// Explicit capabilities may list only the ciphersuites this build runs:
-/// peers may pick any suite a leaf lists.
+/// A list of ciphersuites given in capabilities may name only the suites this
+/// build runs: whoever reads the leaf may pick any of them for a group.
 void main() {
   late MlsEngine alice;
   late TestIdentity aliceId;
@@ -20,41 +20,45 @@ void main() {
     aliceId = TestIdentity.create('alice');
   });
 
-  MlsCapabilities listing(List<int> ciphersuites) => MlsCapabilities(
-    versions: Uint16List(0),
-    ciphersuites: Uint16List.fromList(ciphersuites),
-    extensions: Uint16List(0),
-    proposals: Uint16List(0),
-    credentials: Uint16List(0),
-  );
-
   Future<CreateGroupResult> createListing(List<int> ciphersuites) =>
       alice.createGroupWithBuilder(
         config: defaultConfig(),
         signerBytes: aliceId.signerBytes,
         credentialIdentity: aliceId.credentialIdentity,
         signerPublicKey: aliceId.publicKey,
-        capabilities: listing(ciphersuites),
+        capabilities: MlsCapabilities(
+          versions: Uint16List(0),
+          ciphersuites: Uint16List.fromList(ciphersuites),
+          extensions: Uint16List(0),
+          proposals: Uint16List(0),
+          credentials: Uint16List(0),
+        ),
       );
 
-  test('a suite this build cannot run is refused, and named', () async {
+  for (final (codePoint, what) in [
     // MLS_256_DHKEMP521_AES256GCM_SHA512_P521: OpenMLS knows it, this build
     // does not run it.
-    await expectLater(
-      createListing([0x0001, 0x0005]),
-      throwsA(
-        isA<Object>().having(
-          (e) => e.toString(),
-          'message',
-          allOf(contains('0x0005'), contains('supportedCiphersuites()')),
+    ('0x0005', 'a suite this build does not run'),
+    // mls128Mlkem768X25519Aes128GcmSha256Ed25519, 0x0010 since openmls 0.10.
+    ('0x004f', 'the code point a suite had up to 4.2.0'),
+  ]) {
+    test('$what is refused, and the error names it', () async {
+      await expectLater(
+        createListing([0x0001, int.parse(codePoint)]),
+        throwsA(
+          isA<Object>().having(
+            (e) => '$e',
+            'message',
+            stringContainsInOrder([codePoint, 'supportedCiphersuites()']),
+          ),
         ),
-      ),
-    );
-  });
+      );
+    });
+  }
 
   test('a list of suites this build runs is accepted', () async {
-    final created = await createListing([0x0001, 0x0003]);
+    final created = await createListing([0x0001, 0x0007, 0x0010]);
     final leaf = await alice.groupOwnLeafNode(groupIdBytes: created.groupId);
-    expect(leaf.capabilities.ciphersuites, [0x0001, 0x0003]);
+    expect(leaf.capabilities.ciphersuites, [0x0001, 0x0007, 0x0010]);
   });
 }

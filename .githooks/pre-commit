@@ -44,6 +44,15 @@ done
 unset _dir
 export PATH
 
+# A commit made inside a make target (`make release` and `make release-frb`
+# commit through this hook) hands it that make's command-line variables, both
+# in MAKEFLAGS and as plain environment variables, and every make below would
+# read them: `make format-check` ran `dart format --output=none
+# --set-exit-if-changed . --version X.Y.Z --yes`. MAKEFLAGS goes, and with it
+# every such variable's way into a make of its own, and so does ARGS, the one
+# the checks below read.
+unset MAKEFLAGS MFLAGS MAKELEVEL ARGS
+
 # Report a missing toolchain as a missing toolchain. Without this the hook says
 # "Formatting check failed. Run 'make format'" when the real problem is that fvm
 # is not on PATH — which sends you looking at your code instead of your PATH.
@@ -165,6 +174,20 @@ staged_touches_rust() {
 
     [ -n "$changed" ]
 }
+
+# The web module enters git with a release only: `make release` commits it
+# together with web_module.json. GitHub keeps the commits of every pull request
+# for good, and pub clones a `git:` dependency with all of them, so a local
+# build committed by mistake would stay in every such clone. A commit that
+# touches wasm/ or the manifest has to record a module the manifest describes,
+# and that is checked on the index, which is what the commit records.
+if ! git diff --cached --quiet -- wasm web_module.json; then
+    if ! make verify-web-staged; then
+        echo -e "${RED}This commit would record a WASM module that is not what web_module.json records.${NC}"
+        echo -e "${YELLOW}A local build (make build-web) is never committed: 'git restore --staged wasm/' leaves it out of the commit, 'make restore-web' puts the committed module back.${NC}"
+        exit 1
+    fi
+fi
 
 echo -e "${YELLOW}Running pre-commit checks...${NC}"
 

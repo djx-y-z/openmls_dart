@@ -1,4 +1,4 @@
-_commit: v4.26.0
+_commit: v4.29.0
 _src_path: https://github.com/djx-y-z/copier-dart-frb-wrapper.git
 android_compile_sdk: '36'
 android_gradle_version: 8.11.1
@@ -29,9 +29,9 @@ native_library_name: openmls
 native_repo: openmls/openmls
 package_name: openmls
 rust_edition: '2024'
-rust_version: '1.91'
+rust_version: 1.94.0
 topics: mls,encryption,messaging,e2ee,rust
-upstream_crate_versions: openmls_rust_crypto=0.6.0,openmls_basic_credential=0.6.0,openmls_traits=0.6.0,openmls_libcrux_crypto=0.4.0
+upstream_crate_versions: openmls_rust_crypto=0.7.0,openmls_basic_credential=0.7.0,openmls_traits=0.7.0,openmls_libcrux_crypto=0.5.0
 upstream_crates: openmls,openmls_rust_crypto,openmls_basic_credential,openmls_traits,openmls_libcrux_crypto
 upstream_source: crates_io
-upstream_version: 0.9.2
+upstream_version: 0.10.0

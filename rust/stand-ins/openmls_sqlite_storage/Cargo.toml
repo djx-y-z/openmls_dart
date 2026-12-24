@@ -1,0 +1,14 @@
+# An empty crate that takes the place of openmls's own in the lock file. It is
+# never compiled. Why it is here: `[patch.crates-io]` in `rust/Cargo.toml`.
+[package]
+name = "openmls_sqlite_storage"
+# Has to fit what openmls requires, or cargo takes the real crate instead.
+version = "0.4.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# The features of the real crate that openmls's features name, of those this
+# project turns on. Cargo does not resolve without them.
+[features]
+draft-ietf-mls-pq-ciphersuites = []

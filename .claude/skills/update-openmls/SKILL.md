@@ -201,6 +201,21 @@ and should be deleted rather than kept in case the crate comes back; the two
 files are not interchangeable either, since cargo-deny also reports
 *unmaintained* advisories that `cargo audit` does not fail on.
 
+### Step 9c: Move the stand-in for `openmls_sqlite_storage`
+
+openmls's own storage crate is not used here, but cargo resolves it, and it
+would decide which SQLCipher ships. `[patch.crates-io]` in `rust/Cargo.toml` puts
+an empty crate in its place. When openmls requires another version of it, cargo
+fails with *"failed to select a version for `libsqlite3-sys`"*, and names
+`openmls_sqlite_storage` and the version it is after:
+
+- set `version` in `rust/stand-ins/openmls_sqlite_storage/Cargo.toml` to it;
+- if cargo then says that the crate "does not have that feature", add the feature
+  there, with an empty list.
+
+Do not lower `rusqlite` to make the error go away: the comment at its
+declaration says what an older SQLCipher does.
+
 ### Step 10: Commit Changes
 
 ```bash
@@ -223,6 +238,7 @@ git commit -m "fix: adapt for openmls vX.Y.Z breaking changes"
 - [ ] No diagnostic/test-only upstream feature ships — checked with `strings`
       on the built artifacts, not by reading the manifest
 - [ ] Advisory ignores emptied and re-added from what still fires
+- [ ] The stand-in for `openmls_sqlite_storage` still fits (Step 9c)
 - [ ] MSRV: `make check-msrv` passes (`--update` raises every copy together)
 - [ ] `make rust-check` — sync Cargo.lock
 - [ ] Commit all changes
@@ -236,6 +252,15 @@ git commit -m "fix: adapt for openmls vX.Y.Z breaking changes"
       `MLS_256_XWING_CHACHA20POLY1305_SHA256_Ed25519` (0x004D) still exist
       upstream with unchanged wire semantics (a draft bump would be a NEW
       identifier per upstream policy — groups on 0x004D must keep working)
+- [ ] The same for how 0x004D derives key pairs, which no identifier shows:
+      `make rust-test ARGS="xwing_key_derivation"` pins it. 0.10.0 changed it
+      under the same code point, and `openmls_libcrux_crypto`'s
+      `legacy-pq-key-derivation` feature keeps the X-Wing draft's own rule
+- [ ] Compare the code points of the ML-KEM/ML-DSA suites and their
+      `DeriveKeyPair` with the previous release. They follow a draft, and a
+      change to either cuts off every group, key package and message of the
+      earlier release: a major version, a new README table, and
+      `MlsCapabilities.ciphersuites` values that callers have to change
 - [ ] Check whether upstream moved them behind a **cargo feature**, and that the
       feature is enabled on **all five** openmls crates we depend on. 0.9.0 put
       both behind `draft-ietf-mls-pq-ciphersuites` without renaming anything,

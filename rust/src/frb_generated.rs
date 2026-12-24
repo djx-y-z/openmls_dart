@@ -4614,6 +4614,7 @@ impl CstDecode<crate::api::types::MlsCiphersuite> for i32 {
             10 => crate::api::types::MlsCiphersuite::Mls256Mlkem1024Aes256gcmSha512Mldsa87,
             11 => crate::api::types::MlsCiphersuite::Mls256Mlkem1024Aes256gcmSha384Mldsa87,
             12 => crate::api::types::MlsCiphersuite::Mls128Mlkem768Aes256gcmSha384Ed25519,
+            13 => crate::api::types::MlsCiphersuite::Mls256DhkemP384Aes256gcmSha384P384,
             _ => unreachable!("Invalid variant for MlsCiphersuite: {}", self),
         }
     }
@@ -5131,6 +5132,7 @@ impl SseDecode for crate::api::types::MlsCiphersuite {
             10 => crate::api::types::MlsCiphersuite::Mls256Mlkem1024Aes256gcmSha512Mldsa87,
             11 => crate::api::types::MlsCiphersuite::Mls256Mlkem1024Aes256gcmSha384Mldsa87,
             12 => crate::api::types::MlsCiphersuite::Mls128Mlkem768Aes256gcmSha384Ed25519,
+            13 => crate::api::types::MlsCiphersuite::Mls256DhkemP384Aes256gcmSha384P384,
             _ => unreachable!("Invalid variant for MlsCiphersuite: {}", inner),
         };
     }
@@ -6072,6 +6074,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::MlsCiphersuite {
             Self::Mls256Mlkem1024Aes256gcmSha512Mldsa87 => 10.into_dart(),
             Self::Mls256Mlkem1024Aes256gcmSha384Mldsa87 => 11.into_dart(),
             Self::Mls128Mlkem768Aes256gcmSha384Ed25519 => 12.into_dart(),
+            Self::Mls256DhkemP384Aes256gcmSha384P384 => 13.into_dart(),
             _ => unreachable!(),
         }
     }
@@ -6896,6 +6899,7 @@ crate::api::types::MlsCiphersuite::Mls128Mlkem768x25519Chacha20poly1305Sha384Mld
 crate::api::types::MlsCiphersuite::Mls256Mlkem1024Aes256gcmSha512Mldsa87 => { 10 }
 crate::api::types::MlsCiphersuite::Mls256Mlkem1024Aes256gcmSha384Mldsa87 => { 11 }
 crate::api::types::MlsCiphersuite::Mls128Mlkem768Aes256gcmSha384Ed25519 => { 12 }
+crate::api::types::MlsCiphersuite::Mls256DhkemP384Aes256gcmSha384P384 => { 13 }
  _ => { unimplemented!(""); }}, serializer);
     }
 }

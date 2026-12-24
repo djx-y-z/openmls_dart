@@ -15,10 +15,12 @@
 # 8. Run a new app that depends on what just went up, on the pinned Flutter and on
 #    the newest one. It cannot stop the release, only report on it.
 #
-# Prerequisites:
-# - Enable "Automated publishing" in pub.dev publisher settings
-# - Add this repository to allowed repositories
-# - Configure to allow publishing from tags
+# Prerequisites (*Setting up pub.dev Publishing* in CONTRIBUTING.md):
+# - On the package's admin page on pub.dev, enable publishing from GitHub
+#   Actions for this repository, with the tag pattern v{{version}}, and
+#   require the pub.dev GitHub Actions environment. pub.dev does not check
+#   which workflow publishes: without the requirement any workflow run on the
+#   tag can, with it any job that names that environment, once approved.
 # - See: https://dart.dev/tools/pub/automated-publishing
 
 name: Publish to pub.dev
@@ -141,6 +143,9 @@ jobs:
   # ============================================
   test:
     needs: validate
+    permissions:
+      contents: read
+      attestations: read   # the web module's check in test-reusable.yml
     uses: ./.github/workflows/test-reusable.yml
     with:
       run-coverage: false
@@ -156,6 +161,9 @@ jobs:
   integration:
     needs: validate
     if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+      attestations: read   # the web job's make fetch-web
     uses: ./.github/workflows/integration-reusable.yml
     with:
       library: release
@@ -166,6 +174,9 @@ jobs:
   validate-package:
     needs: test
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      attestations: read   # gh attestation verify, for the web module
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -179,6 +190,21 @@ jobs:
       - name: Validate package
         run: make publish-dry-run
         shell: bash
+
+      # The web's WASM module ships in the package from wasm/, committed by
+      # `make release`. A WASM diff cannot be reviewed, so the tagged files
+      # must be byte for byte the module the native build released for THIS
+      # crate version, the one the hook downloads the native libraries of:
+      # checked against the release's checksums file and its build
+      # attestation. `make publish` checks it again before the upload. A tag
+      # only: on a branch, wasm/ can still hold the previous release's module,
+      # which `make release` replaces.
+      - name: Check the web module against its release
+        if: github.ref_type == 'tag'
+        run: make verify-web-release ARGS=--current
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   # ============================================
   # Publish to pub.dev
@@ -196,6 +222,7 @@ jobs:
     permissions:
       contents: read
       id-token: write      # OIDC token for pub.dev
+      attestations: read   # make publish checks the web module's attestation
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -217,6 +244,8 @@ jobs:
         if: "!inputs.dry-run"
         run: make publish ARGS="--force"
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   # ============================================
   # Create GitHub Release
@@ -257,11 +286,17 @@ jobs:
   # ============================================
   # After the upload, so nothing here can stop it: a red run means a published
   # version has a problem, and retracting it or following it up is a decision.
+  # Unless a job here never got a runner, which proves nothing either way:
+  # `rerun-unstarted.yml` runs such a job again by itself, up to the run's
+  # third attempt, and after that it is for a person to re-run.
   # Twice, because the pin is ours and the newest Flutter is what a new consumer
   # has, and the two have run the build hook differently before.
   verify-published:
     needs: [validate, publish]
     if: github.ref_type == 'tag' && !inputs.dry-run
+    permissions:
+      contents: read
+      attestations: read   # the web job's make fetch-web
     uses: ./.github/workflows/integration-reusable.yml
     with:
       library: pub
@@ -270,6 +305,9 @@ jobs:
   verify-published-on-stable:
     needs: [validate, publish]
     if: github.ref_type == 'tag' && !inputs.dry-run
+    permissions:
+      contents: read
+      attestations: read   # the web job's make fetch-web
     uses: ./.github/workflows/integration-reusable.yml
     with:
       library: pub

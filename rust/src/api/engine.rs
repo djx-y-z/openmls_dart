@@ -31,7 +31,7 @@ use super::config::MlsGroupConfig;
 use super::keys::signer_from_bytes;
 use super::types::{
     ciphersuite_to_native, native_to_ciphersuite, capabilities_to_native, extension_to_mls,
-    extensions_from_mls, external_senders_to_mls,
+    extensions_from_mls, external_senders_to_mls, was_renumbered, LeafUses,
     FlexibleCommitOptions, KeyPackageOptions, MlsCapabilities, MlsCiphersuite, MlsExtension,
     MlsGroupContextInfo, MlsLeafNodeInfo, MlsMemberInfo, MlsPendingProposalInfo, MlsProposalType,
     MlsSenderInfo, MlsSenderKind, MlsWireFormatPolicy, ProcessedMessageType, StagedCommitInfo,
@@ -69,6 +69,71 @@ fn load_group<P: OpenMlsProvider>(group_id: &[u8], provider: &P) -> Result<MlsGr
     MlsGroup::load(provider.storage(), &gid)
         .map_err(|e| format!("Failed to load group: {}", e))?
         .ok_or_else(|| "No group found in storage".to_string())
+}
+
+/// [`load_group`] for a call that makes something for the other members: a
+/// message, a proposal, a commit, a GroupInfo.
+///
+/// Refuses a group made before openmls 0.10 on a suite that release renumbered.
+/// Such a group loads, because the suite is stored by its name. What this
+/// member makes in it is signed over the new number, and the others check it
+/// against the epoch as they stored it, under the old one. So OpenMLS reports
+/// success, and the message is one that nobody can read. The own leaf tells the
+/// group apart: a leaf lists its group's suite (RFC 9420 §7.2), and this one
+/// lists the old number.
+///
+/// Reading the group, processing the application messages of its epoch and
+/// deleting it go through [`load_group`]: they work, and an application needs
+/// them to move on. A commit of an earlier release OpenMLS refuses by itself.
+fn load_group_to_send<P: OpenMlsProvider>(
+    group_id: &[u8],
+    provider: &P,
+) -> Result<MlsGroup, String> {
+    let group = load_group(group_id, provider)?;
+    let suite = group.ciphersuite();
+    let lists_it = |leaf: &LeafNode| {
+        leaf.capabilities().ciphersuites().iter().any(|listed| listed.value() == u16::from(suite))
+    };
+    if was_renumbered(suite) && group.own_leaf_node().is_some_and(|leaf| !lists_it(leaf)) {
+        return Err("This group was made by an earlier release on an ML-KEM ciphersuite that has \
+                    changed since, so no other member could take what this call makes. Delete it \
+                    with deleteGroup and create a new group: see \"Post-quantum groups from \
+                    package 4.2.0 and earlier\" in the README."
+            .to_string());
+    }
+    Ok(group)
+}
+
+/// Whether `proposal` would end the group.
+fn is_reinit(proposal: &QueuedProposal) -> bool {
+    matches!(proposal.proposal(), Proposal::ReInit(_))
+}
+
+/// [`load_group_to_send`] for a call that makes a commit and applies it at
+/// once, with the pending ReInit proposals taken out.
+///
+/// A commit takes up every pending proposal, and since openmls 0.10 one that
+/// carries a ReInit closes the group for good, while with another proposal
+/// beside it the commit fails. OpenMLS leaves it to its caller to pick, and the
+/// caller is this crate: the Dart API has no such filter. It takes the rest and
+/// never the ReInit, because there is no call here that makes the successor
+/// group. Before 0.10 OpenMLS dropped them itself.
+///
+/// Not for a commit that stays pending: another member's may win, and carry
+/// one of these proposals by reference. `flexible_commit` filters instead.
+fn load_group_to_commit(group_id: &[u8], provider: &OpSession<'_>) -> Result<MlsGroup, String> {
+    let mut group = load_group_to_send(group_id, provider)?;
+    let reinits: Vec<ProposalRef> = group
+        .pending_proposals()
+        .filter(|proposal| is_reinit(proposal))
+        .map(|proposal| proposal.proposal_reference_ref().clone())
+        .collect();
+    for proposal_ref in reinits {
+        group
+            .remove_pending_proposal(provider.storage(), &proposal_ref)
+            .map_err(|e| format!("Failed to set a ReInit proposal aside: {}", e))?;
+    }
+    Ok(group)
 }
 
 /// Why a group cannot be created or joined under an ID this engine already
@@ -113,48 +178,68 @@ fn welcome_error(context: &str, error: WelcomeError<StorageError>) -> String {
     }
 }
 
-/// The extension type of last_resort (draft-ietf-mls-extensions).
-const LAST_RESORT_EXTENSION_TYPE: u16 = 0x000a;
-
 /// The highest proposal type MLS keeps for itself: RFC 9420 reserves
 /// `0x0000` and registers `0x0001` to `0x0007`, and the MLS extensions draft
 /// (draft-ietf-mls-extensions) takes `0x0008` to `0x000a` for its own
 /// proposals. None of them is an application's own.
 const LAST_RESERVED_PROPOSAL_TYPE: u16 = 0x000a;
 
+/// The types of `extensions`, as a leaf lists them among its capabilities.
+fn extension_types(extensions: Option<&[MlsExtension]>) -> impl Iterator<Item = ExtensionType> {
+    extensions.unwrap_or_default().iter().map(|ext| ExtensionType::from(ext.extension_type))
+}
+
 /// The leaf capabilities a key package built from `options` advertises, or
-/// `None` for OpenMLS's defaults.
-///
-/// A last-resort key package carries a last_resort extension, and a key
-/// package's extensions have to be among its leaf's capabilities (RFC 9420
-/// §10). OpenMLS's default capabilities list no extension, so the type is
-/// added here, to the defaults or to the caller's list: without it, whoever
-/// adds the key package refuses it ("A key package extension is not supported
-/// in the leaf's capabilities").
-fn key_package_capabilities(options: &KeyPackageOptions) -> Result<Option<Capabilities>, String> {
-    if !options.last_resort {
-        return options.capabilities.as_ref().map(capabilities_to_native).transpose();
-    }
-    let mut caps = match &options.capabilities {
-        Some(given) => MlsCapabilities {
-            versions: given.versions.clone(),
-            ciphersuites: given.ciphersuites.clone(),
-            extensions: given.extensions.clone(),
-            proposals: given.proposals.clone(),
-            credentials: given.credentials.clone(),
-        },
-        None => MlsCapabilities {
-            versions: Vec::new(),
-            ciphersuites: Vec::new(),
-            extensions: Vec::new(),
-            proposals: Vec::new(),
-            credentials: Vec::new(),
-        },
+/// `None` when the caller gave none: OpenMLS then lists what the leaf and the
+/// key package use, the last_resort extension included.
+fn key_package_capabilities(
+    options: &KeyPackageOptions,
+    ciphersuite: Ciphersuite,
+    credential: CredentialType,
+) -> Result<Option<Capabilities>, String> {
+    let Some(capabilities) = &options.capabilities else {
+        return Ok(None);
     };
-    if !caps.extensions.contains(&LAST_RESORT_EXTENSION_TYPE) {
-        caps.extensions.push(LAST_RESORT_EXTENSION_TYPE);
+    let uses = LeafUses {
+        ciphersuite,
+        credential,
+        extensions: extension_types(options.leaf_node_extensions.as_deref())
+            .chain(extension_types(options.key_package_extensions.as_deref()))
+            .collect(),
+        last_resort: options.last_resort,
+    };
+    capabilities_to_native(capabilities, &uses).map(Some)
+}
+
+/// The parameters of an update of this member's leaf in `group`. `credential`
+/// is the type of the credential the update brings, `None` when it keeps the
+/// one the leaf has.
+fn update_leaf_parameters(
+    group: &MlsGroup,
+    credential: Option<CredentialType>,
+    capabilities: Option<&MlsCapabilities>,
+    extensions: Option<&[MlsExtension]>,
+) -> Result<LeafNodeParameters, String> {
+    let mut builder = LeafNodeParameters::builder();
+    if let Some(capabilities) = capabilities {
+        let leaf = group.own_leaf_node().ok_or("No own leaf node found")?;
+        let uses = LeafUses {
+            ciphersuite: group.ciphersuite(),
+            credential: credential.unwrap_or_else(|| leaf.credential().credential_type()),
+            extensions: match extensions {
+                Some(new) => extension_types(Some(new)).collect(),
+                None => leaf.extensions().iter().map(Extension::extension_type).collect(),
+            },
+            last_resort: false,
+        };
+        builder = builder.with_capabilities(capabilities_to_native(capabilities, &uses)?);
     }
-    capabilities_to_native(&caps).map(Some)
+    if let Some(extensions) = extensions {
+        let extensions = Extensions::from_vec(extensions_from_mls(extensions)?)
+            .map_err(|e| format!("Failed to create leaf node extensions: {}", e))?;
+        builder = builder.with_extensions(extensions);
+    }
+    Ok(builder.build())
 }
 
 /// A proposal's reference as `removePendingProposal` reads it.
@@ -928,6 +1013,18 @@ impl MlsEngine {
                 hex(group_id.as_slice())
             ));
         }
+        // The private keys of the stored group's own update proposals are
+        // global entries, and only its leaf nodes lead to them. OpenMLS looks
+        // those up to delete the keys when it replaces a group, and would find
+        // none. If they do not load, the keys stay, as they would with OpenMLS.
+        let own_leaves: Vec<LeafNode> =
+            session.storage().own_leaf_nodes(&group_id).unwrap_or_default();
+        for leaf in &own_leaves {
+            session
+                .storage()
+                .delete_encryption_key_pair(leaf.encryption_key())
+                .map_err(|e| format!("Failed to delete a key of the replaced group: {e}"))?;
+        }
         session.storage().forget_group(group_id.as_slice());
         Ok(session)
     }
@@ -952,15 +1049,10 @@ impl MlsEngine {
     /// Builds a key package with OpenMLS's defaults for everything except the
     /// ciphersuite and the credential.
     ///
-    /// Those defaults include the advertised capabilities, and the ciphersuite
-    /// list inside them is every suite `supportedCiphersuites` returns — ten of
-    /// them experimental post-quantum suites on provisional code points. A peer
-    /// reading this key package may therefore pick one of those for a group.
-    ///
-    /// To advertise a narrower set, or to change the lifetime, mark the package
-    /// last-resort, or attach extensions, use `createKeyPackageWithOptions`
-    /// instead: `KeyPackageOptions.capabilities` is where the ciphersuite list
-    /// goes.
+    /// Its leaf advertises that ciphersuite alone, and the credential's type.
+    /// To advertise more, to change the lifetime, mark the package last-resort,
+    /// or attach extensions, use `createKeyPackageWithOptions` instead:
+    /// `KeyPackageOptions.capabilities` is where the lists go.
     pub async fn create_key_package(
         &self,
         ciphersuite: MlsCiphersuite,
@@ -997,10 +1089,11 @@ impl MlsEngine {
     /// alone.
     ///
     /// Every field of `KeyPackageOptions` is optional and an unset one keeps
-    /// OpenMLS's default. `capabilities` is the one with a wire consequence:
-    /// setting `MlsCapabilities.ciphersuites` to an explicit list of raw code
-    /// points is the only way to stop a key package advertising every suite
-    /// this provider supports, experimental ones included.
+    /// OpenMLS's default. `capabilities` is the one other clients act on: a
+    /// group can use only the extensions, proposals and credential types that
+    /// every member's leaf lists. By default the leaf lists what this key
+    /// package uses itself, so name there whatever else the client is to be
+    /// ready for.
     pub async fn create_key_package_with_options(
         &self,
         ciphersuite: MlsCiphersuite,
@@ -1025,7 +1118,8 @@ impl MlsEngine {
         if options.last_resort {
             builder = builder.mark_as_last_resort();
         }
-        if let Some(caps) = key_package_capabilities(&options)? {
+        let credential_type = credential_with_key.credential.credential_type();
+        if let Some(caps) = key_package_capabilities(&options, cs, credential_type)? {
             builder = builder.leaf_node_capabilities(caps);
         }
         if let Some(ref leaf_exts) = options.leaf_node_extensions {
@@ -1115,6 +1209,12 @@ impl MlsEngine {
     /// `createGroup` with the rest of OpenMLS's group builder: lifetime,
     /// extensions and capabilities.
     ///
+    /// The creator's leaf has to support the group it starts. The type of
+    /// every extension of the application's own in `groupContextExtensions`
+    /// has to be in `capabilities.extensions`, and what a RequiredCapabilities
+    /// extension there asks for in the list it concerns. No default adds them:
+    /// without them the call fails.
+    ///
     /// Fails when this engine already stores a group under `groupId`, as
     /// `createGroup` does.
     #[allow(clippy::too_many_arguments)]
@@ -1180,7 +1280,13 @@ impl MlsEngine {
                 .map_err(|e| format!("Failed to set leaf node extensions: {}", e))?;
         }
         if let Some(ref caps) = capabilities {
-            builder = builder.with_capabilities(capabilities_to_native(caps)?);
+            let uses = LeafUses {
+                ciphersuite: cs,
+                credential: credential_with_key.credential.credential_type(),
+                extensions: extension_types(leaf_node_extensions.as_deref()).collect(),
+                last_resort: false,
+            };
+            builder = builder.with_capabilities(capabilities_to_native(caps, &uses)?);
         }
 
         let mls_group = builder
@@ -1383,6 +1489,7 @@ impl MlsEngine {
 
         processed
             .export_secret(provider.crypto(), &label, &context, key_length as usize)
+            .map(|secret| secret.as_slice().to_vec())
             .map_err(|e| format!("Failed to export secret from welcome: {}", e))
     }
 
@@ -1869,7 +1976,7 @@ impl MlsEngine {
     ) -> Result<Vec<u8>, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let group = load_group(&group_id_bytes, &provider)?;
+        let group = load_group_to_send(&group_id_bytes, &provider)?;
         let group_info = group
             .export_group_info(provider.crypto(), &signer, true)
             .map_err(|e| format!("Failed to export group info: {}", e))?;
@@ -1889,6 +1996,7 @@ impl MlsEngine {
         let group = load_group(&group_id_bytes, &provider)?;
         group
             .export_secret(provider.crypto(), &label, &context, key_length as usize)
+            .map(|secret| secret.as_slice().to_vec())
             .map_err(|e| format!("Failed to export secret: {}", e))
     }
 
@@ -1962,7 +2070,7 @@ impl MlsEngine {
     ) -> Result<AddMembersResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_commit(&group_id_bytes, &provider)?;
 
         let mut key_packages = Vec::with_capacity(key_packages_bytes.len());
         for kp_bytes in key_packages_bytes {
@@ -1999,7 +2107,7 @@ impl MlsEngine {
     ) -> Result<AddMembersResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_commit(&group_id_bytes, &provider)?;
 
         let mut key_packages = Vec::with_capacity(key_packages_bytes.len());
         for kp_bytes in key_packages_bytes {
@@ -2032,7 +2140,7 @@ impl MlsEngine {
     ) -> Result<CommitResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_commit(&group_id_bytes, &provider)?;
 
         let indices: Vec<LeafNodeIndex> = member_indices.iter().map(|&i| LeafNodeIndex::new(i)).collect();
         let (commit_out, welcome_opt, group_info_opt) = group
@@ -2056,7 +2164,7 @@ impl MlsEngine {
     ) -> Result<CommitResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_commit(&group_id_bytes, &provider)?;
 
         let bundle = group
             .self_update(&provider, &signer, LeafNodeParameters::default())
@@ -2085,7 +2193,7 @@ impl MlsEngine {
         let old_signer = signer_from_bytes(old_signer_bytes)?;
         let new_signer = signer_from_bytes(new_signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_commit(&group_id_bytes, &provider)?;
 
         new_signer.store(provider.storage()).map_err(|e| format!("Failed to store new signer: {}", e))?;
 
@@ -2118,7 +2226,7 @@ impl MlsEngine {
     ) -> Result<AddMembersResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_commit(&group_id_bytes, &provider)?;
 
         let indices: Vec<LeafNodeIndex> = remove_indices.iter().map(|&i| LeafNodeIndex::new(i)).collect();
         let mut key_packages = Vec::with_capacity(add_key_packages_bytes.len());
@@ -2150,7 +2258,7 @@ impl MlsEngine {
     ) -> Result<LeaveGroupResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         let msg = group.leave_group(&provider, &signer).map_err(|e| format!("Failed to leave group: {}", e))?;
         let msg_bytes = msg.tls_serialize_detached().map_err(|e| format!("Failed to serialize leave message: {}", e))?;
@@ -2183,7 +2291,7 @@ impl MlsEngine {
     ) -> Result<LeaveGroupResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         let msg = group.leave_group_via_self_remove(&provider, &signer).map_err(|e| format!("Failed to leave group via self-remove: {}", e))?;
         let msg_bytes = msg.tls_serialize_detached().map_err(|e| format!("Failed to serialize leave message: {}", e))?;
@@ -2205,7 +2313,7 @@ impl MlsEngine {
     ) -> Result<ProposalResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         let kp_in = KeyPackageIn::tls_deserialize_exact_bytes(&key_package_bytes)
             .map_err(|e| format!("Failed to deserialize key package: {}", e))?;
@@ -2233,7 +2341,7 @@ impl MlsEngine {
     ) -> Result<ProposalResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         let (proposal_out, proposal_ref) = group.propose_remove_member(&provider, &signer, LeafNodeIndex::new(member_index))
             .map_err(|e| format!("Failed to propose remove: {}", e))?;
@@ -2248,6 +2356,18 @@ impl MlsEngine {
         })
     }
 
+    /// Proposes an update of this member's leaf: a new encryption key and,
+    /// where given, new capabilities and extensions. It takes effect once
+    /// another member commits it.
+    ///
+    /// What is not given stays as the leaf has it. That includes the lists of
+    /// its capabilities, so an extension of a type they do not name makes the
+    /// call fail unless `leafNodeCapabilities` is given as well. Those replace
+    /// all of the leaf's lists: an empty one stands for what the new leaf uses
+    /// itself, so name again whatever else the group needs of this member, such
+    /// as a second credential type.
+    ///
+    /// `proposeSelfUpdateWithNewSigner` replaces the signature key too.
     pub async fn propose_self_update(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2257,18 +2377,14 @@ impl MlsEngine {
     ) -> Result<ProposalResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
-        let mut ln_builder = LeafNodeParameters::builder();
-        if let Some(ref caps) = leaf_node_capabilities {
-            ln_builder = ln_builder.with_capabilities(capabilities_to_native(caps)?);
-        }
-        if let Some(ref exts) = leaf_node_extensions {
-            let extensions = Extensions::from_vec(extensions_from_mls(exts)?)
-                .map_err(|e| format!("Failed to create leaf node extensions: {}", e))?;
-            ln_builder = ln_builder.with_extensions(extensions);
-        }
-        let leaf_node_params = ln_builder.build();
+        let leaf_node_params = update_leaf_parameters(
+            &group,
+            None,
+            leaf_node_capabilities.as_ref(),
+            leaf_node_extensions.as_deref(),
+        )?;
 
         let (proposal_out, proposal_ref) = group.propose_self_update(&provider, &signer, leaf_node_params)
             .map_err(|e| format!("Failed to propose self-update: {}", e))?;
@@ -2305,6 +2421,11 @@ impl MlsEngine {
     /// `newSignerPublicKey` / `newCredentialBytes` is always the one that gets
     /// folded in.
     ///
+    /// `leafNodeCapabilities` and `leafNodeExtensions` work as in
+    /// `proposeSelfUpdate`. A new credential of another type is refused until
+    /// every member's leaf lists that type, this member's present one included:
+    /// it takes a `proposeSelfUpdate` with the type in its lists first.
+    ///
     /// The new signer is stored before the proposal is created, matching
     /// `selfUpdateWithNewSigner`, so the key is available to sign with once the
     /// proposal is committed. Fails if a commit is already pending.
@@ -2329,25 +2450,22 @@ impl MlsEngine {
         let old_signer = signer_from_bytes(old_signer_bytes)?;
         let new_signer = signer_from_bytes(new_signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         new_signer.store(provider.storage()).map_err(|e| format!("Failed to store new signer: {}", e))?;
 
         let credential_with_key = build_credential_with_key(
             &new_credential_identity, &new_signer_public_key, new_credential_bytes.as_deref(),
         )?;
+        let new_credential_type = credential_with_key.credential.credential_type();
         let new_signer_bundle = NewSignerBundle { signer: &new_signer, credential_with_key };
 
-        let mut ln_builder = LeafNodeParameters::builder();
-        if let Some(ref caps) = leaf_node_capabilities {
-            ln_builder = ln_builder.with_capabilities(capabilities_to_native(caps)?);
-        }
-        if let Some(ref exts) = leaf_node_extensions {
-            let extensions = Extensions::from_vec(extensions_from_mls(exts)?)
-                .map_err(|e| format!("Failed to create leaf node extensions: {}", e))?;
-            ln_builder = ln_builder.with_extensions(extensions);
-        }
-        let leaf_node_params = ln_builder.build();
+        let leaf_node_params = update_leaf_parameters(
+            &group,
+            Some(new_credential_type),
+            leaf_node_capabilities.as_ref(),
+            leaf_node_extensions.as_deref(),
+        )?;
 
         let (proposal_out, proposal_ref) = group
             .propose_self_update_with_new_signer(&provider, &old_signer, new_signer_bundle, leaf_node_params)
@@ -2372,7 +2490,7 @@ impl MlsEngine {
     ) -> Result<ProposalResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         let psk = PreSharedKeyId::external(psk_id, psk_nonce);
         let (proposal_out, proposal_ref) = group.propose_pre_shared_key(&provider, &signer, psk)
@@ -2396,7 +2514,7 @@ impl MlsEngine {
     ) -> Result<ProposalResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         let ext_vec = extensions_from_mls(&extensions)?;
         let gc_extensions = Extensions::from_vec(ext_vec).map_err(|e| format!("Failed to create extensions: {}", e))?;
@@ -2457,7 +2575,7 @@ impl MlsEngine {
         }
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         let custom = CustomProposal::new(proposal_type, payload);
         let (proposal_out, proposal_ref) = group.propose_custom_proposal_by_reference(&provider, &signer, custom)
@@ -2481,7 +2599,7 @@ impl MlsEngine {
     ) -> Result<ProposalResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         let credential = Credential::tls_deserialize_exact_bytes(&credential_bytes)
             .map_err(|e| format!("Failed to deserialize credential: {}", e))?;
@@ -2509,7 +2627,7 @@ impl MlsEngine {
     ) -> Result<CommitResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_commit(&group_id_bytes, &provider)?;
 
         let (commit_out, welcome_opt, group_info_opt) = group
             .commit_to_pending_proposals(&provider, &signer)
@@ -2590,7 +2708,7 @@ impl MlsEngine {
     ) -> Result<CommitResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_commit(&group_id_bytes, &provider)?;
 
         let ext_vec = extensions_from_mls(&extensions)?;
         let gc_extensions = Extensions::from_vec(ext_vec).map_err(|e| format!("Failed to create extensions: {}", e))?;
@@ -2617,7 +2735,7 @@ impl MlsEngine {
     ) -> Result<CommitResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         // `commit_builder()` is the one OpenMLS entry point that does not
         // refuse a group with a pending commit: staging replaces it. If the
@@ -2682,7 +2800,10 @@ impl MlsEngine {
                 .map_err(|e| format!("Failed to add group info extensions: {}", e))?
                 .create_group_info(options.create_group_info);
         }
-        let commit_builder = commit_builder.build(provider.rand(), provider.crypto(), &signer, |_| true).map_err(|e| format!("Failed to build commit: {}", e))?;
+        // See `load_group_to_commit` for why no commit takes up a ReInit.
+        let commit_builder = commit_builder
+            .build(provider.rand(), provider.crypto(), &signer, |proposal| !is_reinit(proposal))
+            .map_err(|e| format!("Failed to build commit: {}", e))?;
         let bundle = commit_builder.stage_commit(&provider).map_err(|e| format!("Failed to stage commit: {}", e))?;
         // A commit that adds no member has no Welcome, and without
         // createGroupInfo no exported GroupInfo either: nothing would carry the
@@ -2722,7 +2843,7 @@ impl MlsEngine {
     ) -> Result<CreateMessageResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &provider)?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
         if let Some(aad_bytes) = aad {
             group.set_aad(aad_bytes);
@@ -3400,14 +3521,13 @@ pub struct LifetimeVerdict {
 /// than the device's — a timestamp from a server, say — before offering it to
 /// `addMembers`.
 ///
-/// ⚠ **The device's own clock still gates this call.** Getting at the window
-/// means validating the key package, and OpenMLS's validation checks
-/// signatures, protocol version, extensions *and* the lifetime, that last one
-/// against `SystemTime::now()` on this device. There is no way to ask it to
-/// skip that from outside the crate. So a key package this device believes is
-/// expired, or not yet valid, fails here and never yields its bounds: the pair
-/// of functions can apply an authority stricter than the local clock, not
-/// rescue a package the local clock has already rejected.
+/// ⚠ **The device's own clock still gates this call.** It validates the key
+/// package the way `addMembers` does: signatures, protocol version, extensions
+/// *and* the lifetime, that last one against this device's clock. So a key
+/// package this device believes is expired, or not yet valid, fails here and
+/// never yields its bounds: the pair of functions can apply an authority
+/// stricter than the local clock, not rescue a package the local clock has
+/// already rejected.
 #[flutter_rust_bridge::frb(sync)]
 pub fn key_package_lifetime(key_package_bytes: Vec<u8>) -> Result<KeyPackageLifetime, String> {
     let kp_in = KeyPackageIn::tls_deserialize_exact_bytes(&key_package_bytes)
@@ -3826,7 +3946,8 @@ mod group_scope_tests {
     #[cfg(target_arch = "wasm32")]
     wasm_bindgen_test_configure!(run_in_browser);
 
-    const SUITE: MlsCiphersuite = MlsCiphersuite::Mls128DhkemX25519Aes128gcmSha256Ed25519;
+    pub(super) const SUITE: MlsCiphersuite =
+        MlsCiphersuite::Mls128DhkemX25519Aes128gcmSha256Ed25519;
 
     /// Runs each async body as a host test and as a browser test.
     macro_rules! on_both_targets {
@@ -3852,6 +3973,8 @@ mod group_scope_tests {
         an_external_join_replaces_a_stored_group_only_when_told_and_whole => external_join_into_a_stored_group_id;
         an_external_join_replaces_a_stored_group_that_does_not_load => external_join_into_a_group_that_does_not_load;
         group_ids_lists_exactly_the_stored_groups => group_ids_lists_the_stored_groups;
+        an_update_proposals_private_key_goes_when_the_proposal_does => update_keys_go_with_their_proposal;
+        a_group_on_a_former_code_point_makes_nothing_for_others => group_on_a_former_code_point;
     }
 
     /// The Web build finds a group's rows by their keys alone; the host
@@ -3921,15 +4044,15 @@ mod group_scope_tests {
 
     /// One client: its own engine on its own ephemeral database, and its
     /// signing identity.
-    struct Party {
-        engine: MlsEngine,
-        name: &'static str,
-        signer: Vec<u8>,
-        public_key: Vec<u8>,
+    pub(super) struct Party {
+        pub(super) engine: MlsEngine,
+        pub(super) name: &'static str,
+        pub(super) signer: Vec<u8>,
+        pub(super) public_key: Vec<u8>,
     }
 
     impl Party {
-        async fn new(name: &'static str) -> Self {
+        pub(super) async fn new(name: &'static str) -> Self {
             let engine = MlsEngine::create(":memory:".to_string(), vec![0x5a; 32])
                 .await
                 .expect("engine opens");
@@ -3939,7 +4062,10 @@ mod group_scope_tests {
             Self { engine, name, signer, public_key: keys.public_key() }
         }
 
-        async fn create_group(&self, group_id: Option<&[u8]>) -> Result<Vec<u8>, String> {
+        pub(super) async fn create_group(
+            &self,
+            group_id: Option<&[u8]>,
+        ) -> Result<Vec<u8>, String> {
             self.engine
                 .create_group(
                     MlsGroupConfig::default_config(SUITE),
@@ -3971,7 +4097,7 @@ mod group_scope_tests {
                 .map(|created| created.group_id)
         }
 
-        async fn key_package(&self) -> Vec<u8> {
+        pub(super) async fn key_package(&self) -> Vec<u8> {
             self.engine
                 .create_key_package(
                     SUITE,
@@ -3986,7 +4112,7 @@ mod group_scope_tests {
         }
 
         /// Adds `invitee` to `group_id` and returns the Welcome.
-        async fn invite(&self, group_id: &[u8], invitee: &Party) -> Vec<u8> {
+        pub(super) async fn invite(&self, group_id: &[u8], invitee: &Party) -> Vec<u8> {
             let key_package = invitee.key_package().await;
             self.engine
                 .add_members(group_id.to_vec(), self.signer.clone(), vec![key_package])
@@ -3995,7 +4121,7 @@ mod group_scope_tests {
                 .welcome
         }
 
-        async fn join(&self, welcome: &[u8]) -> Result<Vec<u8>, String> {
+        pub(super) async fn join(&self, welcome: &[u8]) -> Result<Vec<u8>, String> {
             self.engine
                 .join_group_from_welcome(
                     MlsGroupConfig::default_config(SUITE),
@@ -4162,6 +4288,12 @@ mod group_scope_tests {
                     && crate::snapshot_storage::key_belongs_to_group(key, group_id)
             })
             .count()
+    }
+
+    /// How many private keys of proposed leaves `party` stores: global rows,
+    /// which nothing ties to a group.
+    async fn update_key_rows(party: &Party) -> usize {
+        all_keys(party).await.iter().filter(|key| key.starts_with(b"EncryptionKeyPair")).count()
     }
 
     /// The refusal a stored group ID has to produce.
@@ -4456,6 +4588,181 @@ mod group_scope_tests {
         assert_eq!(bob.epoch(&group).await, alice.epoch(&group).await, "the group loads again");
     }
 
+    /// An update proposal stores the private key of the leaf it proposes, and
+    /// it must not outlive the proposal, whichever way that ends. Up to
+    /// openmls 0.9 only a commit that took the proposal up deleted the key;
+    /// every other ending here left it in the database for good, where no
+    /// `deleteGroup` could reach it.
+    async fn update_keys_go_with_their_proposal() {
+        for ending in [
+            "taken up by a commit",
+            "left out of a commit",
+            "cleared",
+            "withdrawn",
+            "the group is deleted",
+            "the group is replaced",
+            "the member is removed",
+        ] {
+            let alice = Party::new("alice").await;
+            let bob = Party::new("bob").await;
+            let group = alice.create_group(None).await.expect("alice's group");
+            bob.join(&alice.invite(&group, &bob).await).await.expect("bob joins");
+            assert_eq!(update_key_rows(&bob).await, 0, "{ending}: nothing proposed yet");
+
+            let update = bob
+                .engine
+                .propose_self_update(group.clone(), bob.signer.clone(), None, None)
+                .await
+                .expect("bob proposes");
+            assert_eq!(update_key_rows(&bob).await, 1, "{ending}: a pending update needs its key");
+
+            let commit = match ending {
+                "taken up by a commit" => {
+                    alice
+                        .engine
+                        .process_message(group.clone(), update.proposal_message)
+                        .await
+                        .expect("alice stores the proposal");
+                    let committed = alice
+                        .engine
+                        .commit_to_pending_proposals(group.clone(), alice.signer.clone())
+                        .await;
+                    Some(committed.expect("alice commits it").commit)
+                }
+                "left out of a commit" => {
+                    let committed =
+                        alice.engine.self_update(group.clone(), alice.signer.clone()).await;
+                    Some(committed.expect("alice commits").commit)
+                }
+                "the member is removed" => {
+                    let committed = alice
+                        .engine
+                        .remove_members(group.clone(), alice.signer.clone(), vec![1])
+                        .await;
+                    Some(committed.expect("alice removes bob").commit)
+                }
+                "cleared" => {
+                    bob.engine.clear_pending_proposals(group.clone()).await.expect("bob clears it");
+                    None
+                }
+                "withdrawn" => {
+                    bob.engine
+                        .remove_pending_proposal(group.clone(), update.proposal_ref)
+                        .await
+                        .expect("bob withdraws it");
+                    None
+                }
+                "the group is deleted" => {
+                    bob.engine.delete_group(group.clone()).await.expect("bob deletes the group");
+                    None
+                }
+                "the group is replaced" => {
+                    let group_info = alice
+                        .engine
+                        .export_group_info(group.clone(), alice.signer.clone())
+                        .await
+                        .expect("group info");
+                    let tree =
+                        alice.engine.export_ratchet_tree(group.clone()).await.expect("tree");
+                    bob.join_externally(false, &group_info, &tree, Some(true))
+                        .await
+                        .expect("bob rejoins");
+                    None
+                }
+                other => unreachable!("{other}"),
+            };
+            if let Some(commit) = commit {
+                bob.engine
+                    .process_message(group.clone(), commit)
+                    .await
+                    .expect("bob applies alice's commit");
+            }
+            assert_eq!(update_key_rows(&bob).await, 0, "{ending}: the key was left");
+            if ending == "the member is removed" {
+                assert_eq!(
+                    epoch_key_pair_rows(&bob, &group).await,
+                    0,
+                    "a removed member has no use for the last epoch's keys"
+                );
+            }
+        }
+    }
+
+    /// A group from before openmls 0.10 renumbered its suite: no other member
+    /// can take what this one makes in it, so every such call says so. Reading
+    /// goes on, and so does deleting.
+    ///
+    /// The group here is a new one. Its stored leaves then get the suite's
+    /// former number, which is what tells an old group apart.
+    async fn group_on_a_former_code_point() {
+        let alice = Party::new("alice").await;
+        let engine = &alice.engine;
+        let group = engine
+            .create_group(
+                MlsGroupConfig::default_config(
+                    MlsCiphersuite::Mls128Mlkem768x25519Aes128gcmSha256Ed25519,
+                ),
+                alice.signer.clone(),
+                b"alice".to_vec(),
+                alice.public_key.clone(),
+                None,
+                None,
+            )
+            .await
+            .expect("group is created")
+            .group_id;
+        let (id, signer) = (|| group.clone(), || alice.signer.clone());
+        engine
+            .create_message(id(), signer(), b"hello".to_vec(), None)
+            .await
+            .expect("a member of a new group sends");
+
+        let tree_key = group_key(b"Tree", &group, b"");
+        let rows = engine.db().expect("engine is open").load_for_group(&group).await;
+        let (_, tree) = rows
+            .expect("rows load")
+            .into_iter()
+            .find(|(key, _)| *key == tree_key)
+            .expect("the group's tree is stored");
+        let tree = String::from_utf8(tree).expect("the tree is JSON");
+        let former = tree.replace("\"ciphersuites\":[16]", "\"ciphersuites\":[79]");
+        assert_ne!(former, tree, "the leaf lists 0x0010");
+        store_rows(&alice, &group, vec![(tree_key, former.into_bytes())]).await;
+
+        let flexible = FlexibleCommitOptions {
+            add_key_packages: vec![],
+            remove_indices: vec![],
+            force_self_update: true,
+            consume_pending_proposals: true,
+            group_context_extensions: None,
+            aad: None,
+            create_group_info: false,
+            use_ratchet_tree_extension: false,
+            keep_pending: false,
+            group_info_extensions: None,
+        };
+        let message = engine.create_message(id(), signer(), b"hello".to_vec(), None).await;
+        for (call, result) in [
+            ("createMessage", message.map(drop)),
+            ("selfUpdate", engine.self_update(id(), signer()).await.map(drop)),
+            ("flexibleCommit", engine.flexible_commit(id(), signer(), flexible).await.map(drop)),
+            (
+                "proposeSelfUpdate",
+                engine.propose_self_update(id(), signer(), None, None).await.map(drop),
+            ),
+            ("leaveGroup", engine.leave_group(id(), signer()).await.map(drop)),
+            ("exportGroupInfo", engine.export_group_info(id(), signer()).await.map(drop)),
+        ] {
+            let error = result.expect_err(call);
+            assert!(error.contains("deleteGroup"), "{call} failed for another reason: {error}");
+        }
+
+        assert_eq!(engine.group_epoch(id()).await, Ok(0), "nothing moved the group");
+        assert_eq!(engine.group_members(id()).await.expect("members read").len(), 1);
+        engine.delete_group(id()).await.expect("the group is deleted");
+        assert_eq!(engine.group_ids().await, Ok(vec![]));
+    }
+
     /// `groupIds` lists what the engine stores, no more and no less, and
     /// agrees with the check `createGroup` and `joinGroupFromWelcome` make:
     /// every ID it lists loads and is refused as already in use, a group
@@ -4514,237 +4821,648 @@ mod group_scope_tests {
     }
 }
 
-/// Explicit capabilities naming a suite this build cannot run, through each
-/// call that takes them: a key package, a new group, a leaf-node update.
-/// Host only: the check has no target-specific code.
+/// What the leaves this crate builds advertise, read back from the leaf
+/// itself: from this client's tree, from the key package's bytes, and from the
+/// update another member receives.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod explicit_capabilities_tests {
+mod leaf_capabilities_tests {
+    use super::group_scope_tests::{Party, SUITE};
     use super::*;
-    use crate::api::keys::{serialize_signer, MlsSignatureKeyPair};
-    use crate::hybrid_crypto::HybridCrypto;
+    use futures::executor::block_on;
 
-    const SUITE: MlsCiphersuite = MlsCiphersuite::Mls128DhkemX25519Aes128gcmSha256Ed25519;
+    /// An extension and a proposal type of an application's own.
+    const APP_EXTENSION: u16 = 0xff01;
+    const APP_PROPOSAL: u16 = 0xff02;
 
-    /// MLS_256_DHKEMP521_AES256GCM_SHA512_P521: OpenMLS knows it, and this
-    /// build's provider does not run it.
-    const UNRUNNABLE: u16 = 0x0005;
-
-    fn listing(ciphersuites: &[u16]) -> Option<MlsCapabilities> {
-        Some(MlsCapabilities {
+    /// Every list empty: each stands for what the leaf uses itself.
+    fn nothing_given() -> MlsCapabilities {
+        MlsCapabilities {
             versions: vec![],
-            ciphersuites: ciphersuites.to_vec(),
+            ciphersuites: vec![],
             extensions: vec![],
             proposals: vec![],
             credentials: vec![],
-        })
-    }
-
-    struct Client {
-        engine: MlsEngine,
-        signer: Vec<u8>,
-        public_key: Vec<u8>,
-    }
-
-    impl Client {
-        async fn new() -> Self {
-            let engine = MlsEngine::create(":memory:".to_string(), vec![0x5a; 32])
-                .await
-                .expect("engine opens");
-            let keys = MlsSignatureKeyPair::generate(SUITE).expect("signature key pair");
-            let signer = serialize_signer(SUITE, keys.private_key(), keys.public_key())
-                .expect("serialized signer");
-            Self { engine, signer, public_key: keys.public_key() }
-        }
-
-        async fn group(&self) -> Vec<u8> {
-            self.engine
-                .create_group(
-                    MlsGroupConfig::default_config(SUITE),
-                    self.signer.clone(),
-                    b"alice".to_vec(),
-                    self.public_key.clone(),
-                    None,
-                    None,
-                )
-                .await
-                .expect("group")
-                .group_id
         }
     }
 
-    /// What the caller is told: the code point, and where the suites it may
-    /// list are.
-    fn assert_refused<T>(result: Result<T, String>, what: &str) {
-        match result {
-            Ok(_) => panic!("{what}: accepted 0x{UNRUNNABLE:04x}"),
-            Err(e) => assert!(
-                e.contains(&format!("0x{UNRUNNABLE:04x}")) && e.contains("supportedCiphersuites()"),
-                "{what}: refused, but not for the suite: {e}",
-            ),
-        }
+    /// The five lists in one value, so that an assertion shows them all. Their
+    /// order means nothing, so each is sorted.
+    #[derive(Debug, PartialEq)]
+    struct Lists {
+        versions: Vec<u16>,
+        ciphersuites: Vec<u16>,
+        extensions: Vec<u16>,
+        proposals: Vec<u16>,
+        credentials: Vec<u16>,
     }
 
-    fn advertised(key_package_bytes: &[u8]) -> Vec<u16> {
-        KeyPackageIn::tls_deserialize_exact_bytes(key_package_bytes)
-            .expect("key package parses")
-            .validate(&HybridCrypto::new(), ProtocolVersion::Mls10)
-            .expect("key package validates")
-            .leaf_node()
-            .capabilities()
-            .ciphersuites()
-            .iter()
-            .map(VerifiableCiphersuite::value)
-            .collect()
-    }
-
-    #[test]
-    fn a_key_package_is_not_built_to_advertise_a_suite_this_build_cannot_run() {
-        futures::executor::block_on(async {
-            let alice = Client::new().await;
-            for last_resort in [false, true] {
-                let built = alice
-                    .engine
-                    .create_key_package_with_options(
-                        SUITE,
-                        alice.signer.clone(),
-                        b"alice".to_vec(),
-                        alice.public_key.clone(),
-                        KeyPackageOptions {
-                            lifetime_seconds: None,
-                            last_resort,
-                            capabilities: listing(&[0x0001, UNRUNNABLE]),
-                            leaf_node_extensions: None,
-                            key_package_extensions: None,
-                        },
-                        None,
-                    )
-                    .await;
-                if let Ok(built) = &built {
-                    panic!(
-                        "built (last_resort: {last_resort}), advertising {:04x?}",
-                        advertised(&built.key_package_bytes),
-                    );
-                }
-                assert_refused(built, &format!("key package, last_resort: {last_resort}"));
-            }
-        });
-    }
-
-    #[test]
-    fn a_group_is_not_created_with_a_leaf_advertising_a_suite_this_build_cannot_run() {
-        futures::executor::block_on(async {
-            let alice = Client::new().await;
-            let created = alice
-                .engine
-                .create_group_with_builder(
-                    MlsGroupConfig::default_config(SUITE),
-                    alice.signer.clone(),
-                    b"alice".to_vec(),
-                    alice.public_key.clone(),
-                    None,
-                    None,
-                    None,
-                    None,
-                    listing(&[0x0001, UNRUNNABLE]),
-                    None,
-                )
-                .await;
-            if let Ok(created) = &created {
-                let leaf = alice
-                    .engine
-                    .group_own_leaf_node(created.group_id.clone())
-                    .await
-                    .expect("own leaf");
-                panic!("created, its leaf advertising {:04x?}", leaf.capabilities.ciphersuites);
-            }
-            assert_refused(created, "group");
-        });
-    }
-
-    #[test]
-    fn a_leaf_update_does_not_advertise_a_suite_this_build_cannot_run() {
-        futures::executor::block_on(async {
-            let alice = Client::new().await;
-            let group = alice.group().await;
-            let proposed = alice
-                .engine
-                .propose_self_update(
-                    group.clone(),
-                    alice.signer.clone(),
-                    listing(&[0x0001, UNRUNNABLE]),
-                    None,
-                )
-                .await;
-            assert_refused(proposed, "leaf update");
-
-            let next = MlsSignatureKeyPair::generate(SUITE).expect("signature key pair");
-            let next_signer = serialize_signer(SUITE, next.private_key(), next.public_key())
-                .expect("serialized signer");
-            let proposed = alice
-                .engine
-                .propose_self_update_with_new_signer(
-                    group,
-                    alice.signer.clone(),
-                    next_signer,
-                    b"alice".to_vec(),
-                    next.public_key(),
-                    None,
-                    listing(&[0x0001, UNRUNNABLE]),
-                    None,
-                )
-                .await;
-            assert_refused(proposed, "leaf update with a new signer");
-        });
-    }
-    /// A group stored before the check, its own leaf listing a suite this
-    /// build cannot run, still loads, sends and updates. OpenMLS carries the
-    /// leaf's capabilities over to an update that passes none, so the suite
-    /// stays listed until an update passes a list of runnable ones, which is
-    /// accepted.
-    #[test]
-    fn a_group_whose_leaf_already_lists_such_a_suite_keeps_working() {
-        futures::executor::block_on(async {
-            let alice = Client::new().await;
-
-            // Built through OpenMLS directly, past the check, with a list it
-            // used to let through; the group's other settings are OpenMLS's
-            // defaults and play no part here.
-            let provider = alice.engine.load_global().await.expect("global state");
-            let signer = signer_from_bytes(alice.signer.clone()).expect("signer");
-            signer.store(provider.storage()).expect("signer stored");
-            let credential = build_credential_with_key(b"alice", &alice.public_key, None)
-                .expect("credential");
-            let cs = ciphersuite_to_native(&SUITE);
-            let unrunnable = Ciphersuite::try_from(UNRUNNABLE).expect("a suite OpenMLS knows");
-            let group = MlsGroup::builder()
-                .ciphersuite(cs)
-                .with_capabilities(Capabilities::new(None, Some(&[cs, unrunnable]), None, None, None))
-                .build(&provider, &signer, credential)
-                .expect("group built");
-            let gid = group.group_id().as_slice().to_vec();
-            alice.engine.commit(provider, Some(&gid)).await.expect("stored");
-
-            let own = |gid: Vec<u8>| async {
-                alice.engine.group_own_leaf_node(gid).await.expect("loads").capabilities.ciphersuites
+    impl From<MlsCapabilities> for Lists {
+        fn from(caps: MlsCapabilities) -> Self {
+            let sorted = |mut list: Vec<u16>| {
+                list.sort_unstable();
+                list
             };
-            assert_eq!(own(gid.clone()).await, vec![0x0001, UNRUNNABLE], "the leaf as stored");
+            Self {
+                versions: sorted(caps.versions),
+                ciphersuites: sorted(caps.ciphersuites),
+                extensions: sorted(caps.extensions),
+                proposals: sorted(caps.proposals),
+                credentials: sorted(caps.credentials),
+            }
+        }
+    }
 
-            alice
-                .engine
-                .create_message(gid.clone(), alice.signer.clone(), b"hello".to_vec(), None)
-                .await
-                .expect("sends");
-            alice.engine.self_update(gid.clone(), alice.signer.clone()).await.expect("updates");
+    /// The least a leaf on [`SUITE`] with a basic credential can advertise.
+    fn least() -> Lists {
+        Lists {
+            versions: vec![1],
+            ciphersuites: vec![0x0001],
+            extensions: vec![],
+            proposals: vec![],
+            credentials: vec![1],
+        }
+    }
+
+    fn extension(extension_type: u16) -> MlsExtension {
+        MlsExtension { extension_type, data: b"data".to_vec() }
+    }
+
+    fn options() -> KeyPackageOptions {
+        KeyPackageOptions {
+            lifetime_seconds: None,
+            last_resort: false,
+            capabilities: None,
+            leaf_node_extensions: None,
+            key_package_extensions: None,
+        }
+    }
+
+    /// Builds a key package and reads its leaf's lists from the bytes, after
+    /// the validation any peer runs on them.
+    fn key_package_lists(party: &Party, options: KeyPackageOptions) -> Result<Lists, String> {
+        let bytes = block_on(party.engine.create_key_package_with_options(
+            SUITE,
+            party.signer.clone(),
+            party.name.as_bytes().to_vec(),
+            party.public_key.clone(),
+            options,
+            None,
+        ))?
+        .key_package_bytes;
+        Ok(lists_in(&bytes))
+    }
+
+    fn lists_in(key_package: &[u8]) -> Lists {
+        let key_package = KeyPackageIn::tls_deserialize_exact_bytes(key_package)
+            .expect("key package decodes")
+            .validate(&crate::hybrid_crypto::HybridCrypto::new(), ProtocolVersion::Mls10)
+            .expect("a peer accepts the key package");
+        leaf_node_info(key_package.leaf_node(), false).expect("leaf reads").capabilities.into()
+    }
+
+    fn create_group(
+        party: &Party,
+        group_context_extensions: Option<Vec<MlsExtension>>,
+        leaf_node_extensions: Option<Vec<MlsExtension>>,
+        capabilities: Option<MlsCapabilities>,
+    ) -> Result<Vec<u8>, String> {
+        block_on(party.engine.create_group_with_builder(
+            MlsGroupConfig::default_config(SUITE),
+            party.signer.clone(),
+            party.name.as_bytes().to_vec(),
+            party.public_key.clone(),
+            None,
+            None,
+            group_context_extensions,
+            leaf_node_extensions,
+            capabilities,
+            None,
+        ))
+        .map(|created| created.group_id)
+    }
+
+    fn own_lists(party: &Party, group_id: &[u8]) -> Lists {
+        block_on(party.engine.group_own_leaf_node(group_id.to_vec()))
+            .expect("own leaf reads")
+            .capabilities
+            .into()
+    }
+
+    /// Up to openmls 0.9 the default was a fixed list: every ciphersuite, Basic
+    /// credentials, no extension. A leaf with an extension or an X.509
+    /// credential did not list what it used, and nobody could add it.
+    #[test]
+    fn by_default_a_leaf_advertises_what_it_uses_and_no_more() {
+        let alice = block_on(Party::new("alice"));
+
+        assert_eq!(lists_in(&block_on(alice.key_package())), least());
+        assert_eq!(
+            key_package_lists(
+                &alice,
+                KeyPackageOptions { capabilities: Some(nothing_given()), ..options() }
+            ),
+            Ok(least()),
+            "empty lists are the same as none given"
+        );
+
+        let group = block_on(alice.create_group(None)).expect("group is created");
+        assert_eq!(own_lists(&alice, &group), least());
+        let group = create_group(&alice, None, None, Some(nothing_given())).expect("group");
+        assert_eq!(own_lists(&alice, &group), least());
+
+        // Extensions count wherever the caller puts them.
+        assert_eq!(
+            key_package_lists(
+                &alice,
+                KeyPackageOptions {
+                    leaf_node_extensions: Some(vec![extension(APP_EXTENSION)]),
+                    key_package_extensions: Some(vec![extension(APP_EXTENSION + 0x10)]),
+                    ..options()
+                }
+            ),
+            Ok(Lists { extensions: vec![APP_EXTENSION, APP_EXTENSION + 0x10], ..least() })
+        );
+        let group = create_group(&alice, None, Some(vec![extension(APP_EXTENSION)]), None)
+            .expect("group is created");
+        assert_eq!(own_lists(&alice, &group), Lists { extensions: vec![APP_EXTENSION], ..least() });
+    }
+
+    /// The credential type counts too: a group of X.509 members works with no
+    /// capabilities named anywhere.
+    #[test]
+    fn a_group_of_x509_members_needs_no_capabilities() {
+        let alice = block_on(Party::new("alice"));
+        let bob = block_on(Party::new("bob"));
+        let x509 = |name: &str| {
+            crate::api::credential::MlsCredential::x509(vec![name.as_bytes().to_vec()])
+                .and_then(|credential| credential.serialize())
+                .expect("X.509 credential")
+        };
+
+        let group = block_on(alice.engine.create_group_with_builder(
+            MlsGroupConfig::default_config(SUITE),
+            alice.signer.clone(),
+            vec![],
+            alice.public_key.clone(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(x509("alice")),
+        ))
+        .expect("group is created")
+        .group_id;
+        let key_package = block_on(bob.engine.create_key_package_with_options(
+            SUITE,
+            bob.signer.clone(),
+            vec![],
+            bob.public_key.clone(),
+            options(),
+            Some(x509("bob")),
+        ))
+        .expect("key package")
+        .key_package_bytes;
+        let welcome = block_on(alice.engine.add_members(
+            group.clone(),
+            alice.signer.clone(),
+            vec![key_package],
+        ))
+        .expect("alice adds bob")
+        .welcome;
+        block_on(bob.join(&welcome)).expect("bob joins");
+
+        for party in [&alice, &bob] {
+            assert_eq!(own_lists(party, &group), Lists { credentials: vec![2], ..least() });
+        }
+    }
+
+    /// Filling one list must leave the others to stand for what the leaf uses.
+    /// Handed to OpenMLS as they are, the empty ones say "nothing", and every
+    /// call that gives one list alone fails.
+    #[test]
+    fn each_empty_list_is_filled_on_its_own() {
+        let alice = block_on(Party::new("alice"));
+        let given = || MlsCapabilities { proposals: vec![APP_PROPOSAL], ..nothing_given() };
+        let expected = |extensions: Vec<u16>| Lists {
+            extensions,
+            proposals: vec![APP_PROPOSAL],
+            ..least()
+        };
+
+        let group = create_group(&alice, None, Some(vec![extension(APP_EXTENSION)]), Some(given()))
+            .expect("group is created");
+        assert_eq!(own_lists(&alice, &group), expected(vec![APP_EXTENSION]));
+
+        // A key package's own extensions count as well, and one type on both
+        // the leaf and the key package is listed once.
+        assert_eq!(
+            key_package_lists(
+                &alice,
+                KeyPackageOptions {
+                    capabilities: Some(given()),
+                    leaf_node_extensions: Some(vec![extension(APP_EXTENSION)]),
+                    key_package_extensions: Some(vec![
+                        extension(APP_EXTENSION),
+                        extension(APP_EXTENSION + 0x10),
+                    ]),
+                    ..options()
+                }
+            ),
+            Ok(expected(vec![APP_EXTENSION, APP_EXTENSION + 0x10]))
+        );
+    }
+
+    /// The last_resort extension is OpenMLS's doing, not something the caller
+    /// attached, so its type joins a list the caller gave too.
+    #[test]
+    fn a_last_resort_key_package_lists_the_extension_that_marks_it() {
+        let alice = block_on(Party::new("alice"));
+        let last_resort: u16 = ExtensionType::LastResort.into();
+        for (capabilities, extensions) in [
+            (None, vec![last_resort]),
+            (Some(nothing_given()), vec![last_resort]),
+            (
+                Some(MlsCapabilities { extensions: vec![APP_EXTENSION], ..nothing_given() }),
+                vec![last_resort, APP_EXTENSION],
+            ),
+            (
+                Some(MlsCapabilities { extensions: vec![last_resort], ..nothing_given() }),
+                vec![last_resort],
+            ),
+        ] {
             assert_eq!(
-                own(gid.clone()).await,
-                vec![0x0001, UNRUNNABLE],
-                "an update that passes no capabilities keeps the leaf's own",
+                key_package_lists(
+                    &alice,
+                    KeyPackageOptions { last_resort: true, capabilities, ..options() }
+                ),
+                Ok(Lists { extensions, ..least() })
             );
-            alice
-                .engine
-                .propose_self_update(gid, alice.signer.clone(), listing(&[0x0001]), None)
-                .await
-                .expect("an update listing runnable suites only");
+        }
+    }
+
+    /// A list that leaves out what the leaf uses is a leaf every other member
+    /// refuses. It has to fail here, before it is sent.
+    #[test]
+    fn a_given_list_that_misses_what_the_leaf_uses_is_refused() {
+        let alice = block_on(Party::new("alice"));
+        for (missing, capabilities) in [
+            ("ciphersuite", MlsCapabilities { ciphersuites: vec![0x0003], ..nothing_given() }),
+            ("credential type", MlsCapabilities { credentials: vec![2], ..nothing_given() }),
+            (
+                "leaf extension",
+                MlsCapabilities { extensions: vec![APP_EXTENSION + 1], ..nothing_given() },
+            ),
+        ] {
+            let leaf_extensions = || Some(vec![extension(APP_EXTENSION)]);
+            let copy = |caps: &MlsCapabilities| MlsCapabilities {
+                versions: caps.versions.clone(),
+                ciphersuites: caps.ciphersuites.clone(),
+                extensions: caps.extensions.clone(),
+                proposals: caps.proposals.clone(),
+                credentials: caps.credentials.clone(),
+            };
+            let group = create_group(&alice, None, leaf_extensions(), Some(copy(&capabilities)));
+            assert!(group.is_err(), "a group without the {missing}");
+            let key_package = key_package_lists(
+                &alice,
+                KeyPackageOptions {
+                    capabilities: Some(capabilities),
+                    leaf_node_extensions: leaf_extensions(),
+                    ..options()
+                },
+            );
+            assert!(key_package.is_err(), "a key package without the {missing}");
+        }
+        assert_eq!(block_on(alice.engine.group_ids()), Ok(vec![]), "nothing was stored");
+    }
+
+    /// MLS_256_DHKEMP521_AES256GCM_SHA512_P521: OpenMLS knows it, and this
+    /// build does not run it.
+    const NOT_RUN: u16 = 0x0005;
+
+    fn listing_one_not_run() -> MlsCapabilities {
+        MlsCapabilities { ciphersuites: vec![0x0001, NOT_RUN], ..nothing_given() }
+    }
+
+    /// Each call that takes capabilities refuses such a list, naming the suite
+    /// and where to find the ones it may hold.
+    #[test]
+    fn a_given_list_may_name_only_suites_this_build_runs() {
+        let alice = block_on(Party::new("alice"));
+        let assert_refused = |what: &str, error: Option<String>| {
+            let error = error.unwrap_or_else(|| panic!("{what}: 0x{NOT_RUN:04x} was accepted"));
+            assert!(
+                error.contains("0x0005") && error.contains("supportedCiphersuites()"),
+                "{what}: refused, but not for the suite: {error}"
+            );
+        };
+
+        for last_resort in [false, true] {
+            let built = key_package_lists(
+                &alice,
+                KeyPackageOptions {
+                    last_resort,
+                    capabilities: Some(listing_one_not_run()),
+                    ..options()
+                },
+            );
+            assert_refused("a key package", built.err());
+        }
+        assert_refused(
+            "a group",
+            create_group(&alice, None, None, Some(listing_one_not_run())).err(),
+        );
+
+        let group = create_group(&alice, None, None, None).expect("group is created");
+        let update = block_on(alice.engine.propose_self_update(
+            group.clone(),
+            alice.signer.clone(),
+            Some(listing_one_not_run()),
+            None,
+        ));
+        assert_refused("an update", update.err());
+
+        let next = block_on(Party::new("alice"));
+        let update = block_on(alice.engine.propose_self_update_with_new_signer(
+            group,
+            alice.signer.clone(),
+            next.signer.clone(),
+            b"alice".to_vec(),
+            next.public_key.clone(),
+            None,
+            Some(listing_one_not_run()),
+            None,
+        ));
+        assert_refused("an update with a new signer", update.err());
+    }
+
+    /// A leaf made before that check keeps its list: its group loads, sends and
+    /// updates, and the suite stays listed until an update brings another list.
+    #[test]
+    fn a_leaf_that_already_lists_such_a_suite_keeps_working() {
+        let alice = block_on(Party::new("alice"));
+
+        // Through OpenMLS itself, past the check.
+        let session = block_on(alice.engine.load_global()).expect("global state");
+        let signer = signer_from_bytes(alice.signer.clone()).expect("signer");
+        signer.store(session.storage()).expect("signer is stored");
+        let credential =
+            build_credential_with_key(b"alice", &alice.public_key, None).expect("credential");
+        let suite = ciphersuite_to_native(&SUITE);
+        let not_run = Ciphersuite::try_from(NOT_RUN).expect("OpenMLS knows it");
+        let group = MlsGroup::builder()
+            .ciphersuite(suite)
+            .with_capabilities(Capabilities::new(
+                None,
+                Some(&[suite, not_run]),
+                None,
+                None,
+                Some(&[CredentialType::Basic]),
+            ))
+            .build(&session, &signer, credential)
+            .expect("group is built")
+            .group_id()
+            .as_slice()
+            .to_vec();
+        block_on(alice.engine.commit(session, Some(&group))).expect("group is stored");
+        assert_eq!(own_lists(&alice, &group).ciphersuites, [0x0001, NOT_RUN]);
+
+        block_on(alice.engine.create_message(
+            group.clone(),
+            alice.signer.clone(),
+            b"hello".to_vec(),
+            None,
+        ))
+        .expect("sends");
+        block_on(alice.engine.self_update(group.clone(), alice.signer.clone())).expect("updates");
+        assert_eq!(own_lists(&alice, &group).ciphersuites, [0x0001, NOT_RUN], "kept");
+        block_on(alice.engine.propose_self_update(
+            group,
+            alice.signer.clone(),
+            Some(nothing_given()),
+            None,
+        ))
+        .expect("an update that names another list");
+    }
+
+    /// An extension of the group itself is not something the creator's leaf
+    /// carries, so no default covers it: OpenMLS refuses the group at once,
+    /// where 0.9 let it be made and then refused every commit of its creator.
+    #[test]
+    fn a_group_context_extension_has_to_be_among_the_creators_own() {
+        let alice = block_on(Party::new("alice"));
+        let extensions = || Some(vec![extension(APP_EXTENSION)]);
+
+        assert!(create_group(&alice, extensions(), None, None).is_err());
+        assert!(create_group(&alice, extensions(), None, Some(nothing_given())).is_err());
+
+        let listed = MlsCapabilities { extensions: vec![APP_EXTENSION], ..nothing_given() };
+        let group = create_group(&alice, extensions(), None, Some(listed)).expect("group");
+        block_on(alice.engine.self_update(group, alice.signer.clone())).expect("commits");
+    }
+
+    /// Given lists, an update fills the empty ones with what its new leaf uses,
+    /// the extensions it takes over from the old leaf included. Given none, it
+    /// keeps the old leaf's lists.
+    #[test]
+    fn an_update_fills_empty_lists_with_what_its_new_leaf_uses() {
+        let alice = block_on(Party::new("alice"));
+        let bob = block_on(Party::new("bob"));
+        let group = create_group(&alice, None, Some(vec![extension(APP_EXTENSION)]), None)
+            .expect("group is created");
+        block_on(bob.join(&block_on(alice.invite(&group, &bob)))).expect("bob joins");
+
+        let received = |capabilities: Option<MlsCapabilities>| -> Lists {
+            let proposal = block_on(alice.engine.propose_self_update(
+                group.clone(),
+                alice.signer.clone(),
+                capabilities,
+                None,
+            ))
+            .expect("update is proposed")
+            .proposal_message;
+            block_on(bob.engine.inspect_message(group.clone(), proposal))
+                .expect("bob accepts the proposal")
+                .proposal_info
+                .expect("proposal is described")
+                .leaf
+                .expect("an update brings a leaf")
+                .capabilities
+                .into()
+        };
+
+        let kept = Lists { extensions: vec![APP_EXTENSION], ..least() };
+        assert_eq!(received(None), kept);
+        assert_eq!(
+            received(Some(MlsCapabilities { proposals: vec![APP_PROPOSAL], ..nothing_given() })),
+            Lists { proposals: vec![APP_PROPOSAL], ..kept }
+        );
+
+        // A list the old leaf had and the update does not name is not kept.
+        let wide = create_group(
+            &alice,
+            None,
+            None,
+            Some(MlsCapabilities { ciphersuites: vec![0x0001, 0x0003], ..nothing_given() }),
+        )
+        .expect("group is created");
+        assert_eq!(own_lists(&alice, &wide).ciphersuites, [0x0001, 0x0003]);
+        block_on(alice.engine.self_update(wide.clone(), alice.signer.clone())).expect("commits");
+        assert_eq!(own_lists(&alice, &wide).ciphersuites, [0x0001, 0x0003]);
+        block_on(bob.join(&block_on(alice.invite(&wide, &bob)))).expect("bob joins");
+        let update = block_on(alice.engine.propose_self_update(
+            wide.clone(),
+            alice.signer.clone(),
+            Some(nothing_given()),
+            None,
+        ))
+        .expect("update is proposed")
+        .proposal_message;
+        block_on(bob.engine.process_message(wide.clone(), update)).expect("bob accepts it");
+        let commit =
+            block_on(bob.engine.commit_to_pending_proposals(wide.clone(), bob.signer.clone()))
+                .expect("bob commits")
+                .commit;
+        block_on(alice.engine.process_message(wide.clone(), commit)).expect("alice applies it");
+        assert_eq!(own_lists(&alice, &wide), least());
+    }
+}
+
+/// A ReInit another member sends must not end the group through a commit made
+/// here: this crate has no call that makes the successor.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod reinit_tests {
+    use super::group_scope_tests::{Party, SUITE};
+    use super::*;
+    use futures::executor::block_on;
+
+    /// Alice and Bob in one group, with Bob's ReInit proposal pending with
+    /// both.
+    fn group_with_pending_reinit() -> (Party, Party, Vec<u8>) {
+        let alice = block_on(Party::new("alice"));
+        let bob = block_on(Party::new("bob"));
+        let group = block_on(alice.create_group(None)).expect("group is created");
+        block_on(bob.join(&block_on(alice.invite(&group, &bob)))).expect("bob joins");
+
+        // No call of the engine proposes one, so it is made with OpenMLS
+        // itself, on Bob's own state.
+        let reinit = block_on(async {
+            let provider = bob.engine.load_for_group(&group).await.expect("bob's group loads");
+            let mut bobs = load_group(&group, &provider).expect("bob's group loads");
+            let successor = ReInitProposal::new(
+                GroupId::from_slice(b"successor"),
+                ProtocolVersion::Mls10,
+                ciphersuite_to_native(&SUITE),
+                Extensions::empty(),
+            );
+            let signer = signer_from_bytes(bob.signer.clone()).expect("bob's signer");
+            let (message, _) =
+                bobs.propose_reinit(&provider, successor, &signer).expect("ReInit is proposed");
+            bob.engine.commit(provider, Some(&group)).await.expect("bob's state is saved");
+            message.tls_serialize_detached().expect("message encodes")
         });
+
+        let received = block_on(alice.engine.process_message(group.clone(), reinit))
+            .expect("alice accepts the proposal");
+        assert!(matches!(received.proposal_type, Some(MlsProposalType::Reinit)));
+        (alice, bob, group)
+    }
+
+    fn is_active(party: &Party, group: &[u8]) -> bool {
+        block_on(party.engine.group_is_active(group.to_vec())).expect("group loads")
+    }
+
+    /// Bob applies `commit` and both are still in an open group, one epoch on.
+    fn assert_the_group_goes_on(alice: &Party, bob: &Party, group: &[u8], commit: Vec<u8>) {
+        block_on(bob.engine.process_message(group.to_vec(), commit)).expect("bob applies it");
+        for party in [alice, bob] {
+            assert!(is_active(party, group), "{}'s group is closed", party.name);
+            assert_eq!(block_on(party.engine.group_epoch(group.to_vec())), Ok(2));
+        }
+        let message = block_on(alice.engine.create_message(
+            group.to_vec(),
+            alice.signer.clone(),
+            b"still here".to_vec(),
+            None,
+        ))
+        .expect("alice still sends")
+        .ciphertext;
+        let received = block_on(bob.engine.process_message(group.to_vec(), message))
+            .expect("bob still receives");
+        assert_eq!(received.application_message.as_deref(), Some(&b"still here"[..]));
+    }
+
+    #[test]
+    fn a_self_update_leaves_a_pending_reinit_out() {
+        let (alice, bob, group) = group_with_pending_reinit();
+        let commit = block_on(alice.engine.self_update(group.clone(), alice.signer.clone()))
+            .expect("commits")
+            .commit;
+        assert_the_group_goes_on(&alice, &bob, &group, commit);
+    }
+
+    /// Beside another proposal a ReInit would fail the commit instead.
+    #[test]
+    fn a_commit_to_everything_pending_takes_all_but_the_reinit() {
+        let (alice, bob, group) = group_with_pending_reinit();
+        let carol = block_on(Party::new("carol"));
+        let add = block_on(bob.engine.propose_add(
+            group.clone(),
+            bob.signer.clone(),
+            block_on(carol.key_package()),
+        ))
+        .expect("add is proposed")
+        .proposal_message;
+        block_on(alice.engine.process_message(group.clone(), add)).expect("alice accepts the add");
+
+        let committed = block_on(
+            alice.engine.commit_to_pending_proposals(group.clone(), alice.signer.clone()),
+        )
+        .expect("commits");
+        block_on(carol.join(&committed.welcome.expect("the add has a Welcome")))
+            .expect("carol joins");
+        assert_the_group_goes_on(&alice, &bob, &group, committed.commit);
+    }
+
+    /// A commit that stays pending may lose to another member's that carries
+    /// the ReInit by reference, so here the proposal has to stay stored.
+    #[test]
+    fn a_pending_commit_keeps_the_reinit_stored_and_another_members_closes_the_group() {
+        let (alice, bob, group) = group_with_pending_reinit();
+        block_on(alice.engine.flexible_commit(
+            group.clone(),
+            alice.signer.clone(),
+            FlexibleCommitOptions {
+                add_key_packages: vec![],
+                remove_indices: vec![],
+                force_self_update: true,
+                consume_pending_proposals: true,
+                group_context_extensions: None,
+                aad: None,
+                create_group_info: false,
+                use_ratchet_tree_extension: false,
+                keep_pending: true,
+                group_info_extensions: None,
+            },
+        ))
+        .expect("commits beside the ReInit");
+        block_on(alice.engine.clear_pending_commit(group.clone())).expect("alice's lost");
+
+        // Bob's commit takes the ReInit up. The engine never makes one, so
+        // this is OpenMLS's own.
+        let commit = block_on(async {
+            let provider = bob.engine.load_for_group(&group).await.expect("bob's group loads");
+            let mut bobs = load_group(&group, &provider).expect("bob's group loads");
+            let signer = signer_from_bytes(bob.signer.clone()).expect("bob's signer");
+            let (commit, ..) =
+                bobs.commit_to_pending_proposals(&provider, &signer).expect("bob commits");
+            commit.tls_serialize_detached().expect("commit encodes")
+        });
+
+        assert!(is_active(&alice, &group));
+        block_on(alice.engine.process_message(group.clone(), commit))
+            .expect("alice still knows the proposal");
+        assert!(!is_active(&alice, &group), "RFC 9420 closes the group here");
     }
 }

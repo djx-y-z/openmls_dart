@@ -62,6 +62,10 @@ on:
       - 'analysis_options.yaml'
       - 'THIRD_PARTY_NOTICES.txt'
       - '.gitattributes'
+      # The committed WASM module and its manifest: a push that changes only
+      # them is the one the module's check has to see.
+      - 'wasm/**'
+      - 'web_module.json'
       - '.copier-answers.yml'
       - '.github/**'
   pull_request:
@@ -95,6 +99,9 @@ jobs:
     # exactly the procedure that used to be carried out by hand before merging
     # one of these pull requests.
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    permissions:
+      contents: read
+      attestations: read   # the web module's check in test-reusable.yml
     uses: ./.github/workflows/test-reusable.yml
     with:
       run-coverage: true

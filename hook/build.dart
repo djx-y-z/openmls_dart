@@ -19,9 +19,10 @@
 /// 3. Dart runtime bundles and loads the asset automatically
 ///
 /// ### Web platform
-/// 1. Hook detects web build (no code_assets config)
-/// 2. Downloads WASM files to `<app_root>/web/pkg/`
-/// 3. FRB loads WASM at runtime from that location
+/// Nothing: a web build asks for no code assets. The WASM module ships in the
+/// package itself, in `wasm/`, declared as a Flutter web asset in its
+/// pubspec.yaml; Flutter bundles it into every web app that depends on the
+/// package and `init()` loads it from there.
 ///
 /// ## For development
 ///
@@ -35,9 +36,6 @@
 /// # A device, a simulator or an emulator → rust/target/<triple>/release/
 /// make build-android ARGS="--target arm64-v8a"
 /// make build-ios ARGS="--target aarch64-apple-ios-sim"
-///
-/// # Web/WASM → rust/target/wasm32/
-/// make build-web
 /// ```
 ///
 /// `.skip_openmls_hook` is an INTERNAL escape used by the Makefile while it
@@ -65,21 +63,8 @@ const _githubRepo = 'djx-y-z/openmls_dart';
 /// Rust crate name (used for library filenames and release tags).
 const _crateName = 'openmls_frb';
 
-/// WASM files for web platform.
-const _wasmFiles = ['openmls_frb.js', 'openmls_frb_bg.wasm'];
-
-/// Marker file recording which package version provisioned `web/pkg/`.
-/// Lets the web build hook detect a version upgrade and refresh the WASM
-/// instead of serving a stale copy left behind by a previous version.
-const _wasmVersionMarkerName = '.wasm-version';
-
-/// Sentinel written to the marker when `web/pkg/` came from a local dev build,
-/// so a later switch back to released binaries always forces a refresh.
-const _localWasmMarker = 'local-dev';
-
 /// Name of the stamp `make build` writes beside the host library in
-/// `rust/target/release/`, `make build-web` beside the module in
-/// `rust/target/wasm32/`, and `make build-android`, `make build-ios` and
+/// `rust/target/release/`, and `make build-android`, `make build-ios` and
 /// `make build ARGS="--target <triple>"` beside a cross build in
 /// `rust/target/<triple>/release/`, recording the crate version each was built
 /// from.
@@ -172,16 +157,10 @@ void main(List<String> args) async {
       return;
     }
 
-    // Handle web builds (buildCodeAssets is false for web platform)
+    // A build that asks for no code assets — a web build — has nothing to
+    // do here. The WASM module ships in the package as a Flutter web
+    // asset (`flutter: assets:` in pubspec.yaml).
     if (!input.config.buildCodeAssets) {
-      // Web builds don't produce CodeAssets - they copy WASM files to web/pkg/.
-
-      // Declare rust/Cargo.toml as a dependency so a crate-version bump forces
-      // the hook to re-run (the version-marker check inside then refreshes
-      // web/pkg/). Without this the build system can reuse a cached hook result
-      // and keep serving the previous version's WASM after an upgrade.
-      output.dependencies.add(packageRoot.resolve('rust/Cargo.toml'));
-      await _handleWebBuild(input, output, packageRoot);
       return;
     }
 
@@ -210,10 +189,10 @@ void main(List<String> args) async {
         : null;
     if (localLib != null) {
       // A local build wins over the released one, so it must be shown to
-      // belong to THIS crate version, exactly as the local WASM build must.
-      // Nothing else would notice: a library left over from an earlier crate
-      // loads, and when the way values cross the bridge has moved since, the
-      // calls fail in ways no check names — every error a `TypeError`, say.
+      // belong to THIS crate version. Nothing else would notice: a library
+      // left over from an earlier crate loads, and when the way values cross
+      // the bridge has moved since, the calls fail in ways no check names —
+      // every error a `TypeError`, say.
       final buildDir = Directory.fromUri(localLib.resolve('.'));
       final stamped = readLocalBuildStamp(buildDir);
       if (!localBuildMatchesCrate(stamped: stamped, version: version)) {
@@ -364,415 +343,6 @@ Future<String> _readVersion(Uri packageRoot) async {
   }
 
   return versionMatch.group(1)!.trim();
-}
-
-// =============================================================================
-// Web Build Support
-// =============================================================================
-
-/// Checks if all required WASM files exist in a directory.
-bool _wasmFilesExist(Directory dir) {
-  if (!dir.existsSync()) return false;
-
-  for (final fileName in _wasmFiles) {
-    final file = File('${dir.path}/$fileName');
-    if (!file.existsSync()) return false;
-  }
-  return true;
-}
-
-/// Reads the version marker from a provisioned `web/pkg/` directory.
-///
-/// Returns the recorded version string, or null if the marker is absent or
-/// unreadable (treated as "unknown", forcing a refresh).
-String? _readWasmVersionMarker(Directory webPkgDir) {
-  final file = File('${webPkgDir.path}/$_wasmVersionMarkerName');
-  if (!file.existsSync()) return null;
-  try {
-    return file.readAsStringSync().trim();
-  } catch (_) {
-    return null;
-  }
-}
-
-/// Records which version provisioned `web/pkg/` so a later build can detect an
-/// upgrade and refresh. Best-effort: a write failure must not fail the build —
-/// without the marker the next build simply re-provisions.
-///
-/// The marker is given the modification time of [derivedFrom], the file its
-/// content was read from, when there is one; see [refreshWebPkg] for why.
-void _writeWasmVersionMarker(
-  Directory webPkgDir,
-  String version, {
-  File? derivedFrom,
-}) {
-  try {
-    if (!webPkgDir.existsSync()) {
-      webPkgDir.createSync(recursive: true);
-    }
-    final marker = File('${webPkgDir.path}/$_wasmVersionMarkerName')
-      ..writeAsStringSync('$version\n');
-    if (derivedFrom != null) {
-      marker.setLastModifiedSync(derivedFrom.lastModifiedSync());
-    }
-  } catch (_) {
-    // Non-fatal.
-  }
-}
-
-/// Finds local WASM build in the package's rust/target/wasm32 directory.
-///
-/// This enables development mode where developers can use locally built
-/// WASM files instead of downloading from GitHub Releases.
-Directory? _findLocalWasmBuild(Uri packageRoot) {
-  final localDir = Directory.fromUri(
-    packageRoot.resolve('rust/target/wasm32/'),
-  );
-  if (_wasmFilesExist(localDir)) {
-    return localDir;
-  }
-  return null;
-}
-
-/// Handles web builds by downloading WASM files and copying them to the app's web/pkg/ directory.
-///
-/// Flutter web apps need WASM files in the web/pkg/ directory to be accessible at runtime.
-/// This function:
-/// 1. First checks for local WASM build (development mode)
-/// 2. Otherwise downloads WASM files from GitHub Releases to a shared cache
-/// 3. Finds the Flutter app root (the consuming application)
-/// 4. Copies WASM files to `{app_root}/web/pkg/` where Flutter web expects them
-Future<void> _handleWebBuild(
-  BuildInput input,
-  BuildOutputBuilder output,
-  Uri packageRoot,
-) async {
-  // Declare the local WASM build outputs and the web/pkg version marker as
-  // dependencies so a rebuild or a deletion of the local build, or a manual
-  // web/pkg/ wipe (which removes the marker), invalidates a cached hook result
-  // instead of keeping web/pkg/ stale. The local build's files only while they
-  // exist: see existingLocalWasmBuildFiles.
-  output.dependencies.addAll(existingLocalWasmBuildFiles(packageRoot));
-
-  // Find the Flutter app root first
-  final appRoot = _findAppRoot(input.outputDirectoryShared);
-  if (appRoot == null) {
-    // ignore: avoid_print
-    print('Warning: Could not find Flutter app root for web build');
-    return;
-  }
-
-  final webPkgDir = Directory.fromUri(appRoot.resolve('web/pkg/'));
-  output.dependencies.add(webPkgDir.uri.resolve(_wasmVersionMarkerName));
-
-  // Read version from rust/Cargo.toml up front — it keys both the download
-  // cache and the freshness check below.
-  final version = await _readVersion(packageRoot);
-
-  // Check for local WASM build first (development mode) — takes priority
-  // over cached/downloaded files to avoid stale content hash mismatches.
-  final localWasmDir = _findLocalWasmBuild(packageRoot);
-  if (localWasmDir != null) {
-    // A local build wins over the released one, so it must be shown to belong
-    // to THIS crate version. Nothing downstream would notice if it did not:
-    // the marker written below is a sentinel rather than a version, so the
-    // freshness check further down is unreachable on this path, and
-    // `rustContentHash` hashes only the bridged functions' names, which a
-    // release may leave unchanged while replacing the native code behind
-    // them. A stale module would then be served silently, and on the web that
-    // means running an upstream version the rest of the package has already
-    // moved past.
-    final stamped = readLocalBuildStamp(localWasmDir);
-    if (!localBuildMatchesCrate(stamped: stamped, version: version)) {
-      throw HookException(
-        'The local WASM build in ${localWasmDir.path} was produced by '
-        '${stamped == null ? 'an unknown crate version' : 'crate $stamped'}, '
-        'but rust/Cargo.toml is at $version. It takes priority over the '
-        'released module, so serving it would run the wrong code. '
-        'Run `make build-web` to rebuild it, or delete '
-        '${localWasmDir.path} to use the released WASM instead.',
-      );
-    }
-    // Same version, same code only if the dependencies did not move either.
-    final lockUri = packageRoot.resolve('rust/Cargo.lock');
-    final builtLock = readIfPresent(
-      File('${localWasmDir.path}/$localBuildLockName'),
-    );
-    if (!localBuildMatchesLock(
-      built: builtLock,
-      current: readIfPresent(File.fromUri(lockUri)),
-    )) {
-      throw HookException(
-        'The local WASM build in ${localWasmDir.path} was made from '
-        '${builtLock == null ? 'an unrecorded rust/Cargo.lock' : 'another rust/Cargo.lock than the tree has now'}: '
-        'its dependencies may have moved while the crate version stayed at '
-        '$version. It takes priority over the released module, so serving it '
-        'could run the wrong code. Run `make build-web` to rebuild it, or '
-        'delete ${localWasmDir.path} to use the released WASM instead.',
-      );
-    }
-    output.dependencies.add(lockUri);
-    // ignore: avoid_print
-    print('Using local WASM build from ${localWasmDir.path}');
-    await refreshWebPkg(
-      localWasmDir.uri,
-      webPkgDir,
-      _localWasmMarker,
-      derivedFrom: File('${localWasmDir.path}/$localBuildStampName'),
-    );
-    return;
-  }
-
-  // Skip only when web/pkg/ already holds THIS version's WASM. Existence alone
-  // is NOT sufficient: a stale web/pkg/ left over from an older package version
-  // carries an outdated FRB wire signature, so `*_with_callbacks` calls would
-  // panic with an argument-count mismatch. The marker forces a refresh on
-  // upgrade (native platforms get this for free via a version-keyed cache).
-  if (_wasmFilesExist(webPkgDir) &&
-      _readWasmVersionMarker(webPkgDir) == version) {
-    // ignore: avoid_print
-    print('WASM files for $version already present in ${webPkgDir.path}');
-    return;
-  }
-
-  final baseUrl =
-      'https://github.com/$_githubRepo/releases/download/$_crateName-$version';
-  // Version-key the download cache (mirrors the native path) so bumping the
-  // package version resolves to a fresh directory and re-downloads instead of
-  // reusing a previous version's archive.
-  final cacheDir = input.outputDirectoryShared.resolve('web/$version/');
-
-  // Download WASM files to cache
-  final archiveFileName = '$_crateName-$version-wasm32.tar.gz';
-  await provisionWasmCache(
-    cacheDir: cacheDir,
-    url: '$baseUrl/$archiveFileName',
-    archiveFileName: archiveFileName,
-    // SECURITY: resolved before the download (fail-closed, see the native path
-    // above). The WASM assets are shipped in a single archive, so one checksum
-    // covers every file extracted from it.
-    expectedChecksum: () =>
-        resolveExpectedChecksum(baseUrl, version, archiveFileName),
-  );
-
-  // Copy WASM files to web/pkg/ and record the version so the next build can
-  // detect an upgrade and refresh instead of serving stale binaries.
-  await refreshWebPkg(
-    cacheDir,
-    webPkgDir,
-    version,
-    derivedFrom: File.fromUri(packageRoot.resolve('rust/Cargo.toml')),
-  );
-}
-
-/// Fills [webPkgDir] with [files] from [sourceDir], then records [marker]
-/// there: the version they came from, or the local build's sentinel.
-///
-/// The marker is a dependency the hook declares, so that a wiped web/pkg/ runs
-/// it again, and it is also a file the hook writes. hooks_runner takes a
-/// dependency modified after it started the hook for one that changed under
-/// it: it prints "File modified during build. Build must be rerun.", in red in
-/// the output of a build that succeeds, and holds the hook's result for stale.
-/// Dart 3.10 reads a modification time to the second, so there that was every
-/// run of the hook that outlasted the second it started in: a download always,
-/// the copy of a local build now and then. Dart 3.14 reads it to the
-/// millisecond, and there it was every run that wrote the marker. Two things
-/// here keep the hook's own writing from reading as that:
-///
-/// - Nothing is written when [webPkgDir] holds exactly this already (see
-///   [webPkgHolds]). A local build was laid out again on every run of the
-///   hook, its marker being a sentinel that names no version. Where
-///   hooks_runner is asked on every launch, as under `flutter run` from
-///   Flutter 3.44, a run reported that way was therefore followed by another
-///   on the next launch, and that one could be reported in its turn.
-/// - The marker takes the modification time of [derivedFrom], the file its
-///   content was read from: the crate manifest for a version, the local
-///   build's stamp for the sentinel. Both are dependencies in their own right,
-///   so a marker as old as its source is reported exactly when the source is.
-///   Without it the build that lays web/pkg/ out printed that line, once for
-///   every install and every upgrade.
-///
-/// The old marker goes first. A marker naming this version is what lets the
-/// next build skip all of this, and one left in place while the files are
-/// replaced would vouch for a copy an interruption cut short. Public for its
-/// tests.
-Future<void> refreshWebPkg(
-  Uri sourceDir,
-  Directory webPkgDir,
-  String marker, {
-  List<String> files = _wasmFiles,
-  File? derivedFrom,
-}) async {
-  if (webPkgHolds(sourceDir, webPkgDir, marker, files: files)) return;
-  final old = File('${webPkgDir.path}/$_wasmVersionMarkerName');
-  if (old.existsSync()) old.deleteSync();
-  await _copyWasmFilesToAppRoot(sourceDir, webPkgDir, files);
-  _writeWasmVersionMarker(webPkgDir, marker, derivedFrom: derivedFrom);
-}
-
-/// Whether [webPkgDir] holds every one of [files] byte for byte as [sourceDir]
-/// has it, under [marker].
-///
-/// Bytes, not names or times: the local build's marker is the same sentinel
-/// after every rebuild, so only the files themselves say whether the copy is
-/// the build that is there now. A file that cannot be read counts as a
-/// difference, which costs one more copy. Public for its tests.
-bool webPkgHolds(
-  Uri sourceDir,
-  Directory webPkgDir,
-  String marker, {
-  List<String> files = _wasmFiles,
-}) {
-  if (_readWasmVersionMarker(webPkgDir) != marker) return false;
-  try {
-    for (final name in files) {
-      final source = File.fromUri(sourceDir.resolve(name));
-      final copy = File('${webPkgDir.path}/$name');
-      if (!source.existsSync() || !copy.existsSync()) return false;
-      if (source.lengthSync() != copy.lengthSync()) return false;
-      final sourceBytes = source.readAsBytesSync();
-      final copyBytes = copy.readAsBytesSync();
-      if (sourceBytes.length != copyBytes.length) return false;
-      for (var i = 0; i < sourceBytes.length; i++) {
-        if (sourceBytes[i] != copyBytes[i]) return false;
-      }
-    }
-  } on FileSystemException {
-    return false;
-  }
-  return true;
-}
-
-/// The files of a local WASM build that exist now, for the hook to declare as
-/// its dependencies.
-///
-/// Only those that exist: a hook runner counts a declared file that is missing
-/// as changed. Declaring them all made every web build of a consumer run the
-/// hook again, since the package it gets from pub.dev has no rust/target/.
-/// A local build made after the hook last ran is still seen, because
-/// `make build-web` drops the hook's cached result, as `make build` does.
-List<Uri> existingLocalWasmBuildFiles(Uri packageRoot) => [
-  for (final name in [..._wasmFiles, localBuildStampName, localBuildLockName])
-    packageRoot.resolve('rust/target/wasm32/$name'),
-].where((file) => File.fromUri(file).existsSync()).toList();
-
-/// Makes [cacheDir] hold every one of [files] from the archive at [url],
-/// unless it already holds them all, complete.
-///
-/// Complete means the completeness marker is there: it is written only after a
-/// verified extraction. Nothing in an entry without it is reused, a file that
-/// exists included, since an interrupted extraction can leave a truncated one.
-/// Downloading only the files that were missing kept such a file: it went to
-/// web/pkg/ under this version's marker and was never replaced. The native
-/// path re-provisions an incomplete entry the same way.
-///
-/// [expectedChecksum] is asked only when there is something to download, so a
-/// complete cache re-provisions web/pkg/ offline, after a manual wipe of it.
-Future<void> provisionWasmCache({
-  required Uri cacheDir,
-  required String url,
-  required String archiveFileName,
-  required Future<String> Function() expectedChecksum,
-  List<String> files = _wasmFiles,
-  List<Duration> delays = downloadRetryDelays,
-}) async {
-  bool present(String file) =>
-      File.fromUri(cacheDir.resolve(file)).existsSync();
-  if (_isCacheComplete(cacheDir) && files.every(present)) return;
-
-  await _downloadAndExtract(
-    url,
-    cacheDir,
-    archiveFileName,
-    files.first,
-    expectedChecksum: await expectedChecksum(),
-    delays: delays,
-  );
-  for (final file in files) {
-    if (!present(file)) {
-      throw HookException('Failed to download WASM file: $file');
-    }
-  }
-}
-
-/// Finds the Flutter application root by searching parent directories from shared output.
-///
-/// Uses the shared output directory as starting point and looks for a pubspec.yaml
-/// with a web/ directory, indicating this is a Flutter web application.
-/// Additionally verifies the pubspec.yaml depends on this package to avoid
-/// finding unrelated projects.
-/// Returns null if no Flutter app root is found.
-Uri? _findAppRoot(Uri sharedOutputDir) {
-  var dir = Directory.fromUri(sharedOutputDir);
-
-  // Limit search depth to avoid infinite loops
-  for (var i = 0; i < 10; i++) {
-    final parent = dir.parent;
-    if (parent.path == dir.path) {
-      // Reached filesystem root
-      break;
-    }
-    dir = parent;
-
-    final pubspec = File('${dir.path}/pubspec.yaml');
-    if (pubspec.existsSync()) {
-      final webDir = Directory('${dir.path}/web');
-      if (webDir.existsSync()) {
-        // Verify this pubspec depends on our package
-        if (_pubspecDependsOnPackage(pubspec)) {
-          return dir.uri;
-        }
-      }
-    }
-  }
-
-  return null;
-}
-
-/// Checks if a pubspec.yaml file depends on this package.
-///
-/// Returns true if the pubspec has this package as a dependency (regular, dev, or path).
-bool _pubspecDependsOnPackage(File pubspec) {
-  try {
-    final content = pubspec.readAsStringSync();
-
-    // Look for package name in dependencies section
-    // Handles: package_name:, "package_name":, 'package_name':
-    final packagePattern = RegExp(
-      '^\\s*["\']?$_packageName["\']?\\s*:',
-      multiLine: true,
-    );
-
-    return packagePattern.hasMatch(content);
-  } catch (e) {
-    // If we can't read the file, assume it doesn't depend on us
-    return false;
-  }
-}
-
-/// Copies WASM files from cache to the app's web/pkg/ directory.
-Future<void> _copyWasmFilesToAppRoot(
-  Uri cacheDir,
-  Directory webPkgDir,
-  List<String> files,
-) async {
-  // Create web/pkg/ directory if it doesn't exist
-  if (!webPkgDir.existsSync()) {
-    await webPkgDir.create(recursive: true);
-  }
-
-  // Copy each WASM file, always overwriting. The caller only reaches this
-  // point after deciding web/pkg/ needs (re)provisioning, so an mtime-based
-  // skip here would wrongly keep a stale copy — e.g. on a version downgrade
-  // where the fresh source is older than the leftover destination.
-  for (final fileName in files) {
-    final sourceFile = File.fromUri(cacheDir.resolve(fileName));
-    final destFile = File('${webPkgDir.path}/$fileName');
-
-    if (sourceFile.existsSync()) {
-      await sourceFile.copy(destFile.path);
-    }
-  }
 }
 
 // =============================================================================

@@ -50,21 +50,3 @@ List<String> libraryProblems(List<String> libraries, LibrarySource source) => [
       'The app loaded $library, which is not a ${source.name} library. The run '
           'tested something other than what it says.',
 ];
-
-/// What is wrong with the web module, going by the marker the hook leaves in
-/// `web/pkg/`: `local-dev` for a local build, or the version it downloaded.
-List<String> webModuleProblems(String? marker, LibrarySource source) {
-  if (marker == null) {
-    return const [
-      'web/pkg/ has no version marker: the build hook did not run.',
-    ];
-  }
-  final isLocal = marker.trim() == 'local-dev';
-  return (source == LibrarySource.built) == isLocal
-      ? const []
-      : [
-          'web/pkg/ was provisioned from "${marker.trim()}", which is not a '
-              '${source.name} module. The run tested something other than what '
-              'it says.',
-        ];
-}

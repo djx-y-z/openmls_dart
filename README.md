@@ -6,7 +6,7 @@
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Dart](https://img.shields.io/badge/dart-%3E%3D3.10.0-brightgreen.svg)](https://dart.dev)
 [![Flutter](https://img.shields.io/badge/flutter-%3E%3D3.38.0-blue.svg)](https://flutter.dev)
-[![openmls](https://img.shields.io/badge/openmls-v0.9.2-orange.svg)](https://github.com/openmls/openmls)
+[![openmls](https://img.shields.io/badge/openmls-v0.10.0-orange.svg)](https://github.com/openmls/openmls)
 
 Dart bindings for [OpenMLS](https://github.com/openmls/openmls), providing a Rust implementation of the Messaging Layer Security (MLS) protocol ([RFC 9420](https://www.rfc-editor.org/rfc/rfc9420.html)) for secure group messaging.
 
@@ -30,9 +30,9 @@ Dart bindings for [OpenMLS](https://github.com/openmls/openmls), providing a Rus
 
 ## Post-Quantum Support (Experimental)
 
-`supportedCiphersuites()` returns thirteen ciphersuites. Three are the
+`supportedCiphersuites()` returns fourteen ciphersuites. Four are
 IANA-registered MLS 1.0 suites from RFC 9420; **the other ten are experimental
-post-quantum suites on provisional code points.** All thirteen are exercised
+post-quantum suites on provisional code points.** All fourteen are exercised
 end-to-end by the test suite — a full group lifecycle each, not merely a key
 generation.
 
@@ -43,6 +43,7 @@ generation.
 | `mls128DhkemX25519Aes128GcmSha256Ed25519` | 0x0001 |
 | `mls128DhkemP256Aes128GcmSha256P256` | 0x0002 |
 | `mls128DhkemX25519Chacha20Poly1305Sha256Ed25519` | 0x0003 |
+| `mls256DhkemP384Aes256GcmSha384P384` | 0x0007 |
 
 ### The post-quantum suites (experimental)
 
@@ -50,28 +51,30 @@ generation.
 confidential if *either* half holds. `PQ-only` means there is **no classical
 fallback**: a break of ML-KEM (or ML-DSA) breaks the suite outright.
 
-| Suite | Value | KEM | Signature |
-|---|---|---|---|
-| `mls256XwingChacha20Poly1305Sha256Ed25519` | 0x004D | Hybrid (X-Wing) | Ed25519 |
-| `mls192Mlkem1024Aes256GcmSha384P384` | 0x0042 | PQ-only ML-KEM-1024 | ECDSA P-384 |
-| `mls128Mlkem768X25519Aes256GcmSha384Ed25519` | 0x004E | Hybrid (ML-KEM-768 + X25519) | Ed25519 |
-| `mls128Mlkem768X25519Aes128GcmSha256Ed25519` | 0x004F | Hybrid (ML-KEM-768 + X25519) | Ed25519 |
-| `mls128Mlkem768Aes256GcmSha384P256` | 0x0050 | PQ-only ML-KEM-768 | ECDSA P-256 |
-| `mls192Mlkem768Aes256GcmSha384Mldsa65` | 0x0051 | PQ-only ML-KEM-768 | ML-DSA-65 |
-| `mls128Mlkem768X25519Chacha20Poly1305Sha384Mldsa44` | 0x0052 | Hybrid (ML-KEM-768 + X25519) | ML-DSA-44 |
-| `mls256Mlkem1024Aes256GcmSha512Mldsa87` | 0x0906 | PQ-only ML-KEM-1024 | ML-DSA-87 |
-| `mls256Mlkem1024Aes256GcmSha384Mldsa87` | 0x0907 | PQ-only ML-KEM-1024 | ML-DSA-87 |
-| `mls128Mlkem768Aes256GcmSha384Ed25519` | 0xF042 | PQ-only ML-KEM-768 | Ed25519 |
+| Suite | Value | Up to 4.2.0 | KEM | Signature |
+|---|---|---|---|---|
+| `mls256XwingChacha20Poly1305Sha256Ed25519` | 0x004D | 0x004D | Hybrid (X-Wing) | Ed25519 |
+| `mls128Mlkem768X25519Aes128GcmSha256Ed25519` | 0x0010 | 0x004F | Hybrid (ML-KEM-768 + X25519) | Ed25519 |
+| `mls128Mlkem768X25519Aes256GcmSha384Ed25519` | 0x0011 | 0x004E | Hybrid (ML-KEM-768 + X25519) | Ed25519 |
+| `mls128Mlkem768X25519Chacha20Poly1305Sha384Mldsa44` | 0x0020 | 0x0052 | Hybrid (ML-KEM-768 + X25519) | ML-DSA-44 |
+| `mls128Mlkem768Aes256GcmSha384Ed25519` | 0x0015 | 0xF042 | PQ-only ML-KEM-768 | Ed25519 |
+| `mls128Mlkem768Aes256GcmSha384P256` | 0x0016 | 0x0050 | PQ-only ML-KEM-768 | ECDSA P-256 |
+| `mls192Mlkem768Aes256GcmSha384Mldsa65` | 0x0021 | 0x0051 | PQ-only ML-KEM-768 | ML-DSA-65 |
+| `mls192Mlkem1024Aes256GcmSha384P384` | 0x0017 | 0x0042 | PQ-only ML-KEM-1024 | ECDSA P-384 |
+| `mls256Mlkem1024Aes256GcmSha384Mldsa87` | 0x0022 | 0x0907 | PQ-only ML-KEM-1024 | ML-DSA-87 |
+| `mls256Mlkem1024Aes256GcmSha512Mldsa87` | 0x0906 | 0x0906 | PQ-only ML-KEM-1024 | ML-DSA-87 |
 
 **Read before using — honest limitations:**
 
 - **Experimental, not standardized.** None of these code points is registered
-  with IANA. The nine `MLKEM`/`MLDSA` suites carry the provisional values from
-  [draft-ietf-mls-pq-ciphersuites](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites),
-  which may be renumbered or withdrawn before publication; X-Wing (0x004D) comes
-  from an *expired individual* draft. When official suites are published, groups
-  created on these will need to migrate. We will track the official suites and
-  provide a migration path.
+  with IANA. Eight are the values
+  [draft-ietf-mls-pq-ciphersuites](https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites)
+  proposes; the draft dropped the suite on 0x0906, which keeps a value of
+  OpenMLS's own; X-Wing (0x004D) comes from an *expired individual* draft. All
+  of them may be renumbered, changed or withdrawn before publication, and the
+  first two have happened: see
+  [Post-quantum groups from package 4.2.0 and earlier](#post-quantum-groups-from-package-420-and-earlier).
+  Plan for replacing a group created on one of them by a new group.
 - **Limited interoperability.** In practice only OpenMLS-based stacks (and, for
   X-Wing, ts-mls) implement these. Use them in closed deployments where every
   client uses this library or OpenMLS — not for cross-vendor federation.
@@ -97,18 +100,79 @@ other suite, classical and post-quantum alike, runs on RustCrypto.
 - The X-Wing construction itself is peer-reviewed
   ([IND-CCA secure if either ML-KEM-768 or X25519 holds](https://eprint.iacr.org/2024/039))
   and its wire format has been stable across draft revisions.
+- **A member built on OpenMLS itself needs one setting.** MLS members derive
+  the key pairs of a commit from shared secrets, so they all have to derive them
+  the same way. This package does it as the X-Wing draft says
+  (`DeriveKeyPair` is `SHAKE256` of the input, unlabeled), which is what
+  OpenMLS did up to 0.9. OpenMLS 0.10 derives them as `draft-ietf-hpke-pq` does
+  unless its `openmls_libcrux_crypto` is built with the
+  `legacy-pq-key-derivation` feature; without it, that member and the members
+  on this package cannot apply each other's commits.
 
 ### What your peers see
 
-A leaf node advertises the ciphersuites you are willing to accept. Unless you
-pass explicit `capabilities`, OpenMLS fills that list with **all thirteen**
-suites above — so peers may choose an experimental one for a group you join.
-To advertise a narrower set, pass `MlsCapabilities` with an explicit
-`ciphersuites` list (as raw `u16` values) to `createGroupWithBuilder` or
-`proposeSelfUpdate`. `createKeyPackage` itself takes no capabilities argument,
-so a key package built with it advertises the full list — use
-`createKeyPackageWithOptions` and set `KeyPackageOptions.capabilities` to narrow
-that one too.
+A leaf node lists the ciphersuites its client can use. Unless you pass explicit
+`capabilities`, the leaf of a group or a key package lists **one**: the suite it
+is made for. That is all MLS asks of it, and it promises your peers nothing you
+did not choose. An empty `ciphersuites` list means the same.
+
+To tell your peers that you can also take part in groups on other suites, pass
+`MlsCapabilities` with an explicit `ciphersuites` list (raw `u16` values, the
+leaf's own suite among them) to `createGroupWithBuilder`,
+`createKeyPackageWithOptions` or `proposeSelfUpdate`. Your peers may pick any
+suite in it, so a list that names one `supportedCiphersuites()` does not return
+is refused.
+
+Credential types work the same way, with one difference: MLS wants every member
+to list every type in use in the group. So in a group with both Basic and X.509
+members, each of them needs `credentials: [1, 2]`.
+
+An update keeps the lists its leaf has. If it brings an extension of a type that
+is not among them, `proposeSelfUpdate` fails unless you pass
+`leafNodeCapabilities` as well. Those replace all of the leaf's lists. Empty
+ones will do, since they are filled with what the new leaf uses, unless your
+group needs more of it, such as both credential types.
+
+Up to package 4.2.0 an empty list meant **every** suite the package supports,
+the post-quantum ones included, and a leaf made then keeps that list until it is
+replaced: `proposeSelfUpdate` with explicit `leafNodeCapabilities` replaces it.
+
+### Post-quantum groups from package 4.2.0 and earlier
+
+**X-Wing groups (0x004D) carry over.** They keep their state, and members on
+4.2.0 and members on later releases work in one group.
+
+**On the nine ML-KEM suites, members on the two sides of the upgrade cannot work
+together.** The current drafts derive the key pairs of a commit differently, so
+neither side can apply the other's commits.
+
+- **0x0906 keeps its code point, and a group on it carries over as a whole.** It
+  goes on once all its members have upgraded and nothing an earlier release made
+  for it is still under way: a commit, a Welcome or a group info. If you cannot
+  make sure of that, replace the group as below.
+- **The other eight have new code points** (the table above has both), **and
+  their groups do not carry over.** MLS has no way to move a group to another
+  suite. An upgraded client can still read such a group, and the messages sent
+  in the epoch the group is in. It refuses the next commit, so what was sent
+  after that commit is lost to it. The calls that make something for the other
+  members, such as a message, a commit or a proposal, fail with an error that
+  points here, and key packages of earlier releases are refused.
+
+To replace a group:
+
+1. Stop making commits in it, and let every client process what has been sent.
+2. Upgrade every client.
+3. Read what you still need from the old group, the list of its members
+   (`groupMembers`) for one.
+4. Delete it on every client with `deleteGroup`.
+5. Let every client publish a new key package, and create the group again.
+
+Steps 3 to 5 need nothing from your users: your application can do them by
+itself. Messages it has received and saved stay where it saved them, since this
+package stores none. Show the new group as the same conversation.
+
+If your application keeps raw code points, for `MlsCapabilities.ciphersuites` or
+of its own, replace them as well.
 
 ## Implementation Status
 
@@ -266,36 +330,42 @@ A `dependency_override` in the host app does not work around it. This package's 
 
 The Rust core of openmls ships as a `.wasm` module in both modes — `--wasm` only changes what the *Dart* code compiles to. Crypto performance and functionality are equivalent.
 
-### Web: on Flutter 3.38 to 3.41, `flutter run -d chrome` can skip the build hook and leave `web/pkg/` empty
+### Web: how the WASM module reaches your app
 
-The build hook provisions the WASM module into your app's `web/pkg/` directory.
-`flutter build web` always reaches it. On Flutter 3.38 to 3.41, `flutter run -d chrome`
-reaches it only while Flutter's build system considers its `dart_build` target out of
-date — and that target's cache key does **not** include the target platform. A debug
-`flutter run` keys its build directory on the engine revision, the entrypoint, the build
-mode and the output path alone, so a debug run for *another* platform (`flutter run -d
-macos`, say) leaves behind a `dart_build` stamp naming its own dependencies; the next
-`flutter run -d chrome` finds every one of them unchanged, logs `Skipping target:
-dart_build`, and never invokes the hook. From Flutter 3.44 on, `flutter run` runs build
-hooks for each target platform with a cache of their own, outside that stamp, so a run
-for another platform no longer makes the web run skip them.
+Nothing to set up. The package carries its WASM module (`openmls_frb_bg.wasm`, and the
+`openmls_frb.js` that loads it) in its own `wasm/` directory, declared as a Flutter web
+asset, so Flutter bundles it into every web build of an app that depends on
+`openmls` — directly, through another package of yours, or as a member of a pub
+workspace — under `assets/packages/openmls/wasm/`, and `init()` loads it from there.
+`flutter build web --web-content-hash` (Flutter 3.50 and later) and an `assetBase` work:
+`init()` asks Flutter's asset manager for the module's URLs.
 
-With `web/pkg/` not provisioned, `init()` throws a `StateError` that names the missing
-`pkg/openmls_frb.js`. It checks for the module before handing it to
-flutter_rust_bridge's loader, which loads `pkg/openmls_frb.js` through a `<script>` tag and
-waits for its `load` event with no error path or timeout: a missing module — a 404, or,
-under `flutter run`, the app's own HTML page served in its place with a 200 — would leave
-the call pending with nothing reported to Dart.
+- **Served from `assets/`.** A server or a Content Security Policy that lets a page fetch
+  only from some paths has to let it fetch `openmls_frb.js` and `openmls_frb_bg.wasm` from there.
+- **Content Security Policy.** `init()` adds `openmls_frb.js` as a `<script>` element and
+  compiles the module, so `script-src` has to allow that URL and `'wasm-unsafe-eval'` (or
+  `'unsafe-eval'`). Nothing goes through the `Function` constructor, so `'unsafe-eval'` itself
+  is not needed. A page that requires Trusted Types for scripts cannot load it.
+- **Flutter only.** A web app built without Flutter (`dart compile js`) gets no Flutter
+  assets, so `init()` stops with an error naming the URL it could not load.
+- **Next to other packages.** The module declares a global of its own,
+  `openmls_frb_wasm_bindgen`, so the app can use other flutter_rust_bridge packages on the
+  web as well. Two packages that both keep wasm-bindgen's default name, `wasm_bindgen`, cannot
+  load in one page.
+- **Flutter before 3.41** does not read `platforms: [web]` on an asset, so it bundles the
+  module into Android, iOS and desktop builds too, which never load it. Flutter 3.41 and
+  later leave it out.
+- **From git.** The module is committed with each release, so a `git:` dependency has it
+  as well: depend on a version tag (`vX.Y.Z`), which carries the module its bindings were
+  built for. Between a native crate's release and the next package release, `main` can hold
+  bindings and a module that do not match.
+- **Earlier versions** copied the module into your app's `web/pkg/` with a build hook. That
+  directory, and any `.gitignore` line for it, can go.
 
-The hook cannot defend against this — the skip happens above `hooks_runner`, so nothing
-the hook declares as a dependency is ever read. Any one of these unblocks it, and
-`flutter run -d chrome` serves `web/pkg/` normally afterwards:
-
-```bash
-flutter build web                 # provisions web/pkg/ through the same hook
-rm -f build/*/dart_build.stamp    # drop the stale stamp, then run again
-flutter clean                     # the blunt version of the same thing
-```
+The module is the one the package's release workflow built and attested: `make release`
+commits it only after checking it against the release's checksums and its build
+attestation, and the publish workflow checks it again before the upload (see
+[SECURITY.md](SECURITY.md)).
 
 ### Web: protection against a second tab needs a secure context
 
@@ -321,7 +391,7 @@ origin. See [SECURITY.md](SECURITY.md) for the full statement.
 ### For Contributors / Source Builds
 
 - [Flutter](https://flutter.dev/docs/get-started/install) (>=3.38.0)
-- [Rust](https://rustup.rs/) (1.91+) — must match `rust-version` in `rust/Cargo.toml`
+- [Rust](https://rustup.rs/) (1.94.0+) — must match `rust-version` in `rust/Cargo.toml`
 - [FVM](https://fvm.app/) (recommended for version management)
 - Make (for build commands; see the Windows note in CONTRIBUTING.md)
 
@@ -380,8 +450,9 @@ make test
 
 ### Building Native Libraries
 
-Native libraries are pre-built and downloaded automatically via build hooks.
-If you need to build them locally:
+Native libraries are pre-built and downloaded automatically via build hooks,
+and the web's WASM module ships in the package, in `wasm/`. If you need to build them
+locally:
 
 ```bash
 # Build for current platform
@@ -396,8 +467,9 @@ make build-android
 # Build for iOS (device and both simulators)
 make build-ios
 
-# Build for Web (WASM)
+# Build for Web (WASM): installed over the committed wasm/
 make build-web
+make restore-web    # back to the committed module
 ```
 
 ## CI / Version Management

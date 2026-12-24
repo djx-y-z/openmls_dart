@@ -1,9 +1,281 @@
 ## [Unreleased]
 
+### For Users
+
+#### ✨ Highlights
+
+- **openmls v0.10.0** — constant-time P-256 and P-384 arithmetic, and two kinds
+  of secrets that outlived their use are deleted; see *Security*.
+- **The post-quantum suites follow the current drafts** **(breaking)** — groups
+  of earlier releases on eight of the nine ML-KEM suites do not carry over, and
+  on the ninth, 0x0906, all members have to upgrade together. X-Wing and the
+  classical suites are not affected; see *Changed (Breaking)*.
+- **A leaf advertises the ciphersuite it is for, not every one** **(breaking)**
+  — and a list you give may name only suites this build runs; see *Changed
+  (Breaking)*.
+- **Key packages and groups with X.509 credentials or leaf extensions work
+  without naming capabilities** — see *Fixed*.
+- **A P-384 suite registered with IANA** —
+  `MlsCiphersuite.mls256DhkemP384Aes256GcmSha384P384`.
+
+#### Added
+
+- **`MlsCiphersuite.mls256DhkemP384Aes256GcmSha384P384`** — DHKEM(P-384),
+  AES-256-GCM, SHA-384 and ECDSA P-384, which RFC 9420 registers as 0x0007.
+  `supportedCiphersuites()` returns it: fourteen suites, four of them
+  registered with IANA.
+
+#### Changed (Breaking)
+
+- **Groups on eight ML-KEM suites do not carry over from earlier releases** —
+  OpenMLS 0.10 follows newer revisions of `draft-ietf-mls-pq-ciphersuites` and
+  `draft-ietf-hpke-pq`. All nine ML-KEM suites derive the key pairs of a commit
+  differently, so a client on this release and one on 4.2.0 or earlier cannot
+  work in one group. Eight of them have new code points as well (the README
+  lists the old and the new ones), and MLS has no way to migrate a group across
+  such a change. A group an earlier release made on one of the eight can still
+  be read, but it takes no further commit, not even one an earlier release made;
+  every call that makes something for the other members fails and says why, and
+  key packages of earlier releases are refused. A group on the ninth suite,
+  0x0906, goes on once all its members have upgraded and nothing an earlier
+  release made for it, a commit or a Welcome for example, is still under way.
+  **Action required:** let all clients of such a group process what has been
+  sent in it, then update them together. On the eight suites, then delete it
+  with `deleteGroup`, publish new key packages and create a new group, and
+  replace the raw code points of these suites in
+  `MlsCapabilities.ciphersuites`. The message history your application keeps is
+  not affected, since this package stores no messages. X-Wing (0x004D) and the
+  classical suites carry over, and members on both releases work in one group.
+  For X-Wing this package turns on OpenMLS's `legacy-pq-key-derivation`, which
+  derives keys as the X-Wing draft says; OpenMLS 0.10 by default does not, so a
+  member built on OpenMLS itself has to turn it on too.
+- **A leaf advertises only the ciphersuite it is for, unless told otherwise** —
+  without `capabilities`, or with an empty list in `MlsCapabilities`, a leaf got
+  fixed lists: every suite, the experimental ones included, Basic credentials,
+  no extension. An empty list now stands for what the leaf itself uses: its
+  suite, its credential's type, its extensions' types. Groups are unaffected,
+  since members only check that a leaf lists their group's own suite, and a leaf
+  made by an earlier release keeps its lists until it is replaced. **Action
+  required:** if your clients choose a suite by reading each other's
+  `capabilities.ciphersuites`, pass that list explicitly. To narrow a leaf an
+  earlier release made, give `proposeSelfUpdate` its `leafNodeCapabilities`.
+- **Capabilities that leave out what the leaf uses are refused** —
+  `createGroupWithBuilder`, `createKeyPackageWithOptions` and the self-update
+  proposals fail when the lists of the new leaf, given in `MlsCapabilities` or
+  kept by an update, lack its own suite, credential type or extension types.
+  They used to succeed, and every other client then refused the leaf. **Action
+  required:** put what the leaf uses into a list you give, or leave the list
+  empty, and give an update that brings a new extension type its
+  `leafNodeCapabilities`.
+- **Capabilities may list only the ciphersuites this build runs** — the calls
+  that take `MlsCapabilities` accepted every code point OpenMLS knows, those the
+  package cannot run included: 0x0004 to 0x0007 up to 4.2.0 (X448, P-521 and
+  P-384). The leaf then offered its peers a suite its client could not use. Such
+  a list is now refused, with an error that names the code point; 0x0007 stays
+  valid, since this release runs it. A leaf made earlier with such a list goes
+  on working and keeps the list until it is replaced. **Action required:** drop
+  whatever `supportedCiphersuites()` does not return from the lists you pass,
+  one read back from an earlier leaf with `groupOwnLeafNode` included.
+- **`createGroupWithBuilder` refuses `groupContextExtensions` that the creator's
+  leaf does not support** — the group used to be created, and every commit of
+  its creator then failed ("Extensions are not acceptable."). **Action
+  required:** list the types of the application's own extensions in
+  `capabilities.extensions`.
+- **`MlsCiphersuite` has a new value** — see *Added*. **Action required:** an
+  exhaustive `switch` over it needs one more case.
+
+#### Changed
+
+- **Another member's commit that carries a ReInit closes the group** —
+  `groupIsActive` returns false once it is applied, as RFC 9420 §11.2 requires.
+  Earlier releases applied it and went on in a group the others had closed.
+  This package has no call that proposes a ReInit or creates the successor
+  group, and still leaves a pending one out of every commit it makes.
+- **External senders can propose a pre-shared key or a ReInit** —
+  `processMessage` used to refuse both from a sender in the group's
+  `ExternalSenders`. A member whose client is not built on this package may
+  commit such a ReInit, which closes the group.
+- **SQLCipher 4.21.0 with SQLite 3.54.1 in the native libraries** — up from
+  4.6.1 with 3.46.1. Databases of earlier releases open as they are. If a page
+  of the database is damaged, the engine refuses every call once it has read
+  that page, for every group, until it is closed and created again; earlier
+  releases refused only the calls that read the page.
+
+#### Security
+
+- **P-256 and P-384 run on constant-time arithmetic** — the native libraries and
+  the web module carry `crypto-bigint` 0.7.12, past the fix for
+  [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387).
+  `SECURITY.md` (known limitation 15) says which suites of earlier releases it
+  concerns.
+- **A lower limit of past epochs deletes the oldest ones, not the newest** —
+  `setPastEpochDeletionPolicyMaxEpochs`, and `setConfiguration` with a lower
+  `maxPastEpochs`, kept the wrong epochs in a group that had kept all of them or
+  had not reached its old limit: of five past epochs and a new limit of two,
+  4.2.0 keeps the first two. So secrets the call was meant to delete stayed
+  readable until as many commits as the new limit had followed, and messages
+  delayed from the last epochs could no longer be read. `SECURITY.md` (known
+  limitation 21) has a way round it for earlier releases.
+- **The private key of an own update proposal goes when the proposal does** —
+  `proposeSelfUpdate` and `proposeSelfUpdateWithNewSigner` store the private key
+  of the leaf they propose. Earlier releases deleted it only once a commit had
+  taken the proposal up. It stayed in the database when the proposal was
+  cleared, withdrawn or left out of a commit, when the group was deleted or
+  replaced, and when the member was removed. A removed member's private keys of
+  the last epoch now go as well, not only with `deleteGroup`. Keys an earlier
+  release left behind stay; `SECURITY.md` (known limitation 22) says what they
+  can open.
+
+#### Fixed
+
+- **Key packages and groups with X.509 credentials or leaf extensions work
+  without naming capabilities** — the default lists named Basic credentials and
+  no extension. So a key package with an X.509 credential or an extension of the
+  application's own was made, and whoever added it refused it, and
+  `createGroupWithBuilder` refused `leafNodeExtensions`. A group whose members
+  use several credential types still needs them all in every member's
+  `capabilities.credentials`.
+- **A commit cannot give its sender another member's signature key** —
+  `selfUpdateWithNewSigner` refuses to make one, and `processMessage` to apply
+  one. Both used to go through, and nobody could join the group from then on.
+- **Members that use GREASE extension types are accepted** — a peer on another
+  MLS implementation may put them into its leaf or key package (RFC 9420 §13.5).
+
 ### For Contributors
 
 #### Changed
 
+- **Rust 1.94.0 is the minimum** — OpenMLS 0.10.0 needs it.
+- **`rusqlite` 0.44, with an empty crate in place of `openmls_sqlite_storage`** —
+  nothing here builds OpenMLS's own storage crate, but cargo resolves it, and it
+  would hold `rusqlite` at 0.41. The SQLCipher 4.19.0 of that version can damage
+  a database when the process exits in the middle of a write.
+  `[patch.crates-io]` puts `rust/stand-ins/openmls_sqlite_storage` in its place,
+  which also keeps that crate's own dependencies out of `Cargo.lock`. Dependabot
+  has no ceiling for `rusqlite` any more.
+- **The advisory lists in `.cargo/audit.toml` and `rust/deny.toml` are empty** —
+  RUSTSEC-2026-0329, -0330, -0331, -0387, -0459 and -0620 no longer apply.
+  -0173 (`proc-macro-error2` is unmaintained) still does, but needs no entry:
+  cargo-deny reports an unmaintained crate only as a direct dependency.
+  `rust/deny.toml` accepts the `blessing` and `WTFPL` licences for
+  `sqlcipher-src` alone.
+- **A known-answer test pins how X-Wing key pairs are derived** — losing the
+  `legacy-pq-key-derivation` feature breaks no build and no group whose members
+  all run one release.
+- **`getrandom` is declared once** — versions 0.2 and 0.3 left the graph.
+- **Copier template v4.28.2 → v4.29.0** — the Android jobs of the integration
+  tests keep the modules Gradle downloads between runs and repeat a build that
+  Maven Central answered with 429 Too Many Requests. `repair-build.yml` refuses
+  a repair that changes `deny.toml`, `.deny.toml` or anything under `.cargo/`,
+  since those decide what a dependency check accepts, and lists both sides of a
+  rename in its path checks. The step that writes the CHANGELOG entry of an
+  upstream update gets its token, without which its GitHub API calls ran
+  anonymously, and a new test looks for other steps that lack one.
+- **Copier template v4.28.0 → v4.28.2** — the checks that run after an upload to
+  pub.dev are rerun by themselves when GitHub gave them no runner:
+  `rerun-unstarted.yml` watches `Publish to pub.dev` too, and recognizes it by
+  the workflow's path, since `workflow_run.name` is the title of the run. A
+  failed publish job still waits for a person, because running it again could
+  upload again. The fix in 4.28.1 came with the adoption of 4.28.0 (#107).
+
+## [4.2.0] - 2026-12-14
+
+### For Users
+
+#### ✨ Highlights
+
+- **The web's WASM module ships in the package** — every Flutter web app
+  that depends on `openmls` gets it with nothing to set up, under
+  `--web-content-hash` too, and `openmls` loads beside other
+  flutter_rust_bridge packages in one app.
+- **openmls v0.9.2** — unchanged this release.
+- **openmls_frb v2.6.1** — Rust FFI bindings
+
+#### Changed
+
+- **The web's WASM module ships in the package, and loads with nothing to set
+  up** — `openmls` now carries `openmls_frb.js` and `openmls_frb_bg.wasm` in
+  its own `wasm/` directory, declared as a Flutter web asset, and `init()`
+  loads them from `assets/packages/openmls/wasm/`. The build hook used to copy
+  them into the `web/pkg/` of the app being built, which it could not find in
+  a pub workspace or in an app that has `openmls` only through another
+  package; every such app now gets the module, and `flutter build web
+  --web-content-hash` and an `assetBase` work. The module declares a global of
+  its own, `openmls_frb_wasm_bindgen`, so `openmls` loads beside other
+  flutter_rust_bridge packages in one app, and a Content Security Policy needs
+  `'wasm-unsafe-eval'` but not `'unsafe-eval'`. Flutter before 3.41 also
+  bundles the module into Android, iOS and desktop builds, which never load
+  it. An app's `web/pkg/`, and any `.gitignore` line for it, can go. See *Web:
+  how the WASM module reaches your app* in the README.
+
+#### Documentation
+
+- **`SECURITY.md` says what the release gates hold, and against whom** — the
+  tag ruleset and the `native-build` approval guard a publish by the native
+  build workflow; against a collaborator with `write` the limit is who holds
+  `write`, and such a collaborator needs no workflow to change what the build
+  hook downloads: `write` can edit a GitHub Release, archives and checksums
+  file together, unless the release is immutable. The attestation check now
+  names the version's tag and the build workflow (`--source-ref`,
+  `--signer-workflow`), offline as well: `--repo` alone accepts an
+  attestation that any workflow of the repository made.
+
+### For Contributors
+
+#### Changed
+
+- **Copier template v4.27.1 → v4.28.0** — the web module ships in the package:
+  `pubspec.yaml` declares `wasm/` as a web-only Flutter asset, the build hook
+  does nothing for a web build any more, and
+  `lib/src/platform/platform_web.dart` loads the module itself, asking
+  Flutter's asset manager for both URLs. `make release` installs the module
+  the native build released for the crate version (`make fetch-web`: checksums
+  file and build attestation verified) and commits it with `web_module.json`;
+  CI and `publish.yml` check the committed module against that attested
+  release (`make verify-web-release`), and the pre-commit hook against its
+  manifest (`make verify-web-staged`). `flutter_rust_bridge.yaml` names the
+  module's global `openmls_frb_wasm_bindgen`, `make codegen` wrote it into the
+  two generated files that name it, and `make build-web` gives the loader
+  script that global. The module of crate 2.6.0 declares the old one, so stage
+  2 needs a new crate first, and `make release` refuses until then.
+  `rust/Cargo.toml` asks for wasm-bindgen 0.2.93 or later. The pre-commit hook
+  now clears the committing make's variables, which made a release's commit
+  fail it. The two merge conflicts were positional: in `rust/Cargo.toml` the
+  template's wasm-bindgen floor replaces this project's `wasm-bindgen =
+  "0.2"`, after its `idb` and `web-time` lines; in `CONTRIBUTING.md` the
+  template inserted its *Releasing* section where this project has its own
+  further down, so only the new stage-2 step, installing the module, was
+  carried there. The staged module check reads the index's blobs rather than
+  a checkout, as the template's next release does: on Windows
+  `git checkout-index` converted the loader script's line endings, and two of
+  its tests failed. `example/.gitignore` drops `web/pkg/`, which nothing
+  writes any more.
+- **Copier template v4.26.0 → v4.27.1** — `build-openmls.yml` publishes only
+  from the crate's own tag: `create-release` also requires a tag ref, and
+  `check-release` compares the whole tag name with
+  `openmls_frb-<crate version>`, where a bare version tag used to pass. The
+  workflow comments, `integration.yml`'s included, and the release skill say
+  that a branch dispatch publishes nothing, and the skill says to check after
+  a retry that the release exists rather than the run's colour.
+  `test/scripts/repo_protections_test.dart` parses every workflow with
+  `package:yaml`, a new dev dependency, and fails unless each job in a
+  release environment requires a tag. *Residual risks* in
+  `.github/rulesets/README.md` says what a collaborator with `write` can do
+  around the gates: edit a release, read any secret that no environment keeps
+  from their branch, and, since pub.dev does not check which workflow
+  publishes on a release tag, publish from any workflow on it unless pub.dev
+  requires the `pub.dev` environment, and then from any job naming it once
+  approved. `CONTRIBUTING.md`'s pub.dev setup asks for that requirement and
+  the tag pattern `v{{version}}` on the package's admin page, and says how
+  the first version is published; `publish.yml`'s header asks for the same,
+  and `CLAUDE.md` points to *Residual risks*. The native release notes give
+  the attestation check with `--source-ref` and `--signer-workflow`. The two
+  merge conflicts were positional: in `README.md` the template's new section
+  comes before this project's secure-context section and *Building from
+  Source*, which stay; in `CONTRIBUTING.md` the template's *Releasing* and
+  *Repository rulesets* sections sit where this project already has its own,
+  further down, so only the new opening of the rulesets section was carried
+  there.
 - **Releases 3.0.0 to 3.3.0 moved to `CHANGELOG-ARCHIVE.md`**
   (`CHANGELOG.md`, `CHANGELOG-ARCHIVE.md`, `.pubignore`) — this file was
   187,656 bytes after 4.1.0, 17,144 short of the 200 KiB at which
@@ -558,6 +830,7 @@
 3.3.0 and everything before it are in
 [CHANGELOG-ARCHIVE.md](https://github.com/djx-y-z/openmls_dart/blob/main/CHANGELOG-ARCHIVE.md).
 
-[Unreleased]: https://github.com/djx-y-z/openmls_dart/compare/v4.1.0...HEAD
+[Unreleased]: https://github.com/djx-y-z/openmls_dart/compare/v4.2.0...HEAD
+[4.2.0]: https://github.com/djx-y-z/openmls_dart/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/djx-y-z/openmls_dart/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/djx-y-z/openmls_dart/compare/v3.3.0...v4.0.0

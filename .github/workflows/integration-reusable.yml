@@ -28,6 +28,13 @@
 #            and a version whose tag has none is not run: integration.yml says
 #            why and does it.
 #
+#
+# The web job has no hook to ask: the app loads the module in the package's
+# wasm/. `tree` builds it there (`make build-web`); `release` keeps the committed
+# module when it is the attested release of the crate version, and installs that
+# release otherwise (`make fetch-web`); `pub` loads what the published archive
+# holds.
+#
 # `make verify-example-library` then checks, after every run, that the app really
 # loaded what the run says. The hook chooses, and a wrong choice is otherwise a
 # green run over the wrong code.
@@ -233,6 +240,9 @@ jobs:
     needs: flutter
     name: Integration (Web)
     runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      attestations: read   # make fetch-web checks the released module's attestation
     # Setup, a cold wasm build included, then two test steps of 15.
     timeout-minutes: 60
     steps:
@@ -258,6 +268,24 @@ jobs:
       - name: Build the module from this tree
         if: inputs.library == 'tree'
         run: make build-web
+
+      # Released binaries: the module the native build released for the crate
+      # version. On a release tag wasm/ holds it — `make release` committed it
+      # — and these tests run the committed bytes, the ones the package
+      # publishes, once they are checked against that release; otherwise the
+      # release's module is installed. A ref from before the module was
+      # committed has neither target, and its build hook provides the module.
+      - name: Install the released module
+        if: inputs.library == 'release'
+        run: |
+          set -euo pipefail
+          if ! grep -q '^fetch-web:' Makefile; then
+            echo "This ref predates the committed web module: its build hook provides it."
+          elif ! make verify-web-release ARGS=--current; then
+            make fetch-web
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       # From the runner image and never downloaded, for the reason `Rust unit
       # tests (browser)` gives. On this image it matches the image's Chrome.
@@ -287,7 +315,7 @@ jobs:
         timeout-minutes: 15
         run: make test-example-web CHROMEDRIVER="$CHROMEDRIVER" ARGS="--release"
 
-      # The target provisions web/pkg/ again for each run.
+      # Both runs load the module in wasm/, through the package's assets.
       - name: Check which module that was, in release
         run: make verify-example-library ARGS="$VERIFY_LIBRARY --web"
 
@@ -564,6 +592,29 @@ jobs:
           export ANDROID_NDK_HOME="$ANDROID_SDK_ROOT/ndk/28.2.13676358"
           make build-android ARGS="--target x86_64"
 
+      # Gradle's downloads, from main. Without them every run fetches the
+      # Android Gradle plugin, Kotlin and the rest from Maven Central, which
+      # answers a burst from GitHub's runner addresses with 429 Too Many
+      # Requests: measured twice in one week in a generated project, each time
+      # failing this job before the emulator started. Only the artifacts Gradle
+      # downloads, `caches/modules-2`: never the rest of ~/.gradle, which the
+      # build step appends its gradle.properties to, and not the Gradle
+      # distribution in `wrapper` either, which doubled the entry (720 MB more,
+      # in a cache with room for about 10 GB) and comes from a host that has not
+      # refused a download. Keyed on the Flutter version, the pinned one by
+      # `.fvmrc`'s hash, and the app's Gradle files, which together decide what
+      # is downloaded. A near miss restores the newest entry of the same Flutter
+      # and Gradle fetches the difference; never an earlier Flutter's, whose
+      # downloads would otherwise ride into every later entry.
+      - name: Restore Gradle's downloads
+        id: gradle-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-${{ runner.os }}-${{ needs.flutter.outputs.version || hashFiles('.fvmrc') }}-${{ hashFiles(format('{0}/android/**/*.gradle*', env.EXAMPLE_DIR || 'example'), format('{0}/android/gradle/wrapper/gradle-wrapper.properties', env.EXAMPLE_DIR || 'example')) }}
+          restore-keys: |
+            gradle-${{ runner.os }}-${{ needs.flutter.outputs.version || hashFiles('.fvmrc') }}-
+
       # The emulator and the app's first Gradle build, side by side, have been
       # measured to exhaust the runner: the emulator died in the middle of the build,
       # with nothing in its log, and the tests then had no device. So the build comes
@@ -571,20 +622,56 @@ jobs:
       # memory in the runner's own gradle.properties, which outranks the app's. That
       # leaves the app's files as `flutter create` made them.
       - name: Build the app before the emulator starts
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: |
+          # Actions runs this with `bash -e` and no pipefail: without the line,
+          # `make … | tee` would take tee's status, a failed build would pass,
+          # and the retry below would never see it.
+          set -o pipefail
           mkdir -p ~/.gradle
           {
             echo 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -XX:+HeapDumpOnOutOfMemoryError'
             echo 'kotlin.daemon.jvmargs=-Xmx1g'
           } >> ~/.gradle/gradle.properties
-          make build-example ARGS="apk --debug --target-platform android-x64 $HANG_TEST"
+          # With no cache to start from, Maven Central can still refuse the
+          # burst: Flutter's own retry follows 100 ms later and meets the same
+          # 429. So a build that failed on a 429 is run again after a pause,
+          # twice at most; any other failure fails the step at once.
+          build() {
+            local try log
+            for try in 1 2 3; do
+              log="$RUNNER_TEMP/gradle-build.log"
+              if make build-example ARGS="$1" 2>&1 | tee "$log"; then return 0; fi
+              grep -q 'Received status code 429' "$log" || return 1
+              [ "$try" = 3 ] && return 1
+              echo "::warning::Maven Central refused a download with 429 Too Many Requests, try $try of 3: the network, not the package. Building again in $((try * 90)) seconds."
+              sleep $((try * 90))
+            done
+          }
+          build "apk --debug --target-platform android-x64 $HANG_TEST"
           if [ "${{ matrix.profile }}" = true ]; then
-            make build-example ARGS="apk --profile --target-platform android-x64 $HANG_DRIVE"
+            build "apk --profile --target-platform android-x64 $HANG_DRIVE"
           fi
           (cd "${EXAMPLE_DIR:-example}/android" && ./gradlew --stop)
+          du -sh ~/.gradle/caches/modules-2 2>/dev/null || true
           df -h / /tmp
           free -h
+
+      # Saved by one job, on a push to main. A pull request restores main's
+      # entry but cannot write one: a save of its own would serve that pull
+      # request alone while it pushed main's out of the repository's cache. The
+      # weekly run on the newest Flutter and the run on a release's binaries run
+      # as main as well, and the first would add an entry for every Flutter
+      # release. The leg that builds in profile mode too holds what both builds
+      # download, so it alone saves, and no two jobs race for the key; the
+      # packaging job only restores, as it never runs on a push. Saved here,
+      # once the app is built and Gradle stopped, so a later failure keeps it.
+      - name: Save Gradle's downloads
+        if: matrix.profile && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
 
       - name: Enable KVM
         run: |
@@ -804,6 +891,19 @@ jobs:
       # The build hook downloads the release, and tries six times over a minute;
       # a runner's DNS has failed for longer than that. Its message then starts
       # "Failed to download", and only that builds again, a minute later.
+      # The same downloads as the emulator job's, under the same key: see there.
+      # Restored and never saved: a release build fetches a little more (R8),
+      # and this job does not run on the pushes that write the entry.
+      - name: Restore Gradle's downloads
+        id: gradle-cache
+        if: matrix.platform == 'android'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-${{ runner.os }}-${{ needs.flutter.outputs.version || hashFiles('.fvmrc') }}-${{ hashFiles(format('{0}/android/**/*.gradle*', env.EXAMPLE_DIR || 'example'), format('{0}/android/gradle/wrapper/gradle-wrapper.properties', env.EXAMPLE_DIR || 'example')) }}
+          restore-keys: |
+            gradle-${{ runner.os }}-${{ needs.flutter.outputs.version || hashFiles('.fvmrc') }}-
+
       - name: Build the release app, and check the library is in it
         timeout-minutes: 60
         run: |
@@ -813,9 +913,15 @@ jobs:
             if make package-example-${{ matrix.platform }} 2>&1 | tee "$log"; then
               exit 0
             fi
-            grep -q 'Failed to download' "$log" || exit 1
+            if grep -q 'Failed to download' "$log"; then
+              why="The build hook could not download the library"
+            elif grep -q 'Received status code 429' "$log"; then
+              why="Maven Central refused a download with 429 Too Many Requests"
+            else
+              exit 1
+            fi
             [ "$try" = 3 ] && break
-            echo "::warning::The build hook could not download the library, try $try of 3: the network, not the package. Building again in a minute."
+            echo "::warning::$why, try $try of 3: the network, not the package. Building again in a minute."
             sleep 60
           done
           exit 1

@@ -44,7 +44,12 @@ make build-android ARGS="--target arm64-v8a"  # Build for specific Android ABI
 make verify-android-alignment           # Check the built .so files are 16 KB-aligned
 make build-ios                          # Build for iOS (device + both simulators)
 make build-ios ARGS="--target aarch64-apple-ios-sim"  # Build for one iOS target
-make build-web                          # Build WASM for web (stamps .crate-version)
+make build-web                          # Build WASM, install it in wasm/ (restore-web undoes)
+make fetch-web                          # Install the released module of the crate version (verified)
+make verify-web                         # Check wasm/ against web_module.json (offline)
+make verify-web-release                 # ...and against the attested release (needs gh)
+make restore-web                        # Put the committed wasm/ back
+make check-web                          # Check wasm/ fits this tree before a web run
 ```
 
 `ARGS` reaches `build-android` **after** the `build` word, and that is
@@ -76,26 +81,59 @@ replace it. `make verify-release-artifacts` refuses a Mach-O library with room
 for fewer than 1,024 characters, so a lost flag fails the release rather than a
 consumer's build.
 
-⚠ **`make build-web` stamps `rust/target/wasm32/.crate-version`, and the build
-hook REFUSES a local WASM build whose stamp is missing or disagrees with
-`rust/Cargo.toml`** — `HookException` and a stopped build, not a silent
-substitution. The local build still takes priority over the released module; it
-just has to prove which crate produced it.
+⚠ **The web's WASM module is committed, in `wasm/`, and `web_module.json`
+records which release it is** — the crate version and the SHA256 of both files.
+pubspec.yaml declares `wasm/` as a web-only Flutter asset, so Flutter bundles
+the module into every web app that depends on the package (and, before Flutter
+3.41, which ignores `platforms:`, into native builds too, which never load it),
+and `init()` loads it from `assets/packages/openmls/wasm/`. No build hook is
+involved on the web.
 
-The stamp exists because nothing else can answer that question. `rustContentHash`
-cannot: it hashes only the names of the bridged functions, and a patch release
-is precisely the case where those names stay the same while the native code
-behind them moves. Timestamps cannot either — a checkout or a stash moves them
-in both directions with the content unchanged.
+- `make release` (stage 2) installs the module the native build released for the
+  crate version (`make fetch-web`: checked against the release's checksums file
+  AND its build attestation, bound to the release tag and the build workflow;
+  gh 2.68.0 or later) and commits it with the release. publish.yml checks the tagged module against
+  the release again before the upload (`make verify-web-release`).
+- Every CI run checks that `wasm/` holds what `web_module.json` records and
+  nothing else (an empty `.gitkeep` aside), and that it is the module released for the crate version the
+  manifest names, build attestation included (`make verify-web-release`). A
+  WASM diff cannot be reviewed, so a pull request that swaps the module has to
+  change the manifest as well, and that is text. Publishing also holds the
+  manifest to the crate version in `rust/Cargo.toml` (`ARGS=--current`).
+- `make build-web` builds the module (stamping `rust/target/wasm32/` with the
+  crate version and a copy of `rust/Cargo.lock`) and installs it over the
+  committed one, so the example loads this tree's Rust. `git status` shows it,
+  and it is never committed (the pre-commit hook refuses a commit whose
+  `wasm/` is not what its `web_module.json` records): `make restore-web` puts
+  the committed module back. `make check-web`, which `make test-example-web` runs
+  first for example/, accepts either the committed release of the crate version or a
+  local build stamped with the tree's crate version and lock file: one from
+  older Rust under the same version and lock file passes, as on the native
+  side.
 
-⚠ **A `rust/target/wasm32/` built before this stamp existed carries none and is
-rejected.** That is the intended answer rather than a regression, and it is what
-the first web build after adopting this looks like: run `make build-web`, or
-delete the directory to use the released module instead.
+⚠ **Between stage 1 and stage 2, `wasm/` holds the previous release's module**
+while `rust/Cargo.toml` already names the new crate: the stage-1 tag is built
+before any module of its version exists. `make check-web` refuses that state,
+so build the module (`make build-web`) or fetch it (`make fetch-web`, once the
+release exists), and put the committed one back (`make restore-web`) before
+`make release`, which refuses a changed `wasm/`. Before the package's first
+release with a module, `wasm/` holds only `.gitkeep`: a `git:` dependency on
+`main` then gets no module, and a web run of the example needs `make build-web`.
 
-So is one whose `make build-web` stopped halfway: the stamp goes before wasm-pack
-starts, since wasm-pack writes over the module where it stands, and a failed
-build leaves none behind. Build again.
+⚠ **The module's global is `wasm_bindgen_name` in `flutter_rust_bridge.yaml`**
+(`openmls_frb_wasm_bindgen`), not wasm-bindgen's `wasm_bindgen`, which is every
+package's: with that, two packages built from this template could not load in
+one web page. `make codegen` writes the name into the bindings, which read the
+module by it (`wasmBindgenName` in `lib/src/rust/frb_generated.dart`), and `make
+build-web` takes it from them for the loader script's global, declared with
+`var`: a property of `window`, where the bindings look, so `init()` runs nothing
+through the `Function` constructor and a page needs no 'unsafe-eval'. Changing
+the name takes `make codegen` and a new crate release: `make fetch-web`, and so
+`make release`, refuses a released module whose script declares another one,
+and `make verify-web` and CI refuse such a committed module.
+flutter_rust_bridge's worker pool, which runs bridged functions that are
+neither `#[frb(sync)]` nor `async`, keeps reading `wasm_bindgen`: this web
+build has no threads for it, so keep functions the web calls sync or async.
 
 ⚠ **`make build` stamps the host library the same way, in
 `rust/target/release/.crate-version`, and the hook refuses a local library
@@ -144,7 +182,7 @@ make test-web ARGS="-- --nocapture"                # show console::log output
 ```
 
 `make test-web` is the **only** check here that EXECUTES web code. `make test`
-is the Dart VM and `make build-web` only compiles, so without it every
+is the Dart VM and `make build-web` builds without running, so without it every
 `cfg(target_arch = "wasm32")` branch in the crate is covered by nothing — and
 those branches are exactly the ones nothing else can reach, because a wasm32
 body is a *different implementation* of the same function rather than the same
@@ -180,23 +218,9 @@ make run-example-web              # build-web, then run example/ in Chrome
 make run-example-web ARGS="--web-port=5599"        # flags reach flutter run
 ```
 
-⚠ **`make run-example-web` deletes `example/build/*/dart_build.stamp`, and that
-step is load-bearing.** `flutter run` keys its build directory on the engine
-revision, the entrypoint, the build mode and the output path — the target
-platform is **not** in that key — so a debug run for macOS and a debug run for
-Chrome share one `dart_build` stamp. Whichever ran first makes the other skip
-the build hook outright (`Skipping target: dart_build`, visible under
-`--verbose`), and `example/web/pkg/` is then never provisioned: `init()`
-throws a `StateError` naming the missing `pkg/openmls_frb.js`. It checks
-for the module first because flutter_rust_bridge's loader waits for the
-`load` event of that script with no error path or timeout, so a missing
-module (a 404, or the app's HTML page the dev server serves in its place
-with a 200) would leave the call pending. The hook cannot
-declare its way out of it — the skip happens above `hooks_runner`, where
-nothing it declares is read. This is Flutter 3.38 to 3.41 only: from 3.44
-`flutter run` runs build hooks per target platform, outside that stamp.
-Consumers of the published package on those versions hit the same thing; the
-README's *Known Limitations* names the escapes.
+`make run-example-web` serves the example the module `make build-web` has just
+installed in `wasm/`, through the package's assets: no hook, so no build stamp
+from a run for another platform can stand in its way.
 
 ### The example app (the package in a real Flutter app)
 
@@ -232,9 +256,12 @@ are the app's half of what `make test-example-ci` judges a run by, and change wi
 the host's half.
 
 **Which library it loads is the hook's choice, so build first:** `make build` for
-the host, `make build-android` / `make build-ios` for a device, `make build-web` for
-the browser. With none of those it downloads the release of the crate version in
-`rust/Cargo.toml`, which is how CI tests a release.
+the host, `make build-android` / `make build-ios` for a device. With none of those it
+downloads the release of the crate version in `rust/Cargo.toml`, which is how CI
+tests a release. The browser loads `wasm/` instead: `make build-web` puts this
+tree's module there, and `make test-example-web` accepts only a local build
+stamped with this tree's crate version and lock file, or the committed release
+of the crate version (`make check-web`).
 
 ⚠ **A new bridged function needs a test here, or `make coverage-example` fails.**
 That is what keeps "every capability of the library" true as the library grows: it
@@ -597,7 +624,8 @@ that tested nothing does not count. `--skip-integration-check` skips this check
 **Between the stages, `Integration Tests` runs on the released binary, and
 `make release` waits for it.** `integration.yml` starts by itself when the native
 build of a `openmls_frb-*` tag succeeds. It runs the package in a real app on
-every platform, through the hook's download path, checksums included.
+every platform, through the hook's download path, checksums included (on the
+web, the released module, attestation included).
 `publish.yml` runs the same tests again before it uploads, but only after the tag,
 and a failure there leaves a tag pushed with no version on pub.dev. The two can
 still disagree, because commits after stage 1 can change the Dart side and the
@@ -607,15 +635,16 @@ newest, so a problem a consumer would hit shows up as that run going red. That
 last part cannot stop the release; retracting is a decision.
 
 Repository rulesets restrict who can create the `openmls_frb-*` / `v*` release
-tags, and a required-reviewer `native-build` environment gates the native publish.
-See `.github/rulesets/README.md`.
+tags, and a required-reviewer `native-build` environment gates the native build's
+publish job. See `.github/rulesets/README.md`, whose *Residual risks* says what
+that gate does not hold against.
 
 ## Native Library Version
 
 Two different versions live here and neither is in `pubspec.yaml`:
 
 - **The upstream openmls version** is the crates.io version
-  `rust/Cargo.toml` pins `openmls` to — exactly, `"=0.9.2"`, on both
+  `rust/Cargo.toml` pins `openmls` to — exactly, `"=0.10.0"`, on both
   declarations of it (the second is the `wasm32` target table). The other four
   openmls crates are at the requirement that release itself declares,
   recorded in `upstream_crate_versions` in `.copier-answers.yml`. That is what
@@ -728,7 +757,7 @@ described as our features.
 | Android arm64 | aarch64-linux-android | libopenmls_frb.so |
 | Android arm32 | armv7-linux-androideabi | libopenmls_frb.so |
 | Android x86_64 | x86_64-linux-android | libopenmls_frb.so |
-| Web (WASM) | wasm32-unknown-unknown | openmls_frb.wasm |
+| Web (WASM) | wasm32-unknown-unknown | openmls_frb_bg.wasm (+ openmls_frb.js) |
 
 
 ## Security Considerations

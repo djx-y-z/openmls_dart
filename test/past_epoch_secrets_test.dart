@@ -228,6 +228,46 @@ void main() {
       );
     });
 
+    // Up to openmls 0.9.2 a lower limit kept the oldest epochs and dropped the
+    // newest, from keepAll and from any limit the group had not reached yet.
+    for (final (how, lower) in <(String, Future<void> Function(Uint8List))>[
+      (
+        'setPastEpochDeletionPolicyMaxEpochs',
+        (gid) => alice.setPastEpochDeletionPolicyMaxEpochs(
+          groupIdBytes: gid,
+          maxEpochs: 2,
+        ),
+      ),
+      (
+        'setConfiguration',
+        (gid) =>
+            alice.setConfiguration(groupIdBytes: gid, config: configKeeping(2)),
+      ),
+    ]) {
+      test('$how with a lower number keeps the newest epochs', () async {
+        final gid = await formGroup();
+        await alice.setPastEpochDeletionPolicyKeepAll(groupIdBytes: gid);
+        final messages = <int, Uint8List>{};
+        for (var epoch = 1; epoch <= 5; epoch++) {
+          messages[epoch] = await bobSays(gid, 'from epoch $epoch');
+          await aliceAdvances(gid, withBob: true);
+        }
+
+        await lower(gid);
+
+        final readable = <int>[];
+        for (final MapEntry(key: epoch, value: bytes) in messages.entries) {
+          try {
+            await alice.processMessage(groupIdBytes: gid, messageBytes: bytes);
+            readable.add(epoch);
+          } on Object {
+            // The epoch's secrets are gone.
+          }
+        }
+        expect(readable, [4, 5]);
+      });
+    }
+
     test('survive closing and reopening the database', () async {
       // The in-memory database used elsewhere here is still SQLite, so the
       // policy and the secrets already cross serialization on every call. What
