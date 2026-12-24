@@ -207,6 +207,12 @@ pub struct MlsCapabilities {
     /// nothing else, so a leaf needs no other entry. List more to tell whoever
     /// reads the leaf that this client can take part in groups on those
     /// ciphersuites too, and include the leaf's own.
+    ///
+    /// A list you give may name only what `supportedCiphersuites` returns
+    /// (each `MlsCiphersuite` value's documentation has its code point). A
+    /// suite this build does not run, such as 0x0005, is refused: whoever reads
+    /// the leaf may pick any suite it lists. Read back from a leaf, the list is
+    /// whatever that leaf advertises.
     pub ciphersuites: Vec<u16>,
     /// Supported extension types. Empty: the types of the extensions the leaf,
     /// and the key package around it, carry.
@@ -643,12 +649,29 @@ pub(crate) fn capabilities_to_native(
 ) -> Result<Capabilities, String> {
     let versions: Option<Vec<ProtocolVersion>> = (!caps.versions.is_empty())
         .then(|| caps.versions.iter().map(|&v| ProtocolVersion::from(v)).collect());
+    // Whoever starts a group may pick any suite a leaf lists, so one listed here
+    // has to be one this build runs. That is more than OpenMLS knowing it.
+    // Checked against `supported_ciphersuites()` and not the provider, which
+    // would start libcrux for a call that does no cryptography;
+    // `given_capabilities_agree_with_the_provider` (hybrid_crypto.rs) holds the
+    // two to the same answer.
     let ciphersuites: Vec<Ciphersuite> = if caps.ciphersuites.is_empty() {
         vec![leaf.ciphersuite]
     } else {
+        let runs: Vec<Ciphersuite> =
+            supported_ciphersuites().iter().map(ciphersuite_to_native).collect();
         caps.ciphersuites
             .iter()
-            .map(|&c| Ciphersuite::try_from(c).map_err(|e| format!("Invalid ciphersuite {}: {}", c, e)))
+            .map(|&c| {
+                Ciphersuite::try_from(c).ok().filter(|suite| runs.contains(suite)).ok_or_else(
+                    || {
+                        format!(
+                            "Ciphersuite 0x{c:04x} is not one this build runs: capabilities may \
+                             list only what supportedCiphersuites() returns"
+                        )
+                    },
+                )
+            })
             .collect::<Result<_, _>>()?
     };
     let mut extensions: Vec<ExtensionType> = Vec::new();

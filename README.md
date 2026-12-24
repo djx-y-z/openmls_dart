@@ -119,7 +119,9 @@ did not choose. An empty `ciphersuites` list means the same.
 To tell your peers that you can also take part in groups on other suites, pass
 `MlsCapabilities` with an explicit `ciphersuites` list (raw `u16` values, the
 leaf's own suite among them) to `createGroupWithBuilder`,
-`createKeyPackageWithOptions` or `proposeSelfUpdate`.
+`createKeyPackageWithOptions` or `proposeSelfUpdate`. Your peers may pick any
+suite in it, so a list that names one `supportedCiphersuites()` does not return
+is refused.
 
 Credential types work the same way, with one difference: MLS wants every member
 to list every type in use in the group. So in a group with both Basic and X.509
@@ -127,8 +129,9 @@ members, each of them needs `credentials: [1, 2]`.
 
 An update keeps the lists its leaf has. If it brings an extension of a type that
 is not among them, `proposeSelfUpdate` fails unless you pass
-`leafNodeCapabilities` as well. Empty lists will do: they are filled with what
-the new leaf uses.
+`leafNodeCapabilities` as well. Those replace all of the leaf's lists. Empty
+ones will do, since they are filled with what the new leaf uses, unless your
+group needs more of it, such as both credential types.
 
 Up to package 4.2.0 an empty list meant **every** suite the package supports,
 the post-quantum ones included, and a leaf made then keeps that list until it is
@@ -163,6 +166,10 @@ To replace a group:
    (`groupMembers`) for one.
 4. Delete it on every client with `deleteGroup`.
 5. Let every client publish a new key package, and create the group again.
+
+Steps 3 to 5 need nothing from your users: your application can do them by
+itself. Messages it has received and saved stay where it saved them, since this
+package stores none. Show the new group as the same conversation.
 
 If your application keeps raw code points, for `MlsCapabilities.ciphersuites` or
 of its own, replace them as well.

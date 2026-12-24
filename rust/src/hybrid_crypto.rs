@@ -438,6 +438,50 @@ mod tests {
         }
     }
 
+    /// A list of ciphersuites given in capabilities may name exactly what the
+    /// provider runs. Every code point is tried, so that a suite a later openmls
+    /// adds cannot slip through either way.
+    #[test]
+    fn given_capabilities_agree_with_the_provider() {
+        use crate::api::types::{capabilities_to_native, LeafUses, MlsCapabilities};
+
+        let hybrid = HybridCrypto::new();
+        let convert = |ciphersuites: Vec<u16>| {
+            capabilities_to_native(
+                &MlsCapabilities {
+                    versions: vec![],
+                    ciphersuites,
+                    extensions: vec![],
+                    proposals: vec![],
+                    credentials: vec![],
+                },
+                &LeafUses {
+                    ciphersuite: Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
+                    credential: CredentialType::Basic,
+                    extensions: vec![],
+                    last_resort: false,
+                },
+            )
+        };
+
+        let mut known_but_not_run = Vec::new();
+        for code in 0..=u16::MAX {
+            let known = Ciphersuite::try_from(code);
+            let runs = known.as_ref().is_ok_and(|&suite| hybrid.supports(suite).is_ok());
+            if known.is_ok() && !runs {
+                known_but_not_run.push(code);
+            }
+            let converted = convert(vec![code]);
+            assert_eq!(converted.is_ok(), runs, "0x{code:04x}: {converted:?}");
+        }
+        // Without one of these, a check that OpenMLS knows the suite would pass.
+        assert!(!known_but_not_run.is_empty());
+
+        // All of them at once, X-Wing among them.
+        let all = hybrid.supported_ciphersuites().into_iter().map(u16::from).collect();
+        convert(all).expect("every suite this build runs");
+    }
+
     /// Helper: MlsCiphersuite has no PartialEq (FRB type) — compare via native.
     fn ciphersuite_to_native_eq(
         a: &crate::api::types::MlsCiphersuite,

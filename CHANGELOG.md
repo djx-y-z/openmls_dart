@@ -11,7 +11,8 @@
   on the ninth, 0x0906, all members have to upgrade together. X-Wing and the
   classical suites are not affected; see *Changed (Breaking)*.
 - **A leaf advertises the ciphersuite it is for, not every one** **(breaking)**
-  — see *Changed (Breaking)*.
+  — and a list you give may name only suites this build runs; see *Changed
+  (Breaking)*.
 - **Key packages and groups with X.509 credentials or leaf extensions work
   without naming capabilities** — see *Fixed*.
 - **A P-384 suite registered with IANA** —
@@ -42,11 +43,12 @@
   sent in it, then update them together. On the eight suites, then delete it
   with `deleteGroup`, publish new key packages and create a new group, and
   replace the raw code points of these suites in
-  `MlsCapabilities.ciphersuites`. X-Wing (0x004D) and the classical suites carry
-  over, and members on both releases work in one group. For X-Wing this package
-  turns on OpenMLS's `legacy-pq-key-derivation`, which derives keys as the
-  X-Wing draft says; OpenMLS 0.10 by default does not, so a member built on
-  OpenMLS itself has to turn it on too.
+  `MlsCapabilities.ciphersuites`. The message history your application keeps is
+  not affected, since this package stores no messages. X-Wing (0x004D) and the
+  classical suites carry over, and members on both releases work in one group.
+  For X-Wing this package turns on OpenMLS's `legacy-pq-key-derivation`, which
+  derives keys as the X-Wing draft says; OpenMLS 0.10 by default does not, so a
+  member built on OpenMLS itself has to turn it on too.
 - **A leaf advertises only the ciphersuite it is for, unless told otherwise** —
   without `capabilities`, or with an empty list in `MlsCapabilities`, a leaf got
   fixed lists: every suite, the experimental ones included, Basic credentials,
@@ -65,6 +67,15 @@
   required:** put what the leaf uses into a list you give, or leave the list
   empty, and give an update that brings a new extension type its
   `leafNodeCapabilities`.
+- **Capabilities may list only the ciphersuites this build runs** — the calls
+  that take `MlsCapabilities` accepted every code point OpenMLS knows, those the
+  package cannot run included: 0x0004 to 0x0007 up to 4.2.0 (X448, P-521 and
+  P-384). The leaf then offered its peers a suite its client could not use. Such
+  a list is now refused, with an error that names the code point; 0x0007 stays
+  valid, since this release runs it. A leaf made earlier with such a list goes
+  on working and keeps the list until it is replaced. **Action required:** drop
+  whatever `supportedCiphersuites()` does not return from the lists you pass,
+  one read back from an earlier leaf with `groupOwnLeafNode` included.
 - **`createGroupWithBuilder` refuses `groupContextExtensions` that the creator's
   leaf does not support** — the group used to be created, and every commit of
   its creator then failed ("Extensions are not acceptable."). **Action

@@ -2356,6 +2356,18 @@ impl MlsEngine {
         })
     }
 
+    /// Proposes an update of this member's leaf: a new encryption key and,
+    /// where given, new capabilities and extensions. It takes effect once
+    /// another member commits it.
+    ///
+    /// What is not given stays as the leaf has it. That includes the lists of
+    /// its capabilities, so an extension of a type they do not name makes the
+    /// call fail unless `leafNodeCapabilities` is given as well. Those replace
+    /// all of the leaf's lists: an empty one stands for what the new leaf uses
+    /// itself, so name again whatever else the group needs of this member, such
+    /// as a second credential type.
+    ///
+    /// `proposeSelfUpdateWithNewSigner` replaces the signature key too.
     pub async fn propose_self_update(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2408,6 +2420,11 @@ impl MlsEngine {
     /// credential built from `newCredentialIdentity` /
     /// `newSignerPublicKey` / `newCredentialBytes` is always the one that gets
     /// folded in.
+    ///
+    /// `leafNodeCapabilities` and `leafNodeExtensions` work as in
+    /// `proposeSelfUpdate`. A new credential of another type is refused until
+    /// every member's leaf lists that type, this member's present one included:
+    /// it takes a `proposeSelfUpdate` with the type in its lists first.
     ///
     /// The new signer is stored before the proposal is created, matching
     /// `selfUpdateWithNewSigner`, so the key is available to sign with once the
@@ -5118,6 +5135,115 @@ mod leaf_capabilities_tests {
             assert!(key_package.is_err(), "a key package without the {missing}");
         }
         assert_eq!(block_on(alice.engine.group_ids()), Ok(vec![]), "nothing was stored");
+    }
+
+    /// MLS_256_DHKEMP521_AES256GCM_SHA512_P521: OpenMLS knows it, and this
+    /// build does not run it.
+    const NOT_RUN: u16 = 0x0005;
+
+    fn listing_one_not_run() -> MlsCapabilities {
+        MlsCapabilities { ciphersuites: vec![0x0001, NOT_RUN], ..nothing_given() }
+    }
+
+    /// Each call that takes capabilities refuses such a list, naming the suite
+    /// and where to find the ones it may hold.
+    #[test]
+    fn a_given_list_may_name_only_suites_this_build_runs() {
+        let alice = block_on(Party::new("alice"));
+        let assert_refused = |what: &str, error: Option<String>| {
+            let error = error.unwrap_or_else(|| panic!("{what}: 0x{NOT_RUN:04x} was accepted"));
+            assert!(
+                error.contains("0x0005") && error.contains("supportedCiphersuites()"),
+                "{what}: refused, but not for the suite: {error}"
+            );
+        };
+
+        for last_resort in [false, true] {
+            let built = key_package_lists(
+                &alice,
+                KeyPackageOptions {
+                    last_resort,
+                    capabilities: Some(listing_one_not_run()),
+                    ..options()
+                },
+            );
+            assert_refused("a key package", built.err());
+        }
+        assert_refused(
+            "a group",
+            create_group(&alice, None, None, Some(listing_one_not_run())).err(),
+        );
+
+        let group = create_group(&alice, None, None, None).expect("group is created");
+        let update = block_on(alice.engine.propose_self_update(
+            group.clone(),
+            alice.signer.clone(),
+            Some(listing_one_not_run()),
+            None,
+        ));
+        assert_refused("an update", update.err());
+
+        let next = block_on(Party::new("alice"));
+        let update = block_on(alice.engine.propose_self_update_with_new_signer(
+            group,
+            alice.signer.clone(),
+            next.signer.clone(),
+            b"alice".to_vec(),
+            next.public_key.clone(),
+            None,
+            Some(listing_one_not_run()),
+            None,
+        ));
+        assert_refused("an update with a new signer", update.err());
+    }
+
+    /// A leaf made before that check keeps its list: its group loads, sends and
+    /// updates, and the suite stays listed until an update brings another list.
+    #[test]
+    fn a_leaf_that_already_lists_such_a_suite_keeps_working() {
+        let alice = block_on(Party::new("alice"));
+
+        // Through OpenMLS itself, past the check.
+        let session = block_on(alice.engine.load_global()).expect("global state");
+        let signer = signer_from_bytes(alice.signer.clone()).expect("signer");
+        signer.store(session.storage()).expect("signer is stored");
+        let credential =
+            build_credential_with_key(b"alice", &alice.public_key, None).expect("credential");
+        let suite = ciphersuite_to_native(&SUITE);
+        let not_run = Ciphersuite::try_from(NOT_RUN).expect("OpenMLS knows it");
+        let group = MlsGroup::builder()
+            .ciphersuite(suite)
+            .with_capabilities(Capabilities::new(
+                None,
+                Some(&[suite, not_run]),
+                None,
+                None,
+                Some(&[CredentialType::Basic]),
+            ))
+            .build(&session, &signer, credential)
+            .expect("group is built")
+            .group_id()
+            .as_slice()
+            .to_vec();
+        block_on(alice.engine.commit(session, Some(&group))).expect("group is stored");
+        assert_eq!(own_lists(&alice, &group).ciphersuites, [0x0001, NOT_RUN]);
+
+        block_on(alice.engine.create_message(
+            group.clone(),
+            alice.signer.clone(),
+            b"hello".to_vec(),
+            None,
+        ))
+        .expect("sends");
+        block_on(alice.engine.self_update(group.clone(), alice.signer.clone())).expect("updates");
+        assert_eq!(own_lists(&alice, &group).ciphersuites, [0x0001, NOT_RUN], "kept");
+        block_on(alice.engine.propose_self_update(
+            group,
+            alice.signer.clone(),
+            Some(nothing_given()),
+            None,
+        ))
+        .expect("an update that names another list");
     }
 
     /// An extension of the group itself is not something the creator's leaf

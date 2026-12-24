@@ -8734,6 +8734,18 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
         credentialBytes: credentialBytes,
       );
 
+  /// Proposes an update of this member's leaf: a new encryption key and,
+  /// where given, new capabilities and extensions. It takes effect once
+  /// another member commits it.
+  ///
+  /// What is not given stays as the leaf has it. That includes the lists of
+  /// its capabilities, so an extension of a type they do not name makes the
+  /// call fail unless `leafNodeCapabilities` is given as well. Those replace
+  /// all of the leaf's lists: an empty one stands for what the new leaf uses
+  /// itself, so name again whatever else the group needs of this member, such
+  /// as a second credential type.
+  ///
+  /// `proposeSelfUpdateWithNewSigner` replaces the signature key too.
   Future<ProposalResult> proposeSelfUpdate({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
@@ -8768,6 +8780,11 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// credential built from `newCredentialIdentity` /
   /// `newSignerPublicKey` / `newCredentialBytes` is always the one that gets
   /// folded in.
+  ///
+  /// `leafNodeCapabilities` and `leafNodeExtensions` work as in
+  /// `proposeSelfUpdate`. A new credential of another type is refused until
+  /// every member's leaf lists that type, this member's present one included:
+  /// it takes a `proposeSelfUpdate` with the type in its lists first.
   ///
   /// The new signer is stored before the proposal is created, matching
   /// `selfUpdateWithNewSigner`, so the key is available to sign with once the

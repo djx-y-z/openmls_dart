@@ -215,6 +215,12 @@ class MlsCapabilities {
   /// nothing else, so a leaf needs no other entry. List more to tell whoever
   /// reads the leaf that this client can take part in groups on those
   /// ciphersuites too, and include the leaf's own.
+  ///
+  /// A list you give may name only what `supportedCiphersuites` returns
+  /// (each `MlsCiphersuite` value's documentation has its code point). A
+  /// suite this build does not run, such as 0x0005, is refused: whoever reads
+  /// the leaf may pick any suite it lists. Read back from a leaf, the list is
+  /// whatever that leaf advertises.
   final Uint16List ciphersuites;
 
   /// Supported extension types. Empty: the types of the extensions the leaf,
