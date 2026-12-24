@@ -17,6 +17,8 @@
   without naming capabilities** — see *Fixed*.
 - **A P-384 suite registered with IANA** —
   `MlsCiphersuite.mls256DhkemP384Aes256GcmSha384P384`.
+- **SQLCipher 4.21.0 and OpenSSL 4.1.0** — in the native libraries, up from
+  4.6.1 and 3.6.3. Databases of earlier releases open as they are.
 
 #### Added
 
@@ -95,11 +97,18 @@
   `processMessage` used to refuse both from a sender in the group's
   `ExternalSenders`. A member whose client is not built on this package may
   commit such a ReInit, which closes the group.
-- **SQLCipher 4.21.0 with SQLite 3.54.1 in the native libraries** — up from
-  4.6.1 with 3.46.1. Databases of earlier releases open as they are. If a page
-  of the database is damaged, the engine refuses every call once it has read
-  that page, for every group, until it is closed and created again; earlier
-  releases refused only the calls that read the page.
+- **SQLCipher 4.21.0 with SQLite 3.54.1 and OpenSSL 4.1.0 in the native
+  libraries** — up from 4.6.1, 3.46.1 and 3.6.3. OpenSSL no longer supports its
+  3.6 series. Databases of earlier releases open as they are. If a page of the
+  database is damaged, the engine refuses every call once it has read that page,
+  for every group, until it is closed and created again; earlier releases
+  refused only the calls that read the page.
+- **Other dependencies of the native libraries and the web module move to their
+  latest compatible releases** (`rust/Cargo.lock`, #113, #115) — besides those
+  OpenMLS 0.10.0 brings: among them `getrandom` 0.4.3 → 0.4.4 and `rand_chacha`
+  0.10.0 → 0.10.1, through which OpenMLS gets its random numbers; `tokio`
+  1.54.1 → 1.55.0; and `cc` 1.13.0 → 1.15.0, which compiles the bundled
+  SQLCipher and OpenSSL.
 
 #### Security
 
@@ -163,6 +172,9 @@
   `legacy-pq-key-derivation` feature breaks no build and no group whose members
   all run one release.
 - **`getrandom` is declared once** — versions 0.2 and 0.3 left the graph.
+- **GitHub Actions move to newer releases** (#112, #116) —
+  `create-github-app-token` v3.5.0, `create-pull-request` v8.1.4, `setup-dart`
+  v1.9.0 and `claude-code-action` v1.0.298.
 - **Copier template v4.28.2 → v4.29.0** — the Android jobs of the integration
   tests keep the modules Gradle downloads between runs and repeat a build that
   Maven Central answered with 429 Too Many Requests. `repair-build.yml` refuses
