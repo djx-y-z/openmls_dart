@@ -8,7 +8,7 @@ import 'config.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `acquire_locks`, `apply_past_epoch_deletion`, `apply_past_epoch_policy`, `build_credential_with_key`, `commit`, `db`, `hex`, `key_package_capabilities`, `leaf_node_info`, `load_for_external_join`, `load_for_group`, `load_for_welcome`, `load_global`, `load_group`, `max_epochs_to_native`, `member_info`, `message_origin`, `native_to_past_epoch_policy`, `new_group_error`, `own_private_message_error`, `process_inspected`, `proposal_info`, `proposal_type_of`, `sender_info`, `serialize_proposal_ref`, `staged_commit_info`, `unix_seconds_to_system_time`, `welcome_error`, `with_cap`
+// These functions are ignored because they are not marked as `pub`: `acquire_locks`, `apply_past_epoch_deletion`, `apply_past_epoch_policy`, `build_credential_with_key`, `commit`, `db`, `extension_types`, `hex`, `is_reinit`, `key_package_capabilities`, `leaf_node_info`, `load_for_external_join`, `load_for_group`, `load_for_welcome`, `load_global`, `load_group_to_commit`, `load_group_to_send`, `load_group`, `max_epochs_to_native`, `member_info`, `message_origin`, `native_to_past_epoch_policy`, `new_group_error`, `own_private_message_error`, `process_inspected`, `proposal_info`, `proposal_type_of`, `sender_info`, `serialize_proposal_ref`, `staged_commit_info`, `unix_seconds_to_system_time`, `update_leaf_parameters`, `welcome_error`, `with_cap`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OpLocks`, `OpSession`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `crypto`, `rand`, `storage`
 
@@ -45,14 +45,13 @@ String mlsMessageContentType({required List<int> messageBytes}) => RustLib
 /// than the device's — a timestamp from a server, say — before offering it to
 /// `addMembers`.
 ///
-/// ⚠ **The device's own clock still gates this call.** Getting at the window
-/// means validating the key package, and OpenMLS's validation checks
-/// signatures, protocol version, extensions *and* the lifetime, that last one
-/// against `SystemTime::now()` on this device. There is no way to ask it to
-/// skip that from outside the crate. So a key package this device believes is
-/// expired, or not yet valid, fails here and never yields its bounds: the pair
-/// of functions can apply an authority stricter than the local clock, not
-/// rescue a package the local clock has already rejected.
+/// ⚠ **The device's own clock still gates this call.** It validates the key
+/// package the way `addMembers` does: signatures, protocol version, extensions
+/// *and* the lifetime, that last one against this device's clock. So a key
+/// package this device believes is expired, or not yet valid, fails here and
+/// never yields its bounds: the pair of functions can apply an authority
+/// stricter than the local clock, not rescue a package the local clock has
+/// already rejected.
 KeyPackageLifetime keyPackageLifetime({required List<int> keyPackageBytes}) =>
     RustLib.instance.api.crateApiEngineKeyPackageLifetime(
       keyPackageBytes: keyPackageBytes,
@@ -200,6 +199,12 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// `createGroup` with the rest of OpenMLS's group builder: lifetime,
   /// extensions and capabilities.
   ///
+  /// The creator's leaf has to support the group it starts. The type of
+  /// every extension of the application's own in `groupContextExtensions`
+  /// has to be in `capabilities.extensions`, and what a RequiredCapabilities
+  /// extension there asks for in the list it concerns. No default adds them:
+  /// without them the call fails.
+  ///
   /// Fails when this engine already stores a group under `groupId`, as
   /// `createGroup` does.
   Future<CreateGroupResult> createGroupWithBuilder({
@@ -218,15 +223,10 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// Builds a key package with OpenMLS's defaults for everything except the
   /// ciphersuite and the credential.
   ///
-  /// Those defaults include the advertised capabilities, and the ciphersuite
-  /// list inside them is every suite `supportedCiphersuites` returns — ten of
-  /// them experimental post-quantum suites on provisional code points. A peer
-  /// reading this key package may therefore pick one of those for a group.
-  ///
-  /// To advertise a narrower set, or to change the lifetime, mark the package
-  /// last-resort, or attach extensions, use `createKeyPackageWithOptions`
-  /// instead: `KeyPackageOptions.capabilities` is where the ciphersuite list
-  /// goes.
+  /// Its leaf advertises that ciphersuite alone, and the credential's type.
+  /// To advertise more, to change the lifetime, mark the package last-resort,
+  /// or attach extensions, use `createKeyPackageWithOptions` instead:
+  /// `KeyPackageOptions.capabilities` is where the lists go.
   Future<KeyPackageResult> createKeyPackage({
     required MlsCiphersuite ciphersuite,
     required List<int> signerBytes,
@@ -239,10 +239,11 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// alone.
   ///
   /// Every field of `KeyPackageOptions` is optional and an unset one keeps
-  /// OpenMLS's default. `capabilities` is the one with a wire consequence:
-  /// setting `MlsCapabilities.ciphersuites` to an explicit list of raw code
-  /// points is the only way to stop a key package advertising every suite
-  /// this provider supports, experimental ones included.
+  /// OpenMLS's default. `capabilities` is the one other clients act on: a
+  /// group can use only the extensions, proposals and credential types that
+  /// every member's leaf lists. By default the leaf lists what this key
+  /// package uses itself, so name there whatever else the client is to be
+  /// ready for.
   Future<KeyPackageResult> createKeyPackageWithOptions({
     required MlsCiphersuite ciphersuite,
     required List<int> signerBytes,

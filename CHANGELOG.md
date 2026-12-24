@@ -1,45 +1,171 @@
 ## [Unreleased]
 
+### For Users
+
+#### ✨ Highlights
+
+- **openmls v0.10.0** — constant-time P-256 and P-384 arithmetic, and two kinds
+  of secrets that outlived their use are deleted; see *Security*.
+- **The post-quantum suites follow the current drafts** **(breaking)** — groups
+  of earlier releases on eight of the nine ML-KEM suites do not carry over, and
+  on the ninth, 0x0906, all members have to upgrade together. X-Wing and the
+  classical suites are not affected; see *Changed (Breaking)*.
+- **A leaf advertises the ciphersuite it is for, not every one** **(breaking)**
+  — see *Changed (Breaking)*.
+- **Key packages and groups with X.509 credentials or leaf extensions work
+  without naming capabilities** — see *Fixed*.
+- **A P-384 suite registered with IANA** —
+  `MlsCiphersuite.mls256DhkemP384Aes256GcmSha384P384`.
+
+#### Added
+
+- **`MlsCiphersuite.mls256DhkemP384Aes256GcmSha384P384`** — DHKEM(P-384),
+  AES-256-GCM, SHA-384 and ECDSA P-384, which RFC 9420 registers as 0x0007.
+  `supportedCiphersuites()` returns it: fourteen suites, four of them
+  registered with IANA.
+
+#### Changed (Breaking)
+
+- **Groups on eight ML-KEM suites do not carry over from earlier releases** —
+  OpenMLS 0.10 follows newer revisions of `draft-ietf-mls-pq-ciphersuites` and
+  `draft-ietf-hpke-pq`. All nine ML-KEM suites derive the key pairs of a commit
+  differently, so a client on this release and one on 4.2.0 or earlier cannot
+  work in one group. Eight of them have new code points as well (the README
+  lists the old and the new ones), and MLS has no way to migrate a group across
+  such a change. A group an earlier release made on one of the eight can still
+  be read, but it takes no further commit, not even one an earlier release made;
+  every call that makes something for the other members fails and says why, and
+  key packages of earlier releases are refused. A group on the ninth suite,
+  0x0906, goes on once all its members have upgraded and nothing an earlier
+  release made for it, a commit or a Welcome for example, is still under way.
+  **Action required:** let all clients of such a group process what has been
+  sent in it, then update them together. On the eight suites, then delete it
+  with `deleteGroup`, publish new key packages and create a new group, and
+  replace the raw code points of these suites in
+  `MlsCapabilities.ciphersuites`. X-Wing (0x004D) and the classical suites carry
+  over, and members on both releases work in one group. For X-Wing this package
+  turns on OpenMLS's `legacy-pq-key-derivation`, which derives keys as the
+  X-Wing draft says; OpenMLS 0.10 by default does not, so a member built on
+  OpenMLS itself has to turn it on too.
+- **A leaf advertises only the ciphersuite it is for, unless told otherwise** —
+  without `capabilities`, or with an empty list in `MlsCapabilities`, a leaf got
+  fixed lists: every suite, the experimental ones included, Basic credentials,
+  no extension. An empty list now stands for what the leaf itself uses: its
+  suite, its credential's type, its extensions' types. Groups are unaffected,
+  since members only check that a leaf lists their group's own suite, and a leaf
+  made by an earlier release keeps its lists until it is replaced. **Action
+  required:** if your clients choose a suite by reading each other's
+  `capabilities.ciphersuites`, pass that list explicitly. To narrow a leaf an
+  earlier release made, give `proposeSelfUpdate` its `leafNodeCapabilities`.
+- **Capabilities that leave out what the leaf uses are refused** —
+  `createGroupWithBuilder`, `createKeyPackageWithOptions` and the self-update
+  proposals fail when the lists of the new leaf, given in `MlsCapabilities` or
+  kept by an update, lack its own suite, credential type or extension types.
+  They used to succeed, and every other client then refused the leaf. **Action
+  required:** put what the leaf uses into a list you give, or leave the list
+  empty, and give an update that brings a new extension type its
+  `leafNodeCapabilities`.
+- **`createGroupWithBuilder` refuses `groupContextExtensions` that the creator's
+  leaf does not support** — the group used to be created, and every commit of
+  its creator then failed ("Extensions are not acceptable."). **Action
+  required:** list the types of the application's own extensions in
+  `capabilities.extensions`.
+- **`MlsCiphersuite` has a new value** — see *Added*. **Action required:** an
+  exhaustive `switch` over it needs one more case.
+
+#### Changed
+
+- **Another member's commit that carries a ReInit closes the group** —
+  `groupIsActive` returns false once it is applied, as RFC 9420 §11.2 requires.
+  Earlier releases applied it and went on in a group the others had closed.
+  This package has no call that proposes a ReInit or creates the successor
+  group, and still leaves a pending one out of every commit it makes.
+- **External senders can propose a pre-shared key or a ReInit** —
+  `processMessage` used to refuse both from a sender in the group's
+  `ExternalSenders`. A member whose client is not built on this package may
+  commit such a ReInit, which closes the group.
+- **SQLCipher 4.21.0 with SQLite 3.54.1 in the native libraries** — up from
+  4.6.1 with 3.46.1. Databases of earlier releases open as they are. If a page
+  of the database is damaged, the engine refuses every call once it has read
+  that page, for every group, until it is closed and created again; earlier
+  releases refused only the calls that read the page.
+
+#### Security
+
+- **P-256 and P-384 run on constant-time arithmetic** — the native libraries and
+  the web module carry `crypto-bigint` 0.7.12, past the fix for
+  [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387).
+  `SECURITY.md` (known limitation 15) says which suites of earlier releases it
+  concerns.
+- **A lower limit of past epochs deletes the oldest ones, not the newest** —
+  `setPastEpochDeletionPolicyMaxEpochs`, and `setConfiguration` with a lower
+  `maxPastEpochs`, kept the wrong epochs in a group that had kept all of them or
+  had not reached its old limit: of five past epochs and a new limit of two,
+  4.2.0 keeps the first two. So secrets the call was meant to delete stayed
+  readable until as many commits as the new limit had followed, and messages
+  delayed from the last epochs could no longer be read. `SECURITY.md` (known
+  limitation 21) has a way round it for earlier releases.
+- **The private key of an own update proposal goes when the proposal does** —
+  `proposeSelfUpdate` and `proposeSelfUpdateWithNewSigner` store the private key
+  of the leaf they propose. Earlier releases deleted it only once a commit had
+  taken the proposal up. It stayed in the database when the proposal was
+  cleared, withdrawn or left out of a commit, when the group was deleted or
+  replaced, and when the member was removed. A removed member's private keys of
+  the last epoch now go as well, not only with `deleteGroup`. Keys an earlier
+  release left behind stay; `SECURITY.md` (known limitation 22) says what they
+  can open.
+
+#### Fixed
+
+- **Key packages and groups with X.509 credentials or leaf extensions work
+  without naming capabilities** — the default lists named Basic credentials and
+  no extension. So a key package with an X.509 credential or an extension of the
+  application's own was made, and whoever added it refused it, and
+  `createGroupWithBuilder` refused `leafNodeExtensions`. A group whose members
+  use several credential types still needs them all in every member's
+  `capabilities.credentials`.
+- **A commit cannot give its sender another member's signature key** —
+  `selfUpdateWithNewSigner` refuses to make one, and `processMessage` to apply
+  one. Both used to go through, and nobody could join the group from then on.
+- **Members that use GREASE extension types are accepted** — a peer on another
+  MLS implementation may put them into its leaf or key package (RFC 9420 §13.5).
+
 ### For Contributors
 
 #### Changed
 
-- **copier template adopted: v4.28.2 → v4.29.0** — Android build retries and
-  repair-build safeguards, with consistent quotes and a token for update checks.
-  `.copier-answers.yml` now records `_commit: v4.29.0`. In
-  `.github/workflows/integration-reusable.yml`, emulator and Android packaging
-  jobs restore `~/.gradle/caches/modules-2`, keyed by runner OS, Flutter version
-  and the app's Gradle files; only the profile emulator leg saves a cache, on a
-  push to `main`. Emulator builds use `pipefail` and retry a build reporting
-  `Received status code 429` after 90 and 180 seconds. The packaging retry also
-  recognizes that 429. `test/scripts/example_run_test.dart` now expects the
-  wrapper that calls `make build-example` and checks its build arguments.
-  `.github/workflows/repair-build.yml` splits renames with `--no-renames` in its
-  path checks and refuses changes to `deny.toml`, `.deny.toml` or `.cargo/`
-  paths, including in the post-apply check: these files can change what the
-  dependency checks accept. `.github/agent-prompts/repair-build.md` names the
-  dependency policy and cargo configuration as a fourth deliberate exclusion. In
-  `scripts/src/common.dart`, `withStraightQuotes` is now shared from the common
-  helpers; `scripts/src/update_template.dart` applies it to adoption entries
-  before wrapping them. `test/scripts/update_template_test.dart` adds coverage
-  for curly quotes in an adoption entry. In
-  `.github/workflows/check-openmls-updates.yml`, the update-changelog step now
-  receives `GITHUB_TOKEN: ${{ github.token }}` so its GitHub API calls do not
-  run anonymously. The new `test/scripts/workflow_tokens_test.dart` parses
-  workflows for steps running API-calling make targets and checks their
-  effective token environment.
-- **copier template adopted: v4.28.0 → v4.28.2** — release checks can rerun
-  automatically if they never got a runner.
-  `.github/workflows/rerun-unstarted.yml` now listens for `Publish to pub.dev`
-  as well as the existing workflows and uses `github.event.workflow_run.path`
-  (`WORKFLOW_PATH`) to identify `.github/workflows/publish.yml`. For that
-  workflow, it leaves the run alone if any failed job is not `verify-published`
-  or `verify-published-on-stable`: rerunning another failed job could queue the
-  upload again, so the release remains a human decision. This lets checks after
-  upload recover from runner unavailability without a manual rerun; the
-  accompanying comment in `.github/workflows/publish.yml` says this is limited
-  to the run's third attempt, then needs a person. `.copier-answers.yml` now
-  records `_commit: v4.28.2`.
+- **Rust 1.94.0 is the minimum** — OpenMLS 0.10.0 needs it.
+- **`rusqlite` 0.44, with an empty crate in place of `openmls_sqlite_storage`** —
+  nothing here builds OpenMLS's own storage crate, but cargo resolves it, and it
+  would hold `rusqlite` at 0.41. The SQLCipher 4.19.0 of that version can damage
+  a database when the process exits in the middle of a write.
+  `[patch.crates-io]` puts `rust/stand-ins/openmls_sqlite_storage` in its place,
+  which also keeps that crate's own dependencies out of `Cargo.lock`. Dependabot
+  has no ceiling for `rusqlite` any more.
+- **The advisory lists in `.cargo/audit.toml` and `rust/deny.toml` are empty** —
+  RUSTSEC-2026-0329, -0330, -0331, -0387, -0459 and -0620 no longer apply.
+  -0173 (`proc-macro-error2` is unmaintained) still does, but needs no entry:
+  cargo-deny reports an unmaintained crate only as a direct dependency.
+  `rust/deny.toml` accepts the `blessing` and `WTFPL` licences for
+  `sqlcipher-src` alone.
+- **A known-answer test pins how X-Wing key pairs are derived** — losing the
+  `legacy-pq-key-derivation` feature breaks no build and no group whose members
+  all run one release.
+- **`getrandom` is declared once** — versions 0.2 and 0.3 left the graph.
+- **Copier template v4.28.2 → v4.29.0** — the Android jobs of the integration
+  tests keep the modules Gradle downloads between runs and repeat a build that
+  Maven Central answered with 429 Too Many Requests. `repair-build.yml` refuses
+  a repair that changes `deny.toml`, `.deny.toml` or anything under `.cargo/`,
+  since those decide what a dependency check accepts, and lists both sides of a
+  rename in its path checks. The step that writes the CHANGELOG entry of an
+  upstream update gets its token, without which its GitHub API calls ran
+  anonymously, and a new test looks for other steps that lack one.
+- **Copier template v4.28.0 → v4.28.2** — the checks that run after an upload to
+  pub.dev are rerun by themselves when GitHub gave them no runner:
+  `rerun-unstarted.yml` watches `Publish to pub.dev` too, and recognizes it by
+  the workflow's path, since `workflow_run.name` is the title of the run. A
+  failed publish job still waits for a person, because running it again could
+  upload again. The fix in 4.28.1 came with the adoption of 4.28.0 (#107).
 
 ## [4.2.0] - 2026-12-14
 

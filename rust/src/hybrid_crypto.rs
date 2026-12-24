@@ -86,25 +86,6 @@ fn routes_to_libcrux(config: &HpkeConfig) -> bool {
     config.0 == kem && config.1 == kdf && config.2 == aead
 }
 
-/// Length of an X-Wing (draft-06) public key: the ML-KEM-768 encapsulation key
-/// (1184 bytes) followed by the X25519 public key (32).
-///
-/// The two sender-side HPKE methods refuse any other length on the libcrux
-/// route before libcrux sees the key, because of RUSTSEC-2026-0331: in
-/// `libcrux-kem` 0.0.9, `XWingKemDraft06PublicKey::decode` slices
-/// `bytes[0..1184]` before it checks the length, so a shorter key panics
-/// instead of failing. The recipient key is peer data — a key package's init
-/// key, another member's tree-node key, a `GroupInfo`'s `external_pub` — and on
-/// wasm32 that panic aborts with the engine's locks held. Every other length is
-/// refused by libcrux as well, so the check turns away nothing that could have
-/// worked, and each method answers with the error `libcrux-kem` 0.0.10 gives.
-///
-/// The receive side needs no such check: it decodes the KEM output with a
-/// fixed-size `try_into` and decrypts with our own key. Once an openmls release
-/// brings `libcrux-kem` 0.0.10 the check is redundant rather than wrong;
-/// whether to keep it, as `wire_decode.rs` was kept, is decided at that bump.
-const XWING_PUBLIC_KEY_LEN: usize = 1184 + 32;
-
 impl OpenMlsCrypto for HybridCrypto {
     fn supports(&self, ciphersuite: Ciphersuite) -> Result<(), CryptoError> {
         if routes_to_libcrux(&ciphersuite.hpke_config()) {
@@ -201,10 +182,6 @@ impl OpenMlsCrypto for HybridCrypto {
         ptxt: &[u8],
     ) -> Result<HpkeCiphertext, CryptoError> {
         if routes_to_libcrux(&config) {
-            // RUSTSEC-2026-0331: see `XWING_PUBLIC_KEY_LEN`.
-            if pk_r.len() != XWING_PUBLIC_KEY_LEN {
-                return Err(CryptoError::HpkeEncryptionError);
-            }
             self.libcrux()?.hpke_seal(config, pk_r, info, aad, ptxt)
         } else {
             self.rust.hpke_seal(config, pk_r, info, aad, ptxt)
@@ -235,10 +212,6 @@ impl OpenMlsCrypto for HybridCrypto {
         exporter_length: usize,
     ) -> Result<(KemOutput, ExporterSecret), CryptoError> {
         if routes_to_libcrux(&config) {
-            // RUSTSEC-2026-0331: see `XWING_PUBLIC_KEY_LEN`.
-            if pk_r.len() != XWING_PUBLIC_KEY_LEN {
-                return Err(CryptoError::SenderSetupError);
-            }
             self.libcrux()?.hpke_setup_sender_and_export(
                 config,
                 pk_r,
@@ -566,50 +539,39 @@ mod tests {
         }
     }
 
-    /// Every ciphersuite OpenMLS advertises **by default** must be one this
-    /// provider can actually execute, and one the public API can name.
+    /// X-Wing key pairs must be derived the way the releases before the move to
+    /// openmls 0.10.0 derive them.
     ///
-    /// `capabilities_to_native` (api/types.rs) passes `None` for an empty
-    /// ciphersuite list, and `Capabilities::new(None, ..)` fills that with
-    /// `default_ciphersuites()` — so this list is what goes out in a leaf node
-    /// whenever the caller does not pin capabilities. Advertising a suite the
-    /// provider cannot run makes peers pick it and fail; advertising one the
-    /// enum cannot name makes `inspect_welcome` reject the group before the
-    /// application can decide whether to join.
+    /// MLS derives the HPKE key pairs of a commit's update path from its path
+    /// secrets, and each member derives them for itself. A member that derives
+    /// another key from the same secret cannot apply the commit, so a group
+    /// with members on different releases stops there. openmls_libcrux_crypto
+    /// 0.5.0 changed the derivation, and its `legacy-pq-key-derivation` feature
+    /// (rust/Cargo.toml) keeps the old one for this suite alone. Losing the
+    /// feature breaks no build and no group whose members all run the same
+    /// release, so every other test here stays green without it.
     ///
-    /// openmls 0.9.0's `draft-ietf-mls-pq-ciphersuites` feature grew this
-    /// default list from 4 entries to 13 with no signature change here.
+    /// The vector is openmls_libcrux_crypto's own, produced by its 0.4.0, the
+    /// version behind openmls_frb 2.1.0 to 2.6.1.
     #[test]
-    fn openmls_defaults_are_executable_and_nameable() {
+    fn xwing_key_derivation_is_the_one_earlier_releases_use() {
+        let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
         let hybrid = HybridCrypto::new();
-        let defaults: Vec<Ciphersuite> = Capabilities::new(None, None, None, None, None)
-            .ciphersuites()
-            .iter()
-            .map(|vc| {
-                Ciphersuite::try_from(*vc)
-                    .unwrap_or_else(|e| panic!("default ciphersuite {vc:?} is not a known suite: {e:?}"))
-            })
-            .collect();
+        let ikm: Vec<u8> = (0x00..=0x1f).collect();
 
-        for cs in &defaults {
-            hybrid.supports(*cs).unwrap_or_else(|e| {
-                panic!("OpenMLS advertises {cs:?} by default but this provider rejects it: {e:?}")
-            });
-            crate::api::types::native_to_ciphersuite(*cs).unwrap_or_else(|e| {
-                panic!("OpenMLS advertises {cs:?} by default but MlsCiphersuite cannot name it: {e}")
-            });
-        }
+        let kp = hybrid
+            .derive_hpke_keypair(LIBCRUX_CIPHERSUITE.hpke_config(), &ikm)
+            .expect("derive X-Wing HPKE keypair");
 
-        // Set equality, not just the subset above: a suite the provider can run
-        // but OpenMLS does not advertise by default would silently drop out of
-        // every leaf node built without explicit capabilities.
-        let mut defaults_sorted = defaults.clone();
-        let mut supported_sorted = hybrid.supported_ciphersuites();
-        defaults_sorted.sort_by_key(|c| u16::from(*c));
-        supported_sorted.sort_by_key(|c| u16::from(*c));
         assert_eq!(
-            defaults_sorted, supported_sorted,
-            "OpenMLS's default ciphersuite list and this provider's support list have drifted apart"
+            hex(&kp.private),
+            "69f07c8840ce80024db30939882c3d5bbc9c98b3e31e4513ebd2ca9b4503cdd3",
+            "X-Wing private key"
+        );
+        assert_eq!(
+            hex(&hybrid.hash(HashType::Sha2_256, &kp.public).expect("hash")),
+            "e735f8e75ba7883aae5d6456ae03c14086b769d73502147370f2963b397e4d4a",
+            "SHA-256 of the X-Wing public key"
         );
     }
 
@@ -662,24 +624,28 @@ mod tests {
         full_group_lifecycle(cs);
     }
 
-    /// RUSTSEC-2026-0331: a malformed X-Wing recipient key must come back as an
-    /// error from both sender-side methods, never as a panic inside libcrux.
+    /// A malformed X-Wing recipient key must come back as an error from both
+    /// sender-side methods, never as a panic inside libcrux.
     ///
-    /// Only the lengths under 1184 tell the guard apart from its absence —
-    /// `libcrux-kem` 0.0.9 panics on exactly those, and returns an error for
-    /// the others. With the two checks removed, this test panics on the first
-    /// key, which is how it was verified. The well-formed key at the end is the
-    /// other half: the guard must not refuse a key libcrux accepts.
+    /// The key is peer data: a key package's init key, another member's
+    /// tree-node key, a `GroupInfo`'s `external_pub`. `libcrux-kem` 0.0.9
+    /// sliced it before it checked its length and so panicked on anything under
+    /// 1184 bytes (RUSTSEC-2026-0331), which on wasm32 aborts with the engine's
+    /// locks held. This crate refused such keys itself until openmls 0.10.0
+    /// brought a fixed `libcrux-kem`; the check is libcrux's now, and this is
+    /// what notices if an update loses it. The well-formed key at the end is
+    /// the other half: whatever refuses must not refuse a good key.
     #[test]
     fn xwing_malformed_recipient_key_is_an_error_not_a_panic() {
         let cs = LIBCRUX_CIPHERSUITE;
         let hybrid = HybridCrypto::new();
 
-        // Pin the constant against a real key rather than restating it.
+        // The ML-KEM-768 encapsulation key, then the X25519 public key. The
+        // lengths below are chosen around the two.
         let kp = hybrid
             .derive_hpke_keypair(cs.hpke_config(), &[5u8; 32])
             .expect("derive X-Wing HPKE keypair");
-        assert_eq!(kp.public.len(), XWING_PUBLIC_KEY_LEN, "X-Wing public key length");
+        assert_eq!(kp.public.len(), 1184 + 32, "X-Wing public key length");
 
         for len in [0, 1, 32, 1183, 1184, 1215, 1217] {
             let pk_r = vec![0x42u8; len];
