@@ -100,7 +100,7 @@ block-buffer 0.10.4
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T72]
 
-block-buffer 0.12.2
+block-buffer 0.12.3
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T19], LICENSE-MIT [T75]
 
@@ -346,7 +346,7 @@ generic-array 0.14.7
   License: MIT
   Texts:   LICENSE [T147]
 
-getrandom 0.4.3
+getrandom 0.4.4
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T23], LICENSE-MIT [T79]
 
@@ -481,7 +481,7 @@ lazy_static 1.5.1
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T17], LICENSE-MIT [T137]
 
-libc 0.2.191
+libc 0.2.192
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T10], LICENSE-MIT [T111]
 
@@ -715,11 +715,11 @@ openmls_traits 0.7.0
   Notice:  ships no licence file of its own; canonical MIT terms [C2]
   Source:  https://github.com/openmls/openmls/tree/main/traits
 
-openssl-src 300.6.1+3.6.3
+openssl-src 400.1.0+4.1.0
   License: MIT/Apache-2.0
   Texts:   LICENSE-APACHE [T17], LICENSE-MIT [T35], openssl/LICENSE.txt [T9]
 
-openssl-sys 0.9.118
+openssl-sys 0.9.119
   License: MIT
   Texts:   LICENSE-MIT [T35]
 
@@ -807,7 +807,7 @@ quote 1.0.47
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T10], LICENSE-MIT [T137]
 
-r-efi 6.0.0
+r-efi 7.2.0
   License: MIT OR Apache-2.0 OR LGPL-2.1-or-later
   Notice:  ships no licence file of its own; canonical Apache-2.0 text [C1]
   Source:  https://github.com/r-efi/r-efi
@@ -816,7 +816,7 @@ rand 0.10.5
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T21], LICENSE-MIT [T115]
 
-rand_chacha 0.10.0
+rand_chacha 0.10.1
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T21], LICENSE-MIT [T115]
 
@@ -933,7 +933,7 @@ slab 0.4.12
   License: MIT
   Texts:   LICENSE [T80]
 
-smallvec 1.16.6
+smallvec 1.16.7
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T17], LICENSE-MIT [T71]
 
@@ -2566,7 +2566,7 @@ Apache License
 ------------------------------------------------------------------------------
 
 Crates:
-  openssl-src@300.6.1+3.6.3
+  openssl-src@400.1.0+4.1.0
 
 Apache License
                            Version 2.0, January 2004
@@ -2752,7 +2752,7 @@ Apache License
 Crates:
   anyhow@1.0.105
   itoa@1.0.19
-  libc@0.2.191
+  libc@0.2.192
   pastey@0.2.3
   prettyplease@0.2.37
   proc-macro2@1.0.107
@@ -4252,7 +4252,7 @@ Crates:
   num_cpus@1.17.0
   object@0.40.0
   once_cell@1.21.4
-  openssl-src@300.6.1+3.6.3
+  openssl-src@400.1.0+4.1.0
   parking_lot@0.12.5
   parking_lot_core@0.9.12
   pkg-config@0.3.34
@@ -4264,7 +4264,7 @@ Crates:
   rustc-demangle@0.1.28
   rustc_version@0.4.1
   scopeguard@1.2.0
-  smallvec@1.16.6
+  smallvec@1.16.7
   threadpool@1.8.1
   uuid@1.29.3
   version_check@0.9.5
@@ -4698,7 +4698,7 @@ Crates:
   base16ct@1.0.0
   base64ct@1.8.3
   block-buffer@0.10.4
-  block-buffer@0.12.2
+  block-buffer@0.12.3
   chacha20@0.10.2
   chacha20poly1305@0.11.0
   cipher@0.5.3
@@ -5161,7 +5161,7 @@ limitations under the License.
 
 Crates:
   rand@0.10.5
-  rand_chacha@0.10.0
+  rand_chacha@0.10.1
 
 Apache License
                         Version 2.0, January 2004
@@ -5540,7 +5540,7 @@ APPENDIX: How to apply the Apache License to your work.
 ------------------------------------------------------------------------------
 
 Crates:
-  getrandom@0.4.3
+  getrandom@0.4.4
 
 Apache License
                         Version 2.0, January 2004
@@ -7022,8 +7022,8 @@ Crates:
   cfg-if@1.0.5
   find-msvc-tools@0.1.18
   js-sys@0.3.104
-  openssl-src@300.6.1+3.6.3
-  openssl-sys@0.9.118
+  openssl-src@400.1.0+4.1.0
+  openssl-sys@0.9.119
   pkg-config@0.3.34
   rustc-demangle@0.1.28
   wasm-bindgen-futures@0.4.77
@@ -8224,7 +8224,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------------
 
 Crates:
-  smallvec@1.16.6
+  smallvec@1.16.7
 
 Copyright (c) 2018 The Servo Project Developers
 
@@ -8358,7 +8358,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------------
 
 Crates:
-  block-buffer@0.12.2
+  block-buffer@0.12.3
 
 Copyright (c) 2018-2025 The RustCrypto Project Developers
 
@@ -8494,7 +8494,7 @@ DEALINGS IN THE SOFTWARE.
 ------------------------------------------------------------------------------
 
 Crates:
-  getrandom@0.4.3
+  getrandom@0.4.4
 
 Copyright (c) 2018-2026 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
@@ -9538,7 +9538,7 @@ SOFTWARE.
 ------------------------------------------------------------------------------
 
 Crates:
-  libc@0.2.191
+  libc@0.2.192
 
 Copyright (c) The Rust Project Developers
 
@@ -9649,7 +9649,7 @@ limitations under the License.
 
 Crates:
   rand@0.10.5
-  rand_chacha@0.10.0
+  rand_chacha@0.10.1
 
 Copyright 2018 Developers of the Rand project
 Copyright (c) 2014 The Rust Project Developers
@@ -10857,7 +10857,7 @@ Crates:
   libcrux-sha2@0.0.11
   libcrux-sha3@0.0.13
   libcrux-traits@0.0.11
-  r-efi@6.0.0
+  r-efi@7.2.0
 
 Apache License
                         Version 2.0, January 2004
