@@ -779,7 +779,7 @@ ppv-lite86 0.2.21
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T14], LICENSE-MIT [T83]
 
-prettyplease 0.2.37
+prettyplease 0.3.0
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T10], LICENSE-MIT [T137]
 
@@ -2754,7 +2754,7 @@ Crates:
   itoa@1.0.19
   libc@0.2.191
   pastey@0.2.3
-  prettyplease@0.2.37
+  prettyplease@0.3.0
   proc-macro2@1.0.107
   quote@1.0.47
   rustc-hash@2.1.5
@@ -10286,7 +10286,7 @@ Crates:
   pastey@0.2.3
   pin-project-lite@0.2.19
   portable-atomic@1.15.0
-  prettyplease@0.2.37
+  prettyplease@0.3.0
   proc-macro2@1.0.107
   quote@1.0.47
   rustc-hash@2.1.5
