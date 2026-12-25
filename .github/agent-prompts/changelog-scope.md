@@ -70,7 +70,9 @@ prefer concrete names over categories: a model can check "does this change touch
     `get_past_resumption_psk`, `group_confirmation_tag`.
   - **Group state and configuration**: epoch, ciphersuite, extensions (one by
     one through `decode_group_context_extensions` and
-    `decode_external_senders`), active flag, `set_configuration`,
+    `decode_external_senders`; two are made by
+    `required_capabilities_extension` and `external_senders_extension`),
+    active flag, `set_configuration`,
     `update_group_context_extensions`.
   - **Key package validity**: `Lifetime` — both its bounds
     (`KeyPackage::life_time`, read out through `key_package_lifetime`) and its

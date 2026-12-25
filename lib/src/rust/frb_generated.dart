@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1856651123;
+  int get rustContentHash => -2006351314;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -653,6 +653,10 @@ abstract class RustLibApi extends BaseApi {
     required List<int> data,
   });
 
+  MlsExtension crateApiTypesExternalSendersExtension({
+    required List<MlsExternalSenderInfo> senders,
+  });
+
   void crateApiInitInitOpenmls({required String libraryPath});
 
   bool crateApiInitIsOpenmlsInitialized();
@@ -675,6 +679,12 @@ abstract class RustLibApi extends BaseApi {
 
   Uint8List crateApiEngineMlsMessageExtractGroupId({
     required List<int> messageBytes,
+  });
+
+  MlsExtension crateApiTypesRequiredCapabilitiesExtension({
+    required List<int> extensionTypes,
+    required List<int> proposalTypes,
+    required List<int> credentialTypes,
   });
 
   Uint8List crateApiKeysSerializeSigner({
@@ -4620,6 +4630,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  MlsExtension crateApiTypesExternalSendersExtension({
+    required List<MlsExternalSenderInfo> senders,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          var arg0 = cst_encode_list_mls_external_sender_info(senders);
+          return wire.wire__crate__api__types__external_senders_extension(arg0);
+        },
+        codec: DcoCodec(
+          decodeSuccessData: dco_decode_mls_extension,
+          decodeErrorData: dco_decode_String,
+        ),
+        constMeta: kCrateApiTypesExternalSendersExtensionConstMeta,
+        argValues: [senders],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTypesExternalSendersExtensionConstMeta =>
+      const TaskConstMeta(
+        debugName: "external_senders_extension",
+        argNames: ["senders"],
+      );
+
+  @override
   void crateApiInitInitOpenmls({required String libraryPath}) {
     return handler.executeSync(
       SyncTask(
@@ -4824,6 +4861,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "mls_message_extract_group_id",
         argNames: ["messageBytes"],
+      );
+
+  @override
+  MlsExtension crateApiTypesRequiredCapabilitiesExtension({
+    required List<int> extensionTypes,
+    required List<int> proposalTypes,
+    required List<int> credentialTypes,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          var arg0 = cst_encode_list_prim_u_16_loose(extensionTypes);
+          var arg1 = cst_encode_list_prim_u_16_loose(proposalTypes);
+          var arg2 = cst_encode_list_prim_u_16_loose(credentialTypes);
+          return wire.wire__crate__api__types__required_capabilities_extension(
+            arg0,
+            arg1,
+            arg2,
+          );
+        },
+        codec: DcoCodec(
+          decodeSuccessData: dco_decode_mls_extension,
+          decodeErrorData: dco_decode_String,
+        ),
+        constMeta: kCrateApiTypesRequiredCapabilitiesExtensionConstMeta,
+        argValues: [extensionTypes, proposalTypes, credentialTypes],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTypesRequiredCapabilitiesExtensionConstMeta =>
+      const TaskConstMeta(
+        debugName: "required_capabilities_extension",
+        argNames: ["extensionTypes", "proposalTypes", "credentialTypes"],
       );
 
   @override
@@ -5289,6 +5361,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return (raw as List<dynamic>)
         .map(dco_decode_mls_pending_proposal_info)
         .toList();
+  }
+
+  @protected
+  List<int> dco_decode_list_prim_u_16_loose(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as List<int>;
   }
 
   @protected
@@ -6220,6 +6298,13 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       ans_.add(sse_decode_mls_pending_proposal_info(deserializer));
     }
     return ans_;
+  }
+
+  @protected
+  List<int> sse_decode_list_prim_u_16_loose(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var len_ = sse_decode_i_32(deserializer);
+    return deserializer.buffer.getUint16List(len_);
   }
 
   @protected
@@ -7449,6 +7534,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     for (final item in self) {
       sse_encode_mls_pending_proposal_info(item, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_list_prim_u_16_loose(
+    List<int> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    serializer.buffer.putUint16List(
+      self is Uint16List ? self : Uint16List.fromList(self),
+    );
   }
 
   @protected
@@ -9345,10 +9442,11 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   ///
   /// An extension of the application's own, one the group was created with
   /// included, needs its type in the RequiredCapabilities extension (0x0003)
-  /// of the same list. And every member has to support all that
-  /// RequiredCapabilities names, one that the same commit adds included
-  /// (RFC 9420 §12.1.7). The call fails when the list lacks such a type, or
-  /// when a member of the group does not list it.
+  /// of the same list, which `requiredCapabilitiesExtension` makes. And every
+  /// member has to support all that RequiredCapabilities names, one that the
+  /// same commit adds included (RFC 9420 §12.1.7). The call fails when the
+  /// list lacks the type of such an extension, or when the leaf of a member of
+  /// the group does. Making sure of the rest is up to the application.
   ///
   /// The commit is applied to this engine's group at once. If the delivery
   /// service then takes another member's commit for the same epoch, this

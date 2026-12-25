@@ -203,6 +203,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<int> dco_decode_list_prim_u_16_loose(dynamic raw);
+
+  @protected
   Uint16List dco_decode_list_prim_u_16_strict(dynamic raw);
 
   @protected
@@ -555,6 +558,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MlsPendingProposalInfo> sse_decode_list_mls_pending_proposal_info(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<int> sse_decode_list_prim_u_16_loose(SseDeserializer deserializer);
 
   @protected
   Uint16List sse_decode_list_prim_u_16_strict(SseDeserializer deserializer);
@@ -980,6 +986,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ) {
     // Codec=Cst (C-struct based), see doc to use other codecs
     return raw.map(cst_encode_mls_pending_proposal_info).toList().jsify()!;
+  }
+
+  @protected
+  JSAny cst_encode_list_prim_u_16_loose(List<int> raw) {
+    // Codec=Cst (C-struct based), see doc to use other codecs
+    return raw.jsify()!;
   }
 
   @protected
@@ -1660,6 +1672,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_mls_pending_proposal_info(
     List<MlsPendingProposalInfo> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_16_loose(
+    List<int> self,
     SseSerializer serializer,
   );
 
@@ -3008,6 +3026,10 @@ class RustLibWire implements BaseWire {
       wasmModule.wire__crate__api__types__decode_group_context_extensions(data);
 
   JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__external_senders_extension(JSAny senders) =>
+      wasmModule.wire__crate__api__types__external_senders_extension(senders);
+
+  JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__init__init_openmls(String _library_path) =>
       wasmModule.wire__crate__api__init__init_openmls(_library_path);
 
@@ -3048,6 +3070,17 @@ class RustLibWire implements BaseWire {
       wasmModule.wire__crate__api__engine__mls_message_extract_group_id(
         message_bytes,
       );
+
+  JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__required_capabilities_extension(
+    JSAny extension_types,
+    JSAny proposal_types,
+    JSAny credential_types,
+  ) => wasmModule.wire__crate__api__types__required_capabilities_extension(
+    extension_types,
+    proposal_types,
+    credential_types,
+  );
 
   JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__keys__serialize_signer(
@@ -3765,6 +3798,9 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
   wire__crate__api__types__decode_group_context_extensions(JSAny data);
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__external_senders_extension(JSAny senders);
+
+  external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__init__init_openmls(String _library_path);
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
@@ -3787,6 +3823,13 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__engine__mls_message_extract_group_id(JSAny message_bytes);
+
+  external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__required_capabilities_extension(
+    JSAny extension_types,
+    JSAny proposal_types,
+    JSAny credential_types,
+  );
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__keys__serialize_signer(

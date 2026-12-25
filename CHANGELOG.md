@@ -58,6 +58,10 @@
   `updateGroupContextExtensions` and `proposeGroupContextExtensions` replace that
   list as a whole, so to change one extension an application has to know the
   others.
+- **`requiredCapabilitiesExtension` and `externalSendersExtension`** — make the
+  two extensions of RFC 9420 that an application sets in a group: what every
+  member has to support, and who may send proposals without being a member.
+  Applications had to encode the bytes themselves.
 - **`committerSignatureKey` in `StagedCommitInfo`** — the signature key in the
   committer's new leaf; see *Security*.
 - **`keyPackageRef`** — the reference `deleteKeyPackage` takes, made from the

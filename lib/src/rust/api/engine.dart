@@ -1109,10 +1109,11 @@ abstract class MlsEngine implements RustOpaqueInterface {
   ///
   /// An extension of the application's own, one the group was created with
   /// included, needs its type in the RequiredCapabilities extension (0x0003)
-  /// of the same list. And every member has to support all that
-  /// RequiredCapabilities names, one that the same commit adds included
-  /// (RFC 9420 §12.1.7). The call fails when the list lacks such a type, or
-  /// when a member of the group does not list it.
+  /// of the same list, which `requiredCapabilitiesExtension` makes. And every
+  /// member has to support all that RequiredCapabilities names, one that the
+  /// same commit adds included (RFC 9420 §12.1.7). The call fails when the
+  /// list lacks the type of such an extension, or when the leaf of a member of
+  /// the group does. Making sure of the rest is up to the application.
   ///
   /// The commit is applied to this engine's group at once. If the delivery
   /// service then takes another member's commit for the same epoch, this

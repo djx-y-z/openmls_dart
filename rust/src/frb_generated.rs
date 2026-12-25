@@ -42,7 +42,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueNom,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1856651123;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2006351314;
 
 // Section: executor
 
@@ -4527,6 +4527,24 @@ fn wire__crate__api__types__decode_group_context_extensions_impl(
         },
     )
 }
+fn wire__crate__api__types__external_senders_extension_impl(
+    senders: impl CstDecode<Vec<crate::api::types::MlsExternalSenderInfo>>,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::DcoCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "external_senders_extension",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let api_senders = senders.cst_decode();
+            transform_result_dco::<_, _, String>((move || {
+                let output_ok = crate::api::types::external_senders_extension(api_senders)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__init__init_openmls_impl(
     _library_path: impl CstDecode<String>,
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
@@ -4667,6 +4685,32 @@ fn wire__crate__api__engine__mls_message_extract_group_id_impl(
             transform_result_dco::<_, _, String>((move || {
                 let output_ok =
                     crate::api::engine::mls_message_extract_group_id(api_message_bytes)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__types__required_capabilities_extension_impl(
+    extension_types: impl CstDecode<Vec<u16>>,
+    proposal_types: impl CstDecode<Vec<u16>>,
+    credential_types: impl CstDecode<Vec<u16>>,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::DcoCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "required_capabilities_extension",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let api_extension_types = extension_types.cst_decode();
+            let api_proposal_types = proposal_types.cst_decode();
+            let api_credential_types = credential_types.cst_decode();
+            transform_result_dco::<_, _, String>((move || {
+                let output_ok = crate::api::types::required_capabilities_extension(
+                    api_extension_types,
+                    api_proposal_types,
+                    api_credential_types,
+                )?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -7876,6 +7920,15 @@ mod io {
             vec.into_iter().map(CstDecode::cst_decode).collect()
         }
     }
+    impl CstDecode<Vec<u16>> for *mut wire_cst_list_prim_u_16_loose {
+        // Codec=Cst (C-struct based), see doc to use other codecs
+        fn cst_decode(self) -> Vec<u16> {
+            unsafe {
+                let wrap = flutter_rust_bridge::for_generated::box_from_leak_ptr(self);
+                flutter_rust_bridge::for_generated::vec_from_leak_ptr(wrap.ptr, wrap.len)
+            }
+        }
+    }
     impl CstDecode<Vec<u16>> for *mut wire_cst_list_prim_u_16_strict {
         // Codec=Cst (C-struct based), see doc to use other codecs
         fn cst_decode(self) -> Vec<u16> {
@@ -9862,6 +9915,13 @@ mod io {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__types__external_senders_extension(
+        senders: *mut wire_cst_list_mls_external_sender_info,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__external_senders_extension_impl(senders)
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_openmls_wire__crate__api__init__init_openmls(
         _library_path: *mut wire_cst_list_prim_u_8_strict,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
@@ -9914,6 +9974,19 @@ mod io {
         message_bytes: *mut wire_cst_list_prim_u_8_loose,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
         wire__crate__api__engine__mls_message_extract_group_id_impl(message_bytes)
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__types__required_capabilities_extension(
+        extension_types: *mut wire_cst_list_prim_u_16_loose,
+        proposal_types: *mut wire_cst_list_prim_u_16_loose,
+        credential_types: *mut wire_cst_list_prim_u_16_loose,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__required_capabilities_extension_impl(
+            extension_types,
+            proposal_types,
+            credential_types,
+        )
     }
 
     #[unsafe(no_mangle)]
@@ -10159,6 +10232,17 @@ mod io {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_cst_new_list_prim_u_16_loose(
+        len: i32,
+    ) -> *mut wire_cst_list_prim_u_16_loose {
+        let ans = wire_cst_list_prim_u_16_loose {
+            ptr: flutter_rust_bridge::for_generated::new_leak_vec_ptr(Default::default(), len),
+            len,
+        };
+        flutter_rust_bridge::for_generated::new_leak_box_ptr(ans)
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_openmls_cst_new_list_prim_u_16_strict(
         len: i32,
     ) -> *mut wire_cst_list_prim_u_16_strict {
@@ -10351,6 +10435,12 @@ mod io {
     #[derive(Clone, Copy)]
     pub struct wire_cst_list_mls_pending_proposal_info {
         ptr: *mut wire_cst_mls_pending_proposal_info,
+        len: i32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct wire_cst_list_prim_u_16_loose {
+        ptr: *mut u16,
         len: i32,
     }
     #[repr(C)]
@@ -12816,6 +12906,13 @@ mod web {
     }
 
     #[wasm_bindgen]
+    pub fn wire__crate__api__types__external_senders_extension(
+        senders: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__external_senders_extension_impl(senders)
+    }
+
+    #[wasm_bindgen]
     pub fn wire__crate__api__init__init_openmls(
         _library_path: String,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
@@ -12868,6 +12965,19 @@ mod web {
         message_bytes: Box<[u8]>,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
         wire__crate__api__engine__mls_message_extract_group_id_impl(message_bytes)
+    }
+
+    #[wasm_bindgen]
+    pub fn wire__crate__api__types__required_capabilities_extension(
+        extension_types: Box<[u16]>,
+        proposal_types: Box<[u16]>,
+        credential_types: Box<[u16]>,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__required_capabilities_extension_impl(
+            extension_types,
+            proposal_types,
+            credential_types,
+        )
     }
 
     #[wasm_bindgen]

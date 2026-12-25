@@ -306,4 +306,94 @@ void main() {
       decode(List.generate(random.nextInt(300), (_) => random.nextInt(256)));
     }
   });
+
+  group('requiredCapabilitiesExtension', () {
+    MlsExtension made({
+      List<int> extensions = const [],
+      List<int> proposals = const [],
+      List<int> credentials = const [],
+    }) => requiredCapabilitiesExtension(
+      extensionTypes: extensions,
+      proposalTypes: proposals,
+      credentialTypes: credentials,
+    );
+
+    test('puts each list in its place', () {
+      final all = made(
+        extensions: [_appType, _otherAppType],
+        proposals: [0xf001],
+        credentials: [1, 2],
+      );
+      expect(all.extensionType, _requiredCapabilitiesType);
+      expect(all.data, [
+        ...[4, 0xff, 0x01, 0xff, 0x02],
+        ...[2, 0xf0, 0x01],
+        ...[4, 0, 1, 0, 2],
+      ]);
+      expect(made().data, [0, 0, 0]);
+      expect(made(extensions: [_appType]).data, requiring([_appType]).data);
+    });
+
+    test('lets an extension of the application into a group, and holds those '
+        'who join to it', () async {
+      final group = await groupWith(const []);
+      await update(group, [
+        made(extensions: [_appType]),
+        extension(_appType, [7]),
+      ]);
+      await expectLater(join(group), _refused);
+      await join(group, types: [_appType]);
+      expect(await alice.groupMembers(groupIdBytes: group), hasLength(2));
+    });
+  });
+
+  group('externalSendersExtension', () {
+    MlsExternalSenderInfo sender(String name, {List<int>? key}) {
+      final id = TestIdentity.create(name);
+      return MlsExternalSenderInfo(
+        credential: MlsCredential.basic(
+          identity: id.credentialIdentity,
+        ).serialize(),
+        signatureKey: Uint8List.fromList(key ?? id.publicKey),
+      );
+    }
+
+    test('makes what decodeExternalSenders reads, in the same order', () async {
+      final senders = [sender('first'), sender('second')];
+      final made = externalSendersExtension(senders: senders);
+      expect(made.extensionType, _externalSendersType);
+      final group = await groupWith([made]);
+      final read = decodeExternalSenders(
+        data: (await extensionsOf(group)).single.data,
+      );
+      expect(read, hasLength(2));
+      for (final (i, expected) in senders.indexed) {
+        expect(read[i].signatureKey, expected.signatureKey);
+        expect(read[i].credential, expected.credential);
+      }
+      expect(externalSendersExtension(senders: const []).data, [0]);
+    });
+
+    test('refuses an entry nobody could use', () {
+      final good = sender('good');
+      final cut = good.credential.sublist(0, good.credential.length - 1);
+      for (final bad in [
+        sender('no key', key: const []),
+        for (final credential in [
+          Uint8List(0),
+          cut,
+          Uint8List.fromList([...good.credential, 0]),
+        ])
+          MlsExternalSenderInfo(
+            credential: credential,
+            signatureKey: good.signatureKey,
+          ),
+      ]) {
+        expect(
+          () => externalSendersExtension(senders: [good, bad]),
+          throwsA(isA<String>().having((e) => e, 'text', contains('sender 1'))),
+        );
+      }
+    });
+  });
 }

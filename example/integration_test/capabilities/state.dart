@@ -178,6 +178,12 @@ void stateCapabilities() {
           ).serialize(),
         ),
       );
+      // The library makes the same bytes from the entry itself.
+      final made = externalSendersExtension(
+        senders: decodeExternalSenders(data: externalSenders.data),
+      );
+      expect(made.extensionType, _externalSendersType);
+      expect(made.data, externalSenders.data);
       final commit = await alice.engine.flexibleCommit(
         groupIdBytes: group,
         signerBytes: alice.signer,
@@ -186,7 +192,7 @@ void stateCapabilities() {
           removeIndices: Uint32List(0),
           forceSelfUpdate: false,
           consumePendingProposals: false,
-          groupContextExtensions: [externalSenders],
+          groupContextExtensions: [made],
           createGroupInfo: false,
           useRatchetTreeExtension: false,
         ),
@@ -212,6 +218,49 @@ void stateCapabilities() {
         expect(read.extensionType, _externalSendersType, reason: party.name);
         expect(read.data, externalSenders.data, reason: party.name);
       }
+    });
+
+    capability('requiredCapabilitiesExtension asks for a type: a creator who '
+        'does not list it is refused, and one every client supports lets '
+        'anybody join', () async {
+      final alice = await Party.create('alice');
+      final bob = await Party.create('bob');
+      final group = await alice.createGroup();
+      final required = requiredCapabilitiesExtension(
+        extensionTypes: const [],
+        proposalTypes: const [0xf001],
+        credentialTypes: const [],
+      );
+      expect(required.extensionType, 0x0003);
+      expect(required.data, [0, 2, 0xf0, 0x01, 0]);
+      await expectLater(
+        alice.engine.createGroupWithBuilder(
+          config: alice.config,
+          signerBytes: alice.signer,
+          credentialIdentity: alice.identity,
+          signerPublicKey: alice.publicKey,
+          groupContextExtensions: [required],
+        ),
+        throwsA(isA<String>()),
+      );
+      // One that asks for what every client supports takes anybody in.
+      await alice.engine.updateGroupContextExtensions(
+        groupIdBytes: group,
+        signerBytes: alice.signer,
+        extensions: [
+          requiredCapabilitiesExtension(
+            extensionTypes: const [_externalSendersType],
+            proposalTypes: const [],
+            credentialTypes: const [],
+          ),
+        ],
+      );
+      final added = await alice.engine.addMembers(
+        groupIdBytes: group,
+        signerBytes: alice.signer,
+        keyPackagesBytes: [await bob.keyPackage()],
+      );
+      expect(await bob.join(added.welcome), group);
     });
 
     capability('what members export lets newcomers in: the ratchet tree a '

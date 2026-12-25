@@ -30,6 +30,45 @@ List<MlsExtension> decodeGroupContextExtensions({required List<int> data}) =>
 List<MlsExternalSenderInfo> decodeExternalSenders({required List<int> data}) =>
     RustLib.instance.api.crateApiTypesDecodeExternalSenders(data: data);
 
+/// Makes a `RequiredCapabilities` extension (type 0x0003) for the list that
+/// `createGroupWithBuilder` and `updateGroupContextExtensions` take: what
+/// every member of the group has to support, by the numbers the MLS registry
+/// or the application gives them. An empty list asks for nothing of its kind.
+///
+/// Extensions of the application's own need their types here. The extension and
+/// proposal types that RFC 9420 defines need not be named, since every client
+/// supports them.
+///
+/// Before it sets this in a group that has members already, the application has
+/// to make sure that the leaf of each of them lists everything named here. The
+/// `capabilities` a leaf is made with say what it lists.
+MlsExtension requiredCapabilitiesExtension({
+  required List<int> extensionTypes,
+  required List<int> proposalTypes,
+  required List<int> credentialTypes,
+}) => RustLib.instance.api.crateApiTypesRequiredCapabilitiesExtension(
+  extensionTypes: extensionTypes,
+  proposalTypes: proposalTypes,
+  credentialTypes: credentialTypes,
+);
+
+/// Makes an `ExternalSenders` extension (type 0x0005) for the list that
+/// `createGroupWithBuilder` and `updateGroupContextExtensions` take: who
+/// may send proposals to the group without being a member. The reverse of
+/// `decodeExternalSenders`.
+///
+/// A proposal names its sender by the position in this list, counted from zero
+/// (`MlsSenderInfo.index`).
+///
+/// Fails for an entry without a signature key and for a credential that cannot
+/// be read. Whether a key belongs to the name in its credential, only the
+/// application can tell.
+MlsExtension externalSendersExtension({
+  required List<MlsExternalSenderInfo> senders,
+}) => RustLib.instance.api.crateApiTypesExternalSendersExtension(
+  senders: senders,
+);
+
 /// Returns every ciphersuite this build can execute.
 ///
 /// Every entry is covered by a full group-lifecycle test. A leaf node does not
