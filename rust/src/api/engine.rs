@@ -241,6 +241,26 @@ fn key_package_capabilities(
     capabilities_to_native(capabilities, &uses).map(Some)
 }
 
+/// The capabilities of the leaf an external commit brings into the group of
+/// `group_info`, or `None` when the caller gave none: OpenMLS then lists what
+/// the leaf uses.
+fn external_joiner_capabilities(
+    capabilities: Option<&MlsCapabilities>,
+    group_info: &VerifiableGroupInfo,
+    credential: CredentialType,
+) -> Result<Option<Capabilities>, String> {
+    let Some(capabilities) = capabilities else {
+        return Ok(None);
+    };
+    let uses = LeafUses {
+        ciphersuite: group_info.ciphersuite(),
+        credential,
+        extensions: Vec::new(),
+        last_resort: false,
+    };
+    capabilities_to_native(capabilities, &uses).map(Some)
+}
+
 /// The parameters of an update of this member's leaf in `group`. `credential`
 /// is the type of the credential the update brings, `None` when it keeps the
 /// one the leaf has.
@@ -1627,6 +1647,14 @@ impl MlsEngine {
     /// group under the same ID, which anyone can create: replace only from a
     /// GroupInfo whose source the application trusts to speak for that group.
     ///
+    /// The leaf this client joins with lists what it uses itself. A group can
+    /// ask for more, and refuses a joiner whose leaf does not list it: every
+    /// credential type its members use, the types of the extensions in its
+    /// context, and what its RequiredCapabilities name. Pass those in
+    /// `leafNodeCapabilities`, where an empty list stands for what the leaf
+    /// uses. In turn, every member's leaf has to list the type of the joiner's
+    /// credential.
+    ///
     /// **The group is stored as joined in this call, before the delivery
     /// service has accepted the commit.** If it does not — another commit took
     /// the epoch — this engine holds a state the other members never reach.
@@ -1646,6 +1674,7 @@ impl MlsEngine {
         signer_public_key: Vec<u8>,
         credential_bytes: Option<Vec<u8>>,
         replace_stored_group: Option<bool>,
+        leaf_node_capabilities: Option<MlsCapabilities>,
     ) -> Result<ExternalJoinResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let credential_with_key = build_credential_with_key(
@@ -1658,6 +1687,11 @@ impl MlsEngine {
             MlsMessageBodyIn::GroupInfo(gi) => gi,
             _ => return Err("Not a GroupInfo message".to_string()),
         };
+        let capabilities = external_joiner_capabilities(
+            leaf_node_capabilities.as_ref(),
+            &verifiable_group_info,
+            credential_with_key.credential.credential_type(),
+        )?;
 
         let provider = self
             .load_for_external_join(&verifiable_group_info, replace_stored_group.unwrap_or(false))
@@ -1672,7 +1706,7 @@ impl MlsEngine {
             .transpose()?;
 
         let (mls_group, commit_out, group_info_opt) = MlsGroup::join_by_external_commit(
-            &provider, &signer, ratchet_tree, verifiable_group_info, &join_config, None, None, &[], credential_with_key,
+            &provider, &signer, ratchet_tree, verifiable_group_info, &join_config, capabilities, None, &[], credential_with_key,
         )
         .map_err(|e| format!("Failed to join group via external commit: {}", e))?;
 
@@ -1706,6 +1740,9 @@ impl MlsEngine {
     /// under the same ID: replace only from a GroupInfo whose source the
     /// application trusts to speak for that group.
     ///
+    /// `leafNodeCapabilities` works as there too: a group can ask for more than
+    /// a leaf lists by default.
+    ///
     /// As there, the group is stored as joined before the delivery service has
     /// accepted the commit: if it does not, join again from a GroupInfo of the
     /// group's current epoch with `replaceStoredGroup: true`.
@@ -1722,6 +1759,7 @@ impl MlsEngine {
         skip_lifetime_validation: bool,
         credential_bytes: Option<Vec<u8>>,
         replace_stored_group: Option<bool>,
+        leaf_node_capabilities: Option<MlsCapabilities>,
     ) -> Result<ExternalJoinResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let credential_with_key = build_credential_with_key(
@@ -1734,6 +1772,11 @@ impl MlsEngine {
             MlsMessageBodyIn::GroupInfo(gi) => gi,
             _ => return Err("Not a GroupInfo message".to_string()),
         };
+        let capabilities = external_joiner_capabilities(
+            leaf_node_capabilities.as_ref(),
+            &verifiable_group_info,
+            credential_with_key.credential.credential_type(),
+        )?;
 
         let provider = self
             .load_for_external_join(&verifiable_group_info, replace_stored_group.unwrap_or(false))
@@ -1753,9 +1796,14 @@ impl MlsEngine {
             ext_builder = ext_builder.skip_lifetime_validation();
         }
 
+        let mut leaf_node_parameters = LeafNodeParameters::builder();
+        if let Some(capabilities) = capabilities {
+            leaf_node_parameters = leaf_node_parameters.with_capabilities(capabilities);
+        }
         let commit_builder = ext_builder
             .build_group(&provider, verifiable_group_info, credential_with_key)
-            .map_err(|e| format!("Failed to build external commit group: {}", e))?;
+            .map_err(|e| format!("Failed to build external commit group: {}", e))?
+            .leaf_node_parameters(leaf_node_parameters.build());
         let commit_builder = commit_builder
             .load_psks(provider.storage())
             .map_err(|e| format!("Failed to load PSKs: {}", e))?;
@@ -4325,6 +4373,7 @@ mod group_scope_tests {
                         false,
                         None,
                         replace,
+                        None,
                     )
                     .await
             } else {
@@ -4338,6 +4387,7 @@ mod group_scope_tests {
                         self.public_key.clone(),
                         None,
                         replace,
+                        None,
                     )
                     .await
             }
@@ -5338,17 +5388,197 @@ mod leaf_capabilities_tests {
         assert_eq!(own_lists(&alice, &group), Lists { extensions: vec![APP_EXTENSION], ..least() });
     }
 
+    /// A credential of the other type, with bytes standing in for a chain.
+    fn x509(name: &str) -> Vec<u8> {
+        crate::api::credential::MlsCredential::x509(vec![name.as_bytes().to_vec()])
+            .and_then(|credential| credential.serialize())
+            .expect("X.509 credential")
+    }
+
+    /// `joiner` joins `host`'s group by an external commit, through the first
+    /// API or the second. Returns the commit.
+    fn join_externally(
+        v2: bool,
+        host: &Party,
+        group: &[u8],
+        joiner: &Party,
+        credential: Option<Vec<u8>>,
+        capabilities: Option<MlsCapabilities>,
+    ) -> Result<Vec<u8>, String> {
+        let config = MlsGroupConfig::default_config(SUITE);
+        let info =
+            block_on(host.engine.export_group_info(group.to_vec(), host.signer.clone()))?;
+        let tree = Some(block_on(host.engine.export_ratchet_tree(group.to_vec()))?);
+        let (signer, public_key) = (joiner.signer.clone(), joiner.public_key.clone());
+        let identity = joiner.name.as_bytes().to_vec();
+        let joined = if v2 {
+            block_on(joiner.engine.join_group_external_commit_v2(
+                config,
+                info,
+                tree,
+                signer,
+                identity,
+                public_key,
+                None,
+                false,
+                credential,
+                None,
+                capabilities,
+            ))
+        } else {
+            block_on(joiner.engine.join_group_external_commit(
+                config,
+                info,
+                tree,
+                signer,
+                identity,
+                public_key,
+                credential,
+                None,
+                capabilities,
+            ))
+        };
+        joined.map(|joined| joined.commit)
+    }
+
+    /// A joiner's leaf has to list what the group asks of every member. By
+    /// default it lists what it uses itself, so in a group that asks for more
+    /// the joiner has to say what else it supports.
+    #[test]
+    fn an_external_joiner_can_list_what_the_group_asks_for() {
+        let both = || MlsCapabilities { credentials: vec![1, 2], ..nothing_given() };
+        let required = || MlsCapabilities {
+            extensions: vec![APP_EXTENSION],
+            proposals: vec![APP_PROPOSAL],
+            ..nothing_given()
+        };
+        let asks_for_more = Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+            &[ExtensionType::Unknown(APP_EXTENSION)],
+            &[ProposalType::Custom(APP_PROPOSAL)],
+            &[],
+        ));
+
+        for v2 in [false, true] {
+            // Members with both types of credentials.
+            let alice = block_on(Party::new("alice"));
+            let bob = block_on(Party::new("bob"));
+            let mixed = create_group(&alice, None, None, Some(both())).expect("group");
+            let key_package = block_on(bob.engine.create_key_package_with_options(
+                SUITE,
+                bob.signer.clone(),
+                vec![],
+                bob.public_key.clone(),
+                KeyPackageOptions { capabilities: Some(both()), ..options() },
+                Some(x509("bob")),
+            ))
+            .expect("key package")
+            .key_package_bytes;
+            block_on(alice.engine.add_members(
+                mixed.clone(),
+                alice.signer.clone(),
+                vec![key_package],
+            ))
+            .expect("bob is added");
+            block_on(alice.engine.merge_pending_commit(mixed.clone())).expect("merge");
+            // And a group whose context names what its members need.
+            let extensions = Some(vec![
+                extension_to_mls(&asks_for_more).expect("RequiredCapabilities"),
+                extension(APP_EXTENSION),
+            ]);
+            let strict =
+                create_group(&alice, extensions, None, Some(required())).expect("group");
+            // Where everybody uses X.509, so does the joiner, and its empty list
+            // of credentials stands for that.
+            let chains = block_on(alice.engine.create_group_with_builder(
+                MlsGroupConfig::default_config(SUITE),
+                alice.signer.clone(),
+                vec![],
+                alice.public_key.clone(),
+                None,
+                None,
+                Some(vec![extension(APP_EXTENSION)]),
+                None,
+                Some(required()),
+                Some(x509("alice")),
+            ))
+            .expect("group")
+            .group_id;
+
+            // The group, what the joiner lists, its credential and that one's type.
+            type Case<'a> = (&'a [u8], &'a dyn Fn() -> MlsCapabilities, Option<Vec<u8>>, u16);
+            let cases: [Case; 4] = [
+                (&mixed, &both, None, 1),
+                (&mixed, &both, Some(x509("carol")), 2),
+                (&strict, &required, None, 1),
+                (&chains, &required, Some(x509("carol")), 2),
+            ];
+            for (group, listed, credential, own_type) in cases {
+                let carol = block_on(Party::new("carol"));
+                let join = |capabilities| {
+                    join_externally(v2, &alice, group, &carol, credential.clone(), capabilities)
+                };
+                // Refused before anything is stored, so each try is a first one.
+                join(None).expect_err("a leaf that lists only what it uses");
+                join(Some(nothing_given())).expect_err("empty lists stand for the same");
+                let elsewhere = MlsCapabilities { ciphersuites: vec![0x0003], ..listed() };
+                join(Some(elsewhere)).expect_err("a list without the group's own suite");
+
+                let commit = join(Some(listed())).expect("a leaf that lists what is asked");
+                block_on(alice.engine.process_message(group.to_vec(), commit))
+                    .expect("a member takes the commit");
+                let MlsCapabilities { extensions, proposals, credentials, .. } = listed();
+                let credentials =
+                    if credentials.is_empty() { vec![own_type] } else { credentials };
+                assert_eq!(
+                    own_lists(&carol, group),
+                    Lists { extensions, proposals, credentials, ..least() }
+                );
+            }
+
+            // The other way round it is up to the members: a joiner cannot bring
+            // a type that one of them does not list.
+            let basic = block_on(alice.create_group(None)).expect("group");
+            let dave = block_on(Party::new("dave"));
+            join_externally(v2, &alice, &basic, &dave, Some(x509("dave")), Some(both()))
+                .expect_err("alice's leaf lists Basic alone");
+            join_externally(v2, &alice, &basic, &dave, None, None).expect("a Basic one joins");
+        }
+    }
+
+    /// A member changes to a credential of another type once every leaf lists
+    /// it, its own included. Until then the call fails and the group stays.
+    #[test]
+    fn a_new_credential_type_has_to_be_listed_first() {
+        let alice = block_on(Party::new("alice"));
+        let next = block_on(Party::new("alice's next keys"));
+        let change = |group: &[u8]| {
+            block_on(alice.engine.self_update_with_new_signer(
+                group.to_vec(),
+                alice.signer.clone(),
+                next.signer.clone(),
+                vec![],
+                next.public_key.clone(),
+                Some(x509("alice")),
+            ))
+        };
+
+        let group = block_on(alice.create_group(None)).expect("group");
+        assert!(change(&group).is_err(), "nobody lists X.509");
+        assert_eq!(block_on(alice.engine.group_epoch(group.clone())), Ok(0));
+        block_on(alice.engine.self_update(group, alice.signer.clone())).expect("it goes on");
+
+        let both = MlsCapabilities { credentials: vec![1, 2], ..nothing_given() };
+        let group = create_group(&alice, None, None, Some(both)).expect("group");
+        change(&group).expect("listed from the start");
+        block_on(alice.engine.self_update(group, next.signer.clone())).expect("it goes on");
+    }
+
     /// The credential type counts too: a group of X.509 members works with no
     /// capabilities named anywhere.
     #[test]
     fn a_group_of_x509_members_needs_no_capabilities() {
         let alice = block_on(Party::new("alice"));
         let bob = block_on(Party::new("bob"));
-        let x509 = |name: &str| {
-            crate::api::credential::MlsCredential::x509(vec![name.as_bytes().to_vec()])
-                .and_then(|credential| credential.serialize())
-                .expect("X.509 credential")
-        };
 
         let group = block_on(alice.engine.create_group_with_builder(
             MlsGroupConfig::default_config(SUITE),

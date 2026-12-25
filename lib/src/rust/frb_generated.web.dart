@@ -2495,6 +2495,7 @@ class RustLibWire implements BaseWire {
     JSAny signer_public_key,
     JSAny? credential_bytes,
     bool? replace_stored_group,
+    JSAny? leaf_node_capabilities,
   ) =>
       wasmModule.wire__crate__api__engine__MlsEngine_join_group_external_commit(
         port_,
@@ -2507,6 +2508,7 @@ class RustLibWire implements BaseWire {
         signer_public_key,
         credential_bytes,
         replace_stored_group,
+        leaf_node_capabilities,
       );
 
   void wire__crate__api__engine__MlsEngine_join_group_external_commit_v2(
@@ -2522,6 +2524,7 @@ class RustLibWire implements BaseWire {
     bool skip_lifetime_validation,
     JSAny? credential_bytes,
     bool? replace_stored_group,
+    JSAny? leaf_node_capabilities,
   ) => wasmModule
       .wire__crate__api__engine__MlsEngine_join_group_external_commit_v2(
         port_,
@@ -2536,6 +2539,7 @@ class RustLibWire implements BaseWire {
         skip_lifetime_validation,
         credential_bytes,
         replace_stored_group,
+        leaf_node_capabilities,
       );
 
   void wire__crate__api__engine__MlsEngine_join_group_from_welcome(
@@ -3446,6 +3450,7 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     JSAny signer_public_key,
     JSAny? credential_bytes,
     bool? replace_stored_group,
+    JSAny? leaf_node_capabilities,
   );
 
   external void
@@ -3462,6 +3467,7 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     bool skip_lifetime_validation,
     JSAny? credential_bytes,
     bool? replace_stored_group,
+    JSAny? leaf_node_capabilities,
   );
 
   external void wire__crate__api__engine__MlsEngine_join_group_from_welcome(

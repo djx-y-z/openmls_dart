@@ -2580,6 +2580,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_impl(
     signer_public_key: impl CstDecode<Vec<u8>>,
     credential_bytes: impl CstDecode<Option<Vec<u8>>>,
     replace_stored_group: impl CstDecode<Option<bool>>,
+    leaf_node_capabilities: impl CstDecode<Option<crate::api::types::MlsCapabilities>>,
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
@@ -2597,6 +2598,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_impl(
             let api_signer_public_key = signer_public_key.cst_decode();
             let api_credential_bytes = credential_bytes.cst_decode();
             let api_replace_stored_group = replace_stored_group.cst_decode();
+            let api_leaf_node_capabilities = leaf_node_capabilities.cst_decode();
             move |context| async move {
                 transform_result_dco::<_, _, String>(
                     (move || async move {
@@ -2627,6 +2629,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_impl(
                             api_signer_public_key,
                             api_credential_bytes,
                             api_replace_stored_group,
+                            api_leaf_node_capabilities,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -2652,6 +2655,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_v2_impl(
     skip_lifetime_validation: impl CstDecode<bool>,
     credential_bytes: impl CstDecode<Option<Vec<u8>>>,
     replace_stored_group: impl CstDecode<Option<bool>>,
+    leaf_node_capabilities: impl CstDecode<Option<crate::api::types::MlsCapabilities>>,
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
@@ -2671,6 +2675,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_v2_impl(
             let api_skip_lifetime_validation = skip_lifetime_validation.cst_decode();
             let api_credential_bytes = credential_bytes.cst_decode();
             let api_replace_stored_group = replace_stored_group.cst_decode();
+            let api_leaf_node_capabilities = leaf_node_capabilities.cst_decode();
             move |context| async move {
                 transform_result_dco::<_, _, String>(
                     (move || async move {
@@ -2704,6 +2709,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_v2_impl(
                                 api_skip_lifetime_validation,
                                 api_credential_bytes,
                                 api_replace_stored_group,
+                                api_leaf_node_capabilities,
                             )
                             .await?;
                         std::result::Result::Ok(output_ok)
@@ -9127,6 +9133,7 @@ mod io {
         signer_public_key: *mut wire_cst_list_prim_u_8_loose,
         credential_bytes: *mut wire_cst_list_prim_u_8_strict,
         replace_stored_group: *mut bool,
+        leaf_node_capabilities: *mut wire_cst_mls_capabilities,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_external_commit_impl(
             port_,
@@ -9139,6 +9146,7 @@ mod io {
             signer_public_key,
             credential_bytes,
             replace_stored_group,
+            leaf_node_capabilities,
         )
     }
 
@@ -9156,6 +9164,7 @@ mod io {
         skip_lifetime_validation: bool,
         credential_bytes: *mut wire_cst_list_prim_u_8_strict,
         replace_stored_group: *mut bool,
+        leaf_node_capabilities: *mut wire_cst_mls_capabilities,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_external_commit_v2_impl(
             port_,
@@ -9170,6 +9179,7 @@ mod io {
             skip_lifetime_validation,
             credential_bytes,
             replace_stored_group,
+            leaf_node_capabilities,
         )
     }
 
@@ -12047,6 +12057,7 @@ mod web {
         signer_public_key: Box<[u8]>,
         credential_bytes: Option<Box<[u8]>>,
         replace_stored_group: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
+        leaf_node_capabilities: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_external_commit_impl(
             port_,
@@ -12059,6 +12070,7 @@ mod web {
             signer_public_key,
             credential_bytes,
             replace_stored_group,
+            leaf_node_capabilities,
         )
     }
 
@@ -12076,6 +12088,7 @@ mod web {
         skip_lifetime_validation: bool,
         credential_bytes: Option<Box<[u8]>>,
         replace_stored_group: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
+        leaf_node_capabilities: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_external_commit_v2_impl(
             port_,
@@ -12090,6 +12103,7 @@ mod web {
             skip_lifetime_validation,
             credential_bytes,
             replace_stored_group,
+            leaf_node_capabilities,
         )
     }
 

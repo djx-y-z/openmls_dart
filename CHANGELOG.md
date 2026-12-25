@@ -31,6 +31,11 @@
   AES-256-GCM, SHA-384 and ECDSA P-384, which RFC 9420 registers as 0x0007.
   `supportedCiphersuites()` returns it: fourteen suites, four of them
   registered with IANA.
+- **`leafNodeCapabilities` on `joinGroupExternalCommit` and
+  `joinGroupExternalCommitV2`** — what the leaf of the new member lists. Only
+  with it can a client join from outside a group that has both Basic and X.509
+  credentials, an extension of the application's own in its context, or a
+  RequiredCapabilities extension that asks for more than the leaf uses.
 - **`keyPackageRef`** — the reference `deleteKeyPackage` takes, made from the
   bytes of a key package. Applications had to compute it themselves.
 
@@ -202,9 +207,9 @@
   `createGroupWithBuilder` refused `leafNodeExtensions`. A group whose members
   use several credential types still needs them all in every member's
   `capabilities.credentials`. A client with an X.509 credential can now also
-  join by external commit, if all members use X.509. No client can join a group
-  with both types that way: these calls take no capabilities. In earlier
-  releases the call succeeded, and the members refused the commit.
+  join by external commit; if some members use Basic ones, it has to list both
+  types in `leafNodeCapabilities`. In earlier releases the call succeeded, and
+  the members refused the commit.
 - **`deleteGroup` deletes a group that no longer loads** — it loaded the group
   first, so one whose entries OpenMLS could not read stayed, and its ID could not
   be used again.

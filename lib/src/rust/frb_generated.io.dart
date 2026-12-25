@@ -3906,6 +3906,7 @@ class RustLibWire implements BaseWire {
     ffi.Pointer<wire_cst_list_prim_u_8_loose> signer_public_key,
     ffi.Pointer<wire_cst_list_prim_u_8_strict> credential_bytes,
     ffi.Pointer<ffi.Bool> replace_stored_group,
+    ffi.Pointer<wire_cst_mls_capabilities> leaf_node_capabilities,
   ) {
     return _wire__crate__api__engine__MlsEngine_join_group_external_commit(
       port_,
@@ -3918,6 +3919,7 @@ class RustLibWire implements BaseWire {
       signer_public_key,
       credential_bytes,
       replace_stored_group,
+      leaf_node_capabilities,
     );
   }
 
@@ -3935,6 +3937,7 @@ class RustLibWire implements BaseWire {
             ffi.Pointer<wire_cst_list_prim_u_8_loose>,
             ffi.Pointer<wire_cst_list_prim_u_8_strict>,
             ffi.Pointer<ffi.Bool>,
+            ffi.Pointer<wire_cst_mls_capabilities>,
           )
         >
       >(
@@ -3954,6 +3957,7 @@ class RustLibWire implements BaseWire {
               ffi.Pointer<wire_cst_list_prim_u_8_loose>,
               ffi.Pointer<wire_cst_list_prim_u_8_strict>,
               ffi.Pointer<ffi.Bool>,
+              ffi.Pointer<wire_cst_mls_capabilities>,
             )
           >();
 
@@ -3970,6 +3974,7 @@ class RustLibWire implements BaseWire {
     bool skip_lifetime_validation,
     ffi.Pointer<wire_cst_list_prim_u_8_strict> credential_bytes,
     ffi.Pointer<ffi.Bool> replace_stored_group,
+    ffi.Pointer<wire_cst_mls_capabilities> leaf_node_capabilities,
   ) {
     return _wire__crate__api__engine__MlsEngine_join_group_external_commit_v2(
       port_,
@@ -3984,6 +3989,7 @@ class RustLibWire implements BaseWire {
       skip_lifetime_validation,
       credential_bytes,
       replace_stored_group,
+      leaf_node_capabilities,
     );
   }
 
@@ -4003,6 +4009,7 @@ class RustLibWire implements BaseWire {
             ffi.Bool,
             ffi.Pointer<wire_cst_list_prim_u_8_strict>,
             ffi.Pointer<ffi.Bool>,
+            ffi.Pointer<wire_cst_mls_capabilities>,
           )
         >
       >(
@@ -4024,6 +4031,7 @@ class RustLibWire implements BaseWire {
               bool,
               ffi.Pointer<wire_cst_list_prim_u_8_strict>,
               ffi.Pointer<ffi.Bool>,
+              ffi.Pointer<wire_cst_mls_capabilities>,
             )
           >();
 

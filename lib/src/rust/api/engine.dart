@@ -8,7 +8,7 @@ import 'config.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `acquire_locks`, `apply_past_epoch_deletion`, `apply_past_epoch_policy`, `build_credential_with_key`, `commit_deletion`, `commit`, `db`, `extension_types`, `forget_group`, `hex`, `is_reinit`, `key_package_capabilities`, `leaf_node_info`, `load_for_external_join`, `load_for_group`, `load_for_welcome`, `load_global`, `load_group_to_commit`, `load_group_to_send`, `load_group`, `max_epochs_to_native`, `member_info`, `message_origin`, `native_to_past_epoch_policy`, `new_group_error`, `own_private_message_error`, `process_inspected`, `proposal_info`, `proposal_type_of`, `sender_info`, `serialize_proposal_ref`, `staged_commit_info`, `unix_seconds_to_system_time`, `update_leaf_parameters`, `welcome_error`, `with_cap`
+// These functions are ignored because they are not marked as `pub`: `acquire_locks`, `apply_past_epoch_deletion`, `apply_past_epoch_policy`, `build_credential_with_key`, `commit_deletion`, `commit`, `db`, `extension_types`, `external_joiner_capabilities`, `forget_group`, `hex`, `is_reinit`, `key_package_capabilities`, `leaf_node_info`, `load_for_external_join`, `load_for_group`, `load_for_welcome`, `load_global`, `load_group_to_commit`, `load_group_to_send`, `load_group`, `max_epochs_to_native`, `member_info`, `message_origin`, `native_to_past_epoch_policy`, `new_group_error`, `own_private_message_error`, `process_inspected`, `proposal_info`, `proposal_type_of`, `sender_info`, `serialize_proposal_ref`, `staged_commit_info`, `unix_seconds_to_system_time`, `update_leaf_parameters`, `welcome_error`, `with_cap`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OpLocks`, `OpSession`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `crypto`, `rand`, `storage`
 
@@ -597,6 +597,14 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// group under the same ID, which anyone can create: replace only from a
   /// GroupInfo whose source the application trusts to speak for that group.
   ///
+  /// The leaf this client joins with lists what it uses itself. A group can
+  /// ask for more, and refuses a joiner whose leaf does not list it: every
+  /// credential type its members use, the types of the extensions in its
+  /// context, and what its RequiredCapabilities name. Pass those in
+  /// `leafNodeCapabilities`, where an empty list stands for what the leaf
+  /// uses. In turn, every member's leaf has to list the type of the joiner's
+  /// credential.
+  ///
   /// **The group is stored as joined in this call, before the delivery
   /// service has accepted the commit.** If it does not — another commit took
   /// the epoch — this engine holds a state the other members never reach.
@@ -613,6 +621,7 @@ abstract class MlsEngine implements RustOpaqueInterface {
     required List<int> signerPublicKey,
     Uint8List? credentialBytes,
     bool? replaceStoredGroup,
+    MlsCapabilities? leafNodeCapabilities,
   });
 
   /// Joins the group a GroupInfo describes by an external commit, as
@@ -626,6 +635,9 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// engine cannot tell a later epoch of the stored group from another group
   /// under the same ID: replace only from a GroupInfo whose source the
   /// application trusts to speak for that group.
+  ///
+  /// `leafNodeCapabilities` works as there too: a group can ask for more than
+  /// a leaf lists by default.
   ///
   /// As there, the group is stored as joined before the delivery service has
   /// accepted the commit: if it does not, join again from a GroupInfo of the
@@ -641,6 +653,7 @@ abstract class MlsEngine implements RustOpaqueInterface {
     required bool skipLifetimeValidation,
     Uint8List? credentialBytes,
     bool? replaceStoredGroup,
+    MlsCapabilities? leafNodeCapabilities,
   });
 
   /// Joins the group a Welcome invites this client into.

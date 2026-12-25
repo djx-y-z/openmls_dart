@@ -393,6 +393,7 @@ abstract class RustLibApi extends BaseApi {
     required List<int> signerPublicKey,
     Uint8List? credentialBytes,
     bool? replaceStoredGroup,
+    MlsCapabilities? leafNodeCapabilities,
   });
 
   Future<ExternalJoinResult> crateApiEngineMlsEngineJoinGroupExternalCommitV2({
@@ -407,6 +408,7 @@ abstract class RustLibApi extends BaseApi {
     required bool skipLifetimeValidation,
     Uint8List? credentialBytes,
     bool? replaceStoredGroup,
+    MlsCapabilities? leafNodeCapabilities,
   });
 
   Future<JoinGroupResult> crateApiEngineMlsEngineJoinGroupFromWelcome({
@@ -2810,6 +2812,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required List<int> signerPublicKey,
     Uint8List? credentialBytes,
     bool? replaceStoredGroup,
+    MlsCapabilities? leafNodeCapabilities,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2826,6 +2829,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           var arg6 = cst_encode_list_prim_u_8_loose(signerPublicKey);
           var arg7 = cst_encode_opt_list_prim_u_8_strict(credentialBytes);
           var arg8 = cst_encode_opt_box_autoadd_bool(replaceStoredGroup);
+          var arg9 = cst_encode_opt_box_autoadd_mls_capabilities(
+            leafNodeCapabilities,
+          );
           return wire
               .wire__crate__api__engine__MlsEngine_join_group_external_commit(
                 port_,
@@ -2838,6 +2844,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
                 arg6,
                 arg7,
                 arg8,
+                arg9,
               );
         },
         codec: DcoCodec(
@@ -2855,6 +2862,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           signerPublicKey,
           credentialBytes,
           replaceStoredGroup,
+          leafNodeCapabilities,
         ],
         apiImpl: this,
       ),
@@ -2874,6 +2882,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "signerPublicKey",
           "credentialBytes",
           "replaceStoredGroup",
+          "leafNodeCapabilities",
         ],
       );
 
@@ -2890,6 +2899,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required bool skipLifetimeValidation,
     Uint8List? credentialBytes,
     bool? replaceStoredGroup,
+    MlsCapabilities? leafNodeCapabilities,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -2908,6 +2918,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           var arg8 = cst_encode_bool(skipLifetimeValidation);
           var arg9 = cst_encode_opt_list_prim_u_8_strict(credentialBytes);
           var arg10 = cst_encode_opt_box_autoadd_bool(replaceStoredGroup);
+          var arg11 = cst_encode_opt_box_autoadd_mls_capabilities(
+            leafNodeCapabilities,
+          );
           return wire
               .wire__crate__api__engine__MlsEngine_join_group_external_commit_v2(
                 port_,
@@ -2922,6 +2935,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
                 arg8,
                 arg9,
                 arg10,
+                arg11,
               );
         },
         codec: DcoCodec(
@@ -2941,6 +2955,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           skipLifetimeValidation,
           credentialBytes,
           replaceStoredGroup,
+          leafNodeCapabilities,
         ],
         apiImpl: this,
       ),
@@ -2963,6 +2978,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "skipLifetimeValidation",
           "credentialBytes",
           "replaceStoredGroup",
+          "leafNodeCapabilities",
         ],
       );
 
@@ -8540,6 +8556,14 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// group under the same ID, which anyone can create: replace only from a
   /// GroupInfo whose source the application trusts to speak for that group.
   ///
+  /// The leaf this client joins with lists what it uses itself. A group can
+  /// ask for more, and refuses a joiner whose leaf does not list it: every
+  /// credential type its members use, the types of the extensions in its
+  /// context, and what its RequiredCapabilities name. Pass those in
+  /// `leafNodeCapabilities`, where an empty list stands for what the leaf
+  /// uses. In turn, every member's leaf has to list the type of the joiner's
+  /// credential.
+  ///
   /// **The group is stored as joined in this call, before the delivery
   /// service has accepted the commit.** If it does not — another commit took
   /// the epoch — this engine holds a state the other members never reach.
@@ -8556,6 +8580,7 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
     required List<int> signerPublicKey,
     Uint8List? credentialBytes,
     bool? replaceStoredGroup,
+    MlsCapabilities? leafNodeCapabilities,
   }) => RustLib.instance.api.crateApiEngineMlsEngineJoinGroupExternalCommit(
     that: this,
     config: config,
@@ -8566,6 +8591,7 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
     signerPublicKey: signerPublicKey,
     credentialBytes: credentialBytes,
     replaceStoredGroup: replaceStoredGroup,
+    leafNodeCapabilities: leafNodeCapabilities,
   );
 
   /// Joins the group a GroupInfo describes by an external commit, as
@@ -8579,6 +8605,9 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// engine cannot tell a later epoch of the stored group from another group
   /// under the same ID: replace only from a GroupInfo whose source the
   /// application trusts to speak for that group.
+  ///
+  /// `leafNodeCapabilities` works as there too: a group can ask for more than
+  /// a leaf lists by default.
   ///
   /// As there, the group is stored as joined before the delivery service has
   /// accepted the commit: if it does not, join again from a GroupInfo of the
@@ -8594,6 +8623,7 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
     required bool skipLifetimeValidation,
     Uint8List? credentialBytes,
     bool? replaceStoredGroup,
+    MlsCapabilities? leafNodeCapabilities,
   }) => RustLib.instance.api.crateApiEngineMlsEngineJoinGroupExternalCommitV2(
     that: this,
     config: config,
@@ -8606,6 +8636,7 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
     skipLifetimeValidation: skipLifetimeValidation,
     credentialBytes: credentialBytes,
     replaceStoredGroup: replaceStoredGroup,
+    leafNodeCapabilities: leafNodeCapabilities,
   );
 
   /// Joins the group a Welcome invites this client into.
