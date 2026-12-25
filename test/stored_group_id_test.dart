@@ -75,7 +75,6 @@ void main() {
     await joiner.joinGroupFromWelcome(
       config: defaultConfig(),
       welcomeBytes: added.welcome,
-      signerBytes: joinerId.signerBytes,
     );
   }
 
@@ -117,7 +116,6 @@ void main() {
         alice.joinGroupFromWelcome(
           config: defaultConfig(),
           welcomeBytes: invitation.welcome,
-          signerBytes: aliceId.signerBytes,
         ),
         refusedAsStored,
       );
@@ -128,7 +126,6 @@ void main() {
       await alice.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: invitation.welcome,
-        signerBytes: aliceId.signerBytes,
       );
       expect(await alice.groupMembers(groupIdBytes: id), hasLength(2));
     });

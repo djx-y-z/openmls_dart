@@ -83,7 +83,6 @@ Future<void> runGroupsDemo() async {
   final joinResult = await bobClient.joinGroupFromWelcome(
     config: config,
     welcomeBytes: addResult.welcome,
-    signerBytes: bobSigner,
   );
   printStep(4, 'Bob joined via Welcome', [
     'Joined group: ${bytesToHex(joinResult.groupId, maxLength: 32)}',

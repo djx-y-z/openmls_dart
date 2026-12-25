@@ -421,7 +421,6 @@ abstract class RustLibApi extends BaseApi {
     required MlsGroupConfig config,
     required List<int> welcomeBytes,
     Uint8List? ratchetTreeBytes,
-    required List<int> signerBytes,
   });
 
   Future<JoinGroupResult>
@@ -430,7 +429,6 @@ abstract class RustLibApi extends BaseApi {
     required MlsGroupConfig config,
     required List<int> welcomeBytes,
     Uint8List? ratchetTreeBytes,
-    required List<int> signerBytes,
     required bool skipLifetimeValidation,
   });
 
@@ -3034,7 +3032,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required MlsGroupConfig config,
     required List<int> welcomeBytes,
     Uint8List? ratchetTreeBytes,
-    required List<int> signerBytes,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -3046,7 +3043,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           var arg1 = cst_encode_box_autoadd_mls_group_config(config);
           var arg2 = cst_encode_list_prim_u_8_loose(welcomeBytes);
           var arg3 = cst_encode_opt_list_prim_u_8_strict(ratchetTreeBytes);
-          var arg4 = cst_encode_list_prim_u_8_loose(signerBytes);
           return wire
               .wire__crate__api__engine__MlsEngine_join_group_from_welcome(
                 port_,
@@ -3054,7 +3050,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
                 arg1,
                 arg2,
                 arg3,
-                arg4,
               );
         },
         codec: DcoCodec(
@@ -3062,7 +3057,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: dco_decode_String,
         ),
         constMeta: kCrateApiEngineMlsEngineJoinGroupFromWelcomeConstMeta,
-        argValues: [that, config, welcomeBytes, ratchetTreeBytes, signerBytes],
+        argValues: [that, config, welcomeBytes, ratchetTreeBytes],
         apiImpl: this,
       ),
     );
@@ -3071,13 +3066,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiEngineMlsEngineJoinGroupFromWelcomeConstMeta =>
       const TaskConstMeta(
         debugName: "MlsEngine_join_group_from_welcome",
-        argNames: [
-          "that",
-          "config",
-          "welcomeBytes",
-          "ratchetTreeBytes",
-          "signerBytes",
-        ],
+        argNames: ["that", "config", "welcomeBytes", "ratchetTreeBytes"],
       );
 
   @override
@@ -3087,7 +3076,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required MlsGroupConfig config,
     required List<int> welcomeBytes,
     Uint8List? ratchetTreeBytes,
-    required List<int> signerBytes,
     required bool skipLifetimeValidation,
   }) {
     return handler.executeNormal(
@@ -3100,8 +3088,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           var arg1 = cst_encode_box_autoadd_mls_group_config(config);
           var arg2 = cst_encode_list_prim_u_8_loose(welcomeBytes);
           var arg3 = cst_encode_opt_list_prim_u_8_strict(ratchetTreeBytes);
-          var arg4 = cst_encode_list_prim_u_8_loose(signerBytes);
-          var arg5 = cst_encode_bool(skipLifetimeValidation);
+          var arg4 = cst_encode_bool(skipLifetimeValidation);
           return wire
               .wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options(
                 port_,
@@ -3110,7 +3097,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
                 arg2,
                 arg3,
                 arg4,
-                arg5,
               );
         },
         codec: DcoCodec(
@@ -3124,7 +3110,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           config,
           welcomeBytes,
           ratchetTreeBytes,
-          signerBytes,
           skipLifetimeValidation,
         ],
         apiImpl: this,
@@ -3141,7 +3126,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "config",
           "welcomeBytes",
           "ratchetTreeBytes",
-          "signerBytes",
           "skipLifetimeValidation",
         ],
       );
@@ -8781,19 +8765,17 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// into it, delete the old state with `deleteGroup` first.
   /// `inspectWelcome` reads the group ID without joining.
   ///
-  /// `signerBytes` has to read as a signer and is not used further: joining
-  /// signs nothing. Pass it again to every call that does.
+  /// Joining signs nothing, so this takes no signer. The calls that sign for
+  /// this member from now on take the one its key package was made with.
   Future<JoinGroupResult> joinGroupFromWelcome({
     required MlsGroupConfig config,
     required List<int> welcomeBytes,
     Uint8List? ratchetTreeBytes,
-    required List<int> signerBytes,
   }) => RustLib.instance.api.crateApiEngineMlsEngineJoinGroupFromWelcome(
     that: this,
     config: config,
     welcomeBytes: welcomeBytes,
     ratchetTreeBytes: ratchetTreeBytes,
-    signerBytes: signerBytes,
   );
 
   /// `joinGroupFromWelcome` with OpenMLS's join options.
@@ -8804,7 +8786,6 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
     required MlsGroupConfig config,
     required List<int> welcomeBytes,
     Uint8List? ratchetTreeBytes,
-    required List<int> signerBytes,
     required bool skipLifetimeValidation,
   }) => RustLib.instance.api
       .crateApiEngineMlsEngineJoinGroupFromWelcomeWithOptions(
@@ -8812,7 +8793,6 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
         config: config,
         welcomeBytes: welcomeBytes,
         ratchetTreeBytes: ratchetTreeBytes,
-        signerBytes: signerBytes,
         skipLifetimeValidation: skipLifetimeValidation,
       );
 

@@ -77,7 +77,6 @@ class _StateDemoTabState extends State<StateDemoTab> {
       await bobClient.joinGroupFromWelcome(
         config: cfg,
         welcomeBytes: addR.welcome,
-        signerBytes: bobSigner,
       );
       r.writeln('Setup: Alice + Bob');
       r.writeln();

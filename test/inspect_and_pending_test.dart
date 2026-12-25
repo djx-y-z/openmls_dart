@@ -87,11 +87,10 @@ void main() {
         await keyPackage(carol, carolId),
       ],
     );
-    for (final (engine, id) in [(bob, bobId), (carol, carolId)]) {
+    for (final engine in [bob, carol]) {
       await engine.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: added.welcome,
-        signerBytes: id.signerBytes,
       );
     }
   });

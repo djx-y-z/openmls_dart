@@ -1419,19 +1419,14 @@ impl MlsEngine {
     /// into it, delete the old state with `deleteGroup` first.
     /// `inspectWelcome` reads the group ID without joining.
     ///
-    /// `signerBytes` has to read as a signer and is not used further: joining
-    /// signs nothing. Pass it again to every call that does.
+    /// Joining signs nothing, so this takes no signer. The calls that sign for
+    /// this member from now on take the one its key package was made with.
     pub async fn join_group_from_welcome(
         &self,
         config: MlsGroupConfig,
         welcome_bytes: Vec<u8>,
         ratchet_tree_bytes: Option<Vec<u8>>,
-        signer_bytes: Vec<u8>,
     ) -> Result<JoinGroupResult, String> {
-        // A joiner signs nothing. This only reports a signer that does not read
-        // now, and not at the first message.
-        signer_from_bytes(signer_bytes)?;
-
         let welcome_msg = MlsMessageIn::tls_deserialize_exact_bytes(&welcome_bytes)
             .map_err(|e| format!("Failed to deserialize welcome: {}", e))?;
         let welcome = match welcome_msg.extract() {
@@ -1471,13 +1466,8 @@ impl MlsEngine {
         config: MlsGroupConfig,
         welcome_bytes: Vec<u8>,
         ratchet_tree_bytes: Option<Vec<u8>>,
-        signer_bytes: Vec<u8>,
         skip_lifetime_validation: bool,
     ) -> Result<JoinGroupResult, String> {
-        // A joiner signs nothing. This only reports a signer that does not read
-        // now, and not at the first message.
-        signer_from_bytes(signer_bytes)?;
-
         let welcome_msg = MlsMessageIn::tls_deserialize_exact_bytes(&welcome_bytes)
             .map_err(|e| format!("Failed to deserialize welcome: {}", e))?;
         let welcome = match welcome_msg.extract() {
@@ -4517,7 +4507,6 @@ mod group_scope_tests {
                     MlsGroupConfig::default_config(SUITE),
                     welcome.to_vec(),
                     None,
-                    self.signer.clone(),
                 )
                 .await
                 .map(|joined| joined.group_id)
@@ -4529,7 +4518,6 @@ mod group_scope_tests {
                     MlsGroupConfig::default_config(SUITE),
                     welcome.to_vec(),
                     None,
-                    self.signer.clone(),
                     false,
                 )
                 .await
@@ -6769,7 +6757,7 @@ mod external_psk_tests {
         let welcome = block_on(alice.invite(&group, &bob));
         let mut config = MlsGroupConfig::default_config(SUITE);
         config.number_of_resumption_psks = 1;
-        block_on(bob.engine.join_group_from_welcome(config, welcome, None, bob.signer.clone()))
+        block_on(bob.engine.join_group_from_welcome(config, welcome, None))
             .expect("bob joins, and keeps the key");
         let twice = propose_others(&bob, &group, |loaded| {
             let id = PreSharedKeyId::resumption(

@@ -131,6 +131,10 @@
   nonce has to be random and as long as the hash of the group's ciphersuite, so
   `pskNonce` is gone. **Action required:** call `storeExternalPsk` before it, and
   drop the argument.
+- **`joinGroupFromWelcome` and `joinGroupFromWelcomeWithOptions` no longer take
+  `signerBytes`** — joining signs nothing, and the two calls had no use for it.
+  **Action required:** drop the argument. Every call that signs still takes the
+  signer.
 - **`MlsCiphersuite` has a new value** — see *Added*. **Action required:** an
   exhaustive `switch` over it needs one more case.
 

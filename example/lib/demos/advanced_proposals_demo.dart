@@ -78,7 +78,6 @@ class _AdvancedProposalsDemoTabState extends State<AdvancedProposalsDemoTab> {
       await bobClient.joinGroupFromWelcome(
         config: cfg,
         welcomeBytes: addBob.welcome,
-        signerBytes: bobSigner,
       );
       r.writeln('Setup: Alice + Bob');
       r.writeln();

@@ -2777,7 +2777,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_impl(
     config: impl CstDecode<crate::api::config::MlsGroupConfig>,
     welcome_bytes: impl CstDecode<Vec<u8>>,
     ratchet_tree_bytes: impl CstDecode<Option<Vec<u8>>>,
-    signer_bytes: impl CstDecode<Vec<u8>>,
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
@@ -2790,7 +2789,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_impl(
             let api_config = config.cst_decode();
             let api_welcome_bytes = welcome_bytes.cst_decode();
             let api_ratchet_tree_bytes = ratchet_tree_bytes.cst_decode();
-            let api_signer_bytes = signer_bytes.cst_decode();
             move |context| async move {
                 transform_result_dco::<_, _, String>(
                     (move || async move {
@@ -2816,7 +2814,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_impl(
                             api_config,
                             api_welcome_bytes,
                             api_ratchet_tree_bytes,
-                            api_signer_bytes,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -2835,7 +2832,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options_impl
     config: impl CstDecode<crate::api::config::MlsGroupConfig>,
     welcome_bytes: impl CstDecode<Vec<u8>>,
     ratchet_tree_bytes: impl CstDecode<Option<Vec<u8>>>,
-    signer_bytes: impl CstDecode<Vec<u8>>,
     skip_lifetime_validation: impl CstDecode<bool>,
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
@@ -2849,7 +2845,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options_impl
             let api_config = config.cst_decode();
             let api_welcome_bytes = welcome_bytes.cst_decode();
             let api_ratchet_tree_bytes = ratchet_tree_bytes.cst_decode();
-            let api_signer_bytes = signer_bytes.cst_decode();
             let api_skip_lifetime_validation = skip_lifetime_validation.cst_decode();
             move |context| async move {
                 transform_result_dco::<_, _, String>(
@@ -2877,7 +2872,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options_impl
                                 api_config,
                                 api_welcome_bytes,
                                 api_ratchet_tree_bytes,
-                                api_signer_bytes,
                                 api_skip_lifetime_validation,
                             )
                             .await?;
@@ -9309,7 +9303,6 @@ mod io {
         config: *mut wire_cst_mls_group_config,
         welcome_bytes: *mut wire_cst_list_prim_u_8_loose,
         ratchet_tree_bytes: *mut wire_cst_list_prim_u_8_strict,
-        signer_bytes: *mut wire_cst_list_prim_u_8_loose,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_from_welcome_impl(
             port_,
@@ -9317,7 +9310,6 @@ mod io {
             config,
             welcome_bytes,
             ratchet_tree_bytes,
-            signer_bytes,
         )
     }
 
@@ -9328,7 +9320,6 @@ mod io {
         config: *mut wire_cst_mls_group_config,
         welcome_bytes: *mut wire_cst_list_prim_u_8_loose,
         ratchet_tree_bytes: *mut wire_cst_list_prim_u_8_strict,
-        signer_bytes: *mut wire_cst_list_prim_u_8_loose,
         skip_lifetime_validation: bool,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options_impl(
@@ -9337,7 +9328,6 @@ mod io {
             config,
             welcome_bytes,
             ratchet_tree_bytes,
-            signer_bytes,
             skip_lifetime_validation,
         )
     }
@@ -12254,7 +12244,6 @@ mod web {
         config: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
         welcome_bytes: Box<[u8]>,
         ratchet_tree_bytes: Option<Box<[u8]>>,
-        signer_bytes: Box<[u8]>,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_from_welcome_impl(
             port_,
@@ -12262,7 +12251,6 @@ mod web {
             config,
             welcome_bytes,
             ratchet_tree_bytes,
-            signer_bytes,
         )
     }
 
@@ -12273,7 +12261,6 @@ mod web {
         config: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
         welcome_bytes: Box<[u8]>,
         ratchet_tree_bytes: Option<Box<[u8]>>,
-        signer_bytes: Box<[u8]>,
         skip_lifetime_validation: bool,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options_impl(
@@ -12282,7 +12269,6 @@ mod web {
             config,
             welcome_bytes,
             ratchet_tree_bytes,
-            signer_bytes,
             skip_lifetime_validation,
         )
     }

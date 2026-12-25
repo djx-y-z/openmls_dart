@@ -112,7 +112,6 @@ void main() {
       final joined = await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: result.welcome!,
-        signerBytes: bobId.signerBytes,
       );
       expect(joined.groupId, groupIdBytes);
     });

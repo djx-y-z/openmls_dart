@@ -2560,14 +2560,12 @@ class RustLibWire implements BaseWire {
     JSAny config,
     JSAny welcome_bytes,
     JSAny? ratchet_tree_bytes,
-    JSAny signer_bytes,
   ) => wasmModule.wire__crate__api__engine__MlsEngine_join_group_from_welcome(
     port_,
     that,
     config,
     welcome_bytes,
     ratchet_tree_bytes,
-    signer_bytes,
   );
 
   void wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options(
@@ -2576,7 +2574,6 @@ class RustLibWire implements BaseWire {
     JSAny config,
     JSAny welcome_bytes,
     JSAny? ratchet_tree_bytes,
-    JSAny signer_bytes,
     bool skip_lifetime_validation,
   ) => wasmModule
       .wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options(
@@ -2585,7 +2582,6 @@ class RustLibWire implements BaseWire {
         config,
         welcome_bytes,
         ratchet_tree_bytes,
-        signer_bytes,
         skip_lifetime_validation,
       );
 
@@ -3504,7 +3500,6 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     JSAny config,
     JSAny welcome_bytes,
     JSAny? ratchet_tree_bytes,
-    JSAny signer_bytes,
   );
 
   external void
@@ -3514,7 +3509,6 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     JSAny config,
     JSAny welcome_bytes,
     JSAny? ratchet_tree_bytes,
-    JSAny signer_bytes,
     bool skip_lifetime_validation,
   );
 

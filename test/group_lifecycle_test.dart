@@ -168,7 +168,6 @@ void main() {
       await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
       );
       final fromGroup = await bob.exportSecret(
         groupIdBytes: groupResult.groupId,
@@ -231,7 +230,6 @@ void main() {
       final joined = await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
       );
       expect(joined.groupId, equals(groupResult.groupId));
       expect(
@@ -294,7 +292,6 @@ void main() {
       final joinResult = await bob.joinGroupFromWelcomeWithOptions(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
         skipLifetimeValidation: true,
       );
       expect(joinResult.groupId, equals(groupIdBytes));
@@ -419,7 +416,6 @@ void main() {
           await bob.joinGroupFromWelcome(
             config: defaultConfig(),
             welcomeBytes: addResult.welcome,
-            signerBytes: bobId.signerBytes,
           );
           final removeResult = await alice.removeMembers(
             groupIdBytes: groupIdBytes,
@@ -536,7 +532,6 @@ void main() {
       final joinResult = await bob.joinGroupFromWelcome(
         config: xwingConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobXId.signerBytes,
       );
       expect(joinResult.groupId, equals(groupIdBytes));
 
@@ -681,7 +676,6 @@ void main() {
       await bob.joinGroupFromWelcome(
         config: xwingConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobXId.signerBytes,
       );
 
       // Close and reopen Alice's engine from the same encrypted DB file.
@@ -800,7 +794,6 @@ void main() {
         await bob.joinGroupFromWelcome(
           config: config,
           welcomeBytes: addResult.welcome,
-          signerBytes: bobCs.signerBytes,
         );
         expect(
           await bob.groupMembers(groupIdBytes: groupIdBytes),

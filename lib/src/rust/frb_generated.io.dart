@@ -4077,7 +4077,6 @@ class RustLibWire implements BaseWire {
     ffi.Pointer<wire_cst_mls_group_config> config,
     ffi.Pointer<wire_cst_list_prim_u_8_loose> welcome_bytes,
     ffi.Pointer<wire_cst_list_prim_u_8_strict> ratchet_tree_bytes,
-    ffi.Pointer<wire_cst_list_prim_u_8_loose> signer_bytes,
   ) {
     return _wire__crate__api__engine__MlsEngine_join_group_from_welcome(
       port_,
@@ -4085,7 +4084,6 @@ class RustLibWire implements BaseWire {
       config,
       welcome_bytes,
       ratchet_tree_bytes,
-      signer_bytes,
     );
   }
 
@@ -4098,7 +4096,6 @@ class RustLibWire implements BaseWire {
             ffi.Pointer<wire_cst_mls_group_config>,
             ffi.Pointer<wire_cst_list_prim_u_8_loose>,
             ffi.Pointer<wire_cst_list_prim_u_8_strict>,
-            ffi.Pointer<wire_cst_list_prim_u_8_loose>,
           )
         >
       >(
@@ -4113,7 +4110,6 @@ class RustLibWire implements BaseWire {
               ffi.Pointer<wire_cst_mls_group_config>,
               ffi.Pointer<wire_cst_list_prim_u_8_loose>,
               ffi.Pointer<wire_cst_list_prim_u_8_strict>,
-              ffi.Pointer<wire_cst_list_prim_u_8_loose>,
             )
           >();
 
@@ -4123,7 +4119,6 @@ class RustLibWire implements BaseWire {
     ffi.Pointer<wire_cst_mls_group_config> config,
     ffi.Pointer<wire_cst_list_prim_u_8_loose> welcome_bytes,
     ffi.Pointer<wire_cst_list_prim_u_8_strict> ratchet_tree_bytes,
-    ffi.Pointer<wire_cst_list_prim_u_8_loose> signer_bytes,
     bool skip_lifetime_validation,
   ) {
     return _wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options(
@@ -4132,7 +4127,6 @@ class RustLibWire implements BaseWire {
       config,
       welcome_bytes,
       ratchet_tree_bytes,
-      signer_bytes,
       skip_lifetime_validation,
     );
   }
@@ -4146,7 +4140,6 @@ class RustLibWire implements BaseWire {
             ffi.Pointer<wire_cst_mls_group_config>,
             ffi.Pointer<wire_cst_list_prim_u_8_loose>,
             ffi.Pointer<wire_cst_list_prim_u_8_strict>,
-            ffi.Pointer<wire_cst_list_prim_u_8_loose>,
             ffi.Bool,
           )
         >
@@ -4162,7 +4155,6 @@ class RustLibWire implements BaseWire {
               ffi.Pointer<wire_cst_mls_group_config>,
               ffi.Pointer<wire_cst_list_prim_u_8_loose>,
               ffi.Pointer<wire_cst_list_prim_u_8_strict>,
-              ffi.Pointer<wire_cst_list_prim_u_8_loose>,
               bool,
             )
           >();

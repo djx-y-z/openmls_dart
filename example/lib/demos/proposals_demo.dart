@@ -89,7 +89,6 @@ class _ProposalsDemoTabState extends State<ProposalsDemoTab> {
       await bobClient.joinGroupFromWelcome(
         config: cfg,
         welcomeBytes: addBob.welcome,
-        signerBytes: bobSigner,
       );
 
       final charlieKeyPkg = await charlieClient.createKeyPackage(
@@ -110,7 +109,6 @@ class _ProposalsDemoTabState extends State<ProposalsDemoTab> {
       await charlieClient.joinGroupFromWelcome(
         config: cfg,
         welcomeBytes: addCharlie.welcome,
-        signerBytes: charlieSigner,
       );
       r.writeln('Setup: Alice + Bob + Charlie');
       r.writeln();

@@ -143,7 +143,6 @@ class _PostQuantumDemoTabState extends State<PostQuantumDemoTab> {
     final join = await bobClient.joinGroupFromWelcome(
       config: cfg,
       welcomeBytes: add.welcome,
-      signerBytes: bobSigner,
     );
     if (hex(join.groupId) != hex(gid)) {
       throw StateError('$label: joined group ID mismatch');

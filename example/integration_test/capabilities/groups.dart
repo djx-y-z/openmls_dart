@@ -183,7 +183,6 @@ void groupCapabilities() {
       final joined = await bob.engine.joinGroupFromWelcomeWithOptions(
         config: bob.config,
         welcomeBytes: added.welcome,
-        signerBytes: bob.signer,
         skipLifetimeValidation: true,
       );
       expect(joined.groupId, group);
@@ -545,7 +544,6 @@ void groupCapabilities() {
         alice.engine.joinGroupFromWelcomeWithOptions(
           config: alice.config,
           welcomeBytes: invitation.welcome,
-          signerBytes: alice.signer,
           skipLifetimeValidation: true,
         ),
         _storedIdRefused,

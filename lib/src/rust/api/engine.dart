@@ -706,13 +706,12 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// into it, delete the old state with `deleteGroup` first.
   /// `inspectWelcome` reads the group ID without joining.
   ///
-  /// `signerBytes` has to read as a signer and is not used further: joining
-  /// signs nothing. Pass it again to every call that does.
+  /// Joining signs nothing, so this takes no signer. The calls that sign for
+  /// this member from now on take the one its key package was made with.
   Future<JoinGroupResult> joinGroupFromWelcome({
     required MlsGroupConfig config,
     required List<int> welcomeBytes,
     Uint8List? ratchetTreeBytes,
-    required List<int> signerBytes,
   });
 
   /// `joinGroupFromWelcome` with OpenMLS's join options.
@@ -723,7 +722,6 @@ abstract class MlsEngine implements RustOpaqueInterface {
     required MlsGroupConfig config,
     required List<int> welcomeBytes,
     Uint8List? ratchetTreeBytes,
-    required List<int> signerBytes,
     required bool skipLifetimeValidation,
   });
 

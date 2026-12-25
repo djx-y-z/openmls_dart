@@ -92,7 +92,6 @@ class _GroupsDemoTabState extends State<GroupsDemoTab> {
       final join = await bobClient.joinGroupFromWelcome(
         config: cfg,
         welcomeBytes: add.welcome,
-        signerBytes: bobSigner,
       );
       r.writeln('4. Bob joined');
       r.writeln('   Match: ${hex(gid) == hex(join.groupId)}');

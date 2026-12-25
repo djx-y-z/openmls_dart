@@ -96,7 +96,6 @@ Future<void> _lifecycle(MlsCiphersuite cs, String label, int step) async {
   await bobClient.joinGroupFromWelcome(
     config: config,
     welcomeBytes: addResult.welcome,
-    signerBytes: bobSigner,
   );
 
   const messageText = 'Hello from a post-quantum group!';

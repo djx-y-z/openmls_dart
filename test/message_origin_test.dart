@@ -77,7 +77,6 @@ void main() {
     await engine.joinGroupFromWelcome(
       config: config,
       welcomeBytes: added.welcome,
-      signerBytes: id.signerBytes,
     );
     return added.commit;
   }

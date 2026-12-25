@@ -96,7 +96,6 @@ Future<void> runAdvancedGroupsDemo() async {
   final joinResult = await bob.client.joinGroupFromWelcomeWithOptions(
     config: config,
     welcomeBytes: addBob.welcome,
-    signerBytes: bob.signer,
     skipLifetimeValidation: true,
   );
   printStep(3, 'joinGroupFromWelcomeWithOptions', [
@@ -318,7 +317,6 @@ Future<void> runAdvancedGroupsDemo() async {
   await ptBob.client.joinGroupFromWelcome(
     config: ptConfig,
     welcomeBytes: ptAdd.welcome,
-    signerBytes: ptBob.signer,
   );
   final selfRemove = await ptBob.client.leaveGroupViaSelfRemove(
     groupIdBytes: ptGroup.groupId,

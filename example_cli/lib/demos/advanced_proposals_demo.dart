@@ -67,7 +67,6 @@ Future<void> runAdvancedProposalsDemo() async {
   await bobClient.joinGroupFromWelcome(
     config: config,
     welcomeBytes: addBob.welcome,
-    signerBytes: bobSigner,
   );
 
   printStep(0, 'Setup complete: Alice + Bob in group');

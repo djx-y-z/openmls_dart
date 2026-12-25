@@ -76,7 +76,6 @@ Future<void> runProposalsDemo() async {
   await bobClient.joinGroupFromWelcome(
     config: config,
     welcomeBytes: addBob.welcome,
-    signerBytes: bobSigner,
   );
 
   // Add Charlie
@@ -99,7 +98,6 @@ Future<void> runProposalsDemo() async {
   await charlieClient.joinGroupFromWelcome(
     config: config,
     welcomeBytes: addCharlie.welcome,
-    signerBytes: charlieSigner,
   );
 
   printStep(0, 'Setup complete: Alice + Bob + Charlie in group');

@@ -61,11 +61,7 @@ void main() {
       keyPackagesBytes: [bobKp.keyPackageBytes],
     );
     await host.mergePendingCommit(groupIdBytes: created.groupId);
-    await bob.joinGroupFromWelcome(
-      config: cfg,
-      welcomeBytes: added.welcome,
-      signerBytes: bobId.signerBytes,
-    );
+    await bob.joinGroupFromWelcome(config: cfg, welcomeBytes: added.welcome);
     return created.groupId;
   }
 
