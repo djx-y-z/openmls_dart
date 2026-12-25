@@ -21,7 +21,7 @@ use openmls::prelude::*;
 use openmls::prelude::tls_codec::{
     DeserializeBytes as TlsDeserializeBytes, Serialize as TlsSerialize,
 };
-use openmls::ciphersuite::hash_ref::ProposalRef;
+use openmls::ciphersuite::hash_ref::{make_key_package_ref, KeyPackageRef, ProposalRef};
 use openmls::messages::group_info::VerifiableGroupInfo;
 use openmls::schedule::PreSharedKeyId;
 use openmls_traits::OpenMlsProvider;
@@ -64,11 +64,41 @@ fn build_credential_with_key(
 }
 
 /// Load an MlsGroup from the provider's storage.
+///
+/// Refuses one that names itself by another ID than the one it is stored under.
+/// On the Web each stored value is authenticated and its place is not, so
+/// whoever can write to the database can put one group's entries in another's
+/// place, and the application would go on to send that group what it meant for
+/// this one.
 fn load_group<P: OpenMlsProvider>(group_id: &[u8], provider: &P) -> Result<MlsGroup, String> {
     let gid = GroupId::from_slice(group_id);
-    MlsGroup::load(provider.storage(), &gid)
+    let group = MlsGroup::load(provider.storage(), &gid)
         .map_err(|e| format!("Failed to load group: {}", e))?
-        .ok_or_else(|| "No group found in storage".to_string())
+        .ok_or_else(|| "No group found in storage".to_string())?;
+    if group.group_id() != &gid {
+        return Err(format!(
+            "The group stored under this ID is another one, with the ID {}",
+            hex(group.group_id().as_slice())
+        ));
+    }
+    Ok(group)
+}
+
+/// Takes everything stored for the group `group_id` out of `storage`, whether or
+/// not the group loads.
+///
+/// The private keys of its own update proposals are global entries, and only its
+/// leaf nodes lead to them. If those do not read, the keys stay, as they would
+/// with OpenMLS.
+fn forget_group(storage: &SnapshotStorageProvider, group_id: &GroupId) -> Result<(), String> {
+    let own_leaves: Vec<LeafNode> = storage.own_leaf_nodes(group_id).unwrap_or_default();
+    for leaf in &own_leaves {
+        storage
+            .delete_encryption_key_pair(leaf.encryption_key())
+            .map_err(|e| format!("Failed to delete a key of the group's: {e}"))?;
+    }
+    storage.forget_group(group_id.as_slice());
+    Ok(())
 }
 
 /// [`load_group`] for a call that makes something for the other members: a
@@ -1014,19 +1044,8 @@ impl MlsEngine {
                 hex(group_id.as_slice())
             ));
         }
-        // The private keys of the stored group's own update proposals are
-        // global entries, and only its leaf nodes lead to them. OpenMLS looks
-        // those up to delete the keys when it replaces a group, and would find
-        // none. If they do not load, the keys stay, as they would with OpenMLS.
-        let own_leaves: Vec<LeafNode> =
-            session.storage().own_leaf_nodes(&group_id).unwrap_or_default();
-        for leaf in &own_leaves {
-            session
-                .storage()
-                .delete_encryption_key_pair(leaf.encryption_key())
-                .map_err(|e| format!("Failed to delete a key of the replaced group: {e}"))?;
-        }
-        session.storage().forget_group(group_id.as_slice());
+        // OpenMLS deletes a group it replaces, and would find none to delete.
+        forget_group(session.storage(), &group_id)?;
         Ok(session)
     }
 
@@ -1041,6 +1060,18 @@ impl MlsEngine {
             return Ok(());
         }
         self.db()?.save_updates(updates, group_id).await
+    }
+
+    /// [`Self::commit`] for a call that takes one global entry out. Returns
+    /// whether the database held it.
+    async fn commit_deletion(&self, session: OpSession<'_>) -> Result<bool, String> {
+        let OpSession { locks: _locks, provider } = session;
+        let updates = provider.into_storage().into_updates();
+        if updates.deletes.is_empty() {
+            return Ok(false);
+        }
+        self.db()?.save_updates(updates, None).await?;
+        Ok(true)
     }
 
     // ═══════════════════════════════════════════════════════════
@@ -1183,10 +1214,6 @@ impl MlsEngine {
         };
         let create_config = config.to_create_config();
 
-        signer
-            .store(provider.storage())
-            .map_err(|e| format!("Failed to store signer: {}", e))?;
-
         let mls_group = if let Some(gid) = group_id {
             MlsGroup::new_with_group_id(
                 &provider,
@@ -1243,10 +1270,6 @@ impl MlsEngine {
             Some(gid) => self.load_for_group(gid).await?,
             None => self.load_global().await?,
         };
-
-        signer
-            .store(provider.storage())
-            .map_err(|e| format!("Failed to store signer: {}", e))?;
 
         let cs = super::types::ciphersuite_to_native(&config.ciphersuite);
         let wf = super::types::wire_format_to_native(&config.wire_format_policy);
@@ -1314,6 +1337,9 @@ impl MlsEngine {
     /// this client has left or been removed from: to accept a new invitation
     /// into it, delete the old state with `deleteGroup` first.
     /// `inspectWelcome` reads the group ID without joining.
+    ///
+    /// `signerBytes` has to read as a signer and is not used further: joining
+    /// signs nothing. Pass it again to every call that does.
     pub async fn join_group_from_welcome(
         &self,
         config: MlsGroupConfig,
@@ -1321,7 +1347,9 @@ impl MlsEngine {
         ratchet_tree_bytes: Option<Vec<u8>>,
         signer_bytes: Vec<u8>,
     ) -> Result<JoinGroupResult, String> {
-        let signer = signer_from_bytes(signer_bytes)?;
+        // A joiner signs nothing. This only reports a signer that does not read
+        // now, and not at the first message.
+        signer_from_bytes(signer_bytes)?;
 
         let welcome_msg = MlsMessageIn::tls_deserialize_exact_bytes(&welcome_bytes)
             .map_err(|e| format!("Failed to deserialize welcome: {}", e))?;
@@ -1339,10 +1367,6 @@ impl MlsEngine {
             .transpose()?;
 
         let provider = self.load_for_welcome(&join_config, &welcome).await?;
-
-        signer
-            .store(provider.storage())
-            .map_err(|e| format!("Failed to store signer: {}", e))?;
 
         let staged = StagedWelcome::new_from_welcome(&provider, &join_config, welcome, ratchet_tree)
             .map_err(|e| welcome_error("Failed to process welcome", e))?;
@@ -1369,7 +1393,9 @@ impl MlsEngine {
         signer_bytes: Vec<u8>,
         skip_lifetime_validation: bool,
     ) -> Result<JoinGroupResult, String> {
-        let signer = signer_from_bytes(signer_bytes)?;
+        // A joiner signs nothing. This only reports a signer that does not read
+        // now, and not at the first message.
+        signer_from_bytes(signer_bytes)?;
 
         let welcome_msg = MlsMessageIn::tls_deserialize_exact_bytes(&welcome_bytes)
             .map_err(|e| format!("Failed to deserialize welcome: {}", e))?;
@@ -1380,10 +1406,6 @@ impl MlsEngine {
 
         let join_config = config.to_join_config();
         let provider = self.load_for_welcome(&join_config, &welcome).await?;
-
-        signer
-            .store(provider.storage())
-            .map_err(|e| format!("Failed to store signer: {}", e))?;
 
         let mut join_builder = StagedWelcome::build_from_welcome(&provider, &join_config, welcome)
             .map_err(|e| format!("Failed to process welcome: {}", e))?;
@@ -1462,11 +1484,11 @@ impl MlsEngine {
     ///
     /// It sees the storage the real join opens the Welcome in: the global
     /// scope, where pre-shared keys live (they are stored ungrouped, like key
-    /// packages and signature keys). So a Welcome that carries PSKs resolves
-    /// them here or fails here for the same reason it would there — this
-    /// function is never the narrower of the two. The join loads one thing
-    /// more, the stored group of the Welcome's ID, and refuses a Welcome whose
-    /// ID is already stored; this function does not check that.
+    /// packages). So a Welcome that carries PSKs resolves them here or fails
+    /// here for the same reason it would there — this function is never the
+    /// narrower of the two. The join loads one thing more, the stored group of
+    /// the Welcome's ID, and refuses a Welcome whose ID is already stored; this
+    /// function does not check that.
     pub async fn export_welcome_secret(
         &self,
         config: MlsGroupConfig,
@@ -1640,9 +1662,6 @@ impl MlsEngine {
         let provider = self
             .load_for_external_join(&verifiable_group_info, replace_stored_group.unwrap_or(false))
             .await?;
-        signer
-            .store(provider.storage())
-            .map_err(|e| format!("Failed to store signer: {}", e))?;
         let join_config = config.to_join_config();
 
         let ratchet_tree: Option<RatchetTreeIn> = ratchet_tree_bytes
@@ -1719,9 +1738,6 @@ impl MlsEngine {
         let provider = self
             .load_for_external_join(&verifiable_group_info, replace_stored_group.unwrap_or(false))
             .await?;
-        signer
-            .store(provider.storage())
-            .map_err(|e| format!("Failed to store signer: {}", e))?;
         let join_config = config.to_join_config();
 
         let mut ext_builder = MlsGroup::external_commit_builder().with_config(join_config);
@@ -2238,8 +2254,6 @@ impl MlsEngine {
         let provider = self.load_for_group(&group_id_bytes).await?;
         let mut group = load_group_to_commit(&group_id_bytes, &provider)?;
 
-        new_signer.store(provider.storage()).map_err(|e| format!("Failed to store new signer: {}", e))?;
-
         let credential_with_key = build_credential_with_key(
             &new_credential_identity, &new_signer_public_key, new_credential_bytes.as_deref(),
         )?;
@@ -2498,8 +2512,6 @@ impl MlsEngine {
         let new_signer = signer_from_bytes(new_signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
         let mut group = load_group_to_send(&group_id_bytes, &provider)?;
-
-        new_signer.store(provider.storage()).map_err(|e| format!("Failed to store new signer: {}", e))?;
 
         let credential_with_key = build_credential_with_key(
             &new_credential_identity, &new_signer_public_key, new_credential_bytes.as_deref(),
@@ -3187,16 +3199,21 @@ impl MlsEngine {
 
     /// Deletes everything this engine stores for the group. The other members do
     /// not learn of it, and to them this client is still one.
+    ///
+    /// The group does not have to load for this, so the ID of one that no longer
+    /// does becomes free again. Fails when nothing is stored under the ID.
     pub async fn delete_group(
         &self,
         group_id_bytes: Vec<u8>,
     ) -> Result<(), String> {
         let session = self.load_for_group(&group_id_bytes).await?;
-        let mut group = load_group(&group_id_bytes, &session)?;
-        group.delete(session.storage()).map_err(|e| format!("Failed to delete group: {}", e))?;
+        if !session.storage().holds_group(&group_id_bytes) {
+            return Err("No group found in storage".to_string());
+        }
+        forget_group(session.storage(), &GroupId::from_slice(&group_id_bytes))?;
 
-        // One transaction for the final state and the purge of whatever rows
-        // OpenMLS left behind, so a crash cannot half-delete the group.
+        // One transaction for these deletions and the purge of whatever else is
+        // filed under the group, so a crash cannot half-delete it.
         let OpSession { locks: _locks, provider } = session;
         let updates = provider.into_storage().into_updates();
         self.db()?
@@ -3204,23 +3221,26 @@ impl MlsEngine {
             .await
     }
 
-    /// Deletes a key package and its private keys. A Welcome made with it can no
-    /// longer be joined.
+    /// Deletes a key package and its private keys, and returns whether there was
+    /// one. A Welcome made with it can no longer be joined.
     ///
-    /// `keyPackageRefBytes` is the TLS-serialized KeyPackageRef (RFC 9420 §5.2),
-    /// a length byte and the hash. The package has no call that computes it. A
-    /// reference that matches no stored key package is not an error.
+    /// `keyPackageRefBytes` is the key package's reference, which `keyPackageRef`
+    /// makes. `false` means that this engine stores no key package under it, for
+    /// one because joining from a Welcome already deleted it: that uses up every
+    /// key package that is not a last-resort one.
     pub async fn delete_key_package(
         &self,
         key_package_ref_bytes: Vec<u8>,
-    ) -> Result<(), String> {
-        let provider = self.load_global().await?;
-        let hash_ref = openmls::ciphersuite::hash_ref::KeyPackageRef::tls_deserialize_exact_bytes(&key_package_ref_bytes)
+    ) -> Result<bool, String> {
+        let session = self.load_global().await?;
+        let hash_ref = KeyPackageRef::tls_deserialize_exact_bytes(&key_package_ref_bytes)
             .map_err(|e| format!("Failed to deserialize key package ref: {}", e))?;
-        provider.storage().delete_key_package(&hash_ref)
+        session
+            .storage()
+            .delete_key_package(&hash_ref)
             .map_err(|e| format!("Failed to delete key package: {}", e))?;
 
-        self.commit(provider, None).await
+        self.commit_deletion(session).await
     }
 
     // ═══════════════════════════════════════════════════════════
@@ -3602,6 +3622,28 @@ pub struct LifetimeVerdict {
     pub valid: bool,
     /// Why not, when `valid` is false. Null when it is true.
     pub reason: Option<String>,
+}
+
+/// The reference of a key package (RFC 9420 §5.2), as `deleteKeyPackage` takes
+/// it: a length byte and the hash.
+///
+/// The key package is not validated, so one that has expired gets its reference
+/// too.
+#[flutter_rust_bridge::frb(sync)]
+pub fn key_package_ref(key_package_bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    // Only read to be sure that this is a key package, and all of it.
+    KeyPackageIn::tls_deserialize_exact_bytes(&key_package_bytes)
+        .map_err(|e| format!("Failed to deserialize key package: {}", e))?;
+    // The hash is the one of its own ciphersuite. OpenMLS keeps that to itself
+    // until the key package is validated; on the wire it follows the two bytes
+    // of the protocol version.
+    let suite = Ciphersuite::tls_deserialize_bytes(&key_package_bytes[2..])
+        .map_err(|e| format!("Failed to read the key package's ciphersuite: {}", e))?
+        .0;
+    make_key_package_ref(&key_package_bytes, suite, &crate::hybrid_crypto::HybridCrypto::new())
+        .map_err(|e| format!("Failed to hash the key package: {}", e))?
+        .tls_serialize_detached()
+        .map_err(|e| format!("Failed to serialize key package ref: {}", e))
 }
 
 /// Reads the validity window out of a key package.
@@ -4064,6 +4106,10 @@ mod group_scope_tests {
         group_ids_lists_exactly_the_stored_groups => group_ids_lists_the_stored_groups;
         an_update_proposals_private_key_goes_when_the_proposal_does => update_keys_go_with_their_proposal;
         a_group_on_a_former_code_point_makes_nothing_for_others => group_on_a_former_code_point;
+        no_call_stores_the_signer_it_is_given => signers_are_not_stored;
+        a_group_that_does_not_load_can_be_deleted => a_broken_group_can_be_deleted;
+        a_group_in_the_place_of_another_is_refused => entries_under_another_group_id;
+        a_key_package_is_deleted_by_its_reference => key_package_references;
     }
 
     /// The Web build finds a group's rows by their keys alone; the host
@@ -4777,6 +4823,223 @@ mod group_scope_tests {
         }
     }
 
+    /// Deleting is the way out of a group whose state no longer reads, so it
+    /// must not need that state. The key of its pending update goes as well,
+    /// which only the group's own entries lead to.
+    async fn a_broken_group_can_be_deleted() {
+        let alice = Party::new("alice").await;
+        let bob = Party::new("bob").await;
+        let group: &[u8] = b"group";
+        let long: &[u8] = b"group-2";
+        alice.create_group(Some(group)).await.expect("alice's group");
+        bob.join(&alice.invite(group, &bob).await).await.expect("bob joins");
+        bob.create_group(Some(long)).await.expect("bob's own group");
+        bob.engine
+            .propose_self_update(group.to_vec(), bob.signer.clone(), None, None)
+            .await
+            .expect("bob proposes");
+        assert_eq!(update_key_rows(&bob).await, 1, "a pending update needs its key");
+
+        let context = group_key(b"GroupContext", group, b"");
+        store_rows(&bob, group, vec![(context, b"not a group context".to_vec())]).await;
+        assert!(bob.epoch(group).await.is_err(), "the group no longer loads");
+
+        bob.engine.delete_group(group.to_vec()).await.expect("it is deleted all the same");
+        assert!(
+            !all_keys(&bob)
+                .await
+                .iter()
+                .any(|key| crate::snapshot_storage::key_belongs_to_group(key, group)),
+            "a row of the deleted group was left"
+        );
+        assert_eq!(update_key_rows(&bob).await, 0, "the key of its update was left");
+        assert_eq!(bob.engine.group_ids().await, Ok(vec![long.to_vec()]));
+        assert_eq!(bob.epoch(long).await, Ok(0), "the other group");
+
+        // Nothing is left to delete, and the ID is free again.
+        let again = bob.engine.delete_group(group.to_vec()).await;
+        assert_eq!(again, Err("No group found in storage".to_string()));
+        bob.create_group(Some(group)).await.expect("the ID is free");
+    }
+
+    /// One group's entries under another's ID, as whoever can write to the
+    /// browser's database could leave them: each value is authenticated there,
+    /// and its place is not.
+    async fn entries_under_another_group_id() {
+        let alice = Party::new("alice").await;
+        let (one, two): (&[u8], &[u8]) = (b"one", b"two");
+        alice.create_group(Some(one)).await.expect("one");
+        alice.create_group(Some(two)).await.expect("two");
+        alice.invite(one, &Party::new("bob").await).await;
+        alice.engine.merge_pending_commit(one.to_vec()).await.expect("merge");
+
+        let as_json = |id: &[u8]| serde_json::to_vec(id).expect("bytes as JSON");
+        let (from, to) = (as_json(one), as_json(two));
+        let rows = alice.engine.db().expect("open").load_for_group(one).await.expect("rows");
+        let moved: Vec<(Vec<u8>, Vec<u8>)> = rows
+            .into_iter()
+            .filter(|(key, _)| crate::snapshot_storage::key_belongs_to_group(key, one))
+            .map(|(key, value)| {
+                let at = key.windows(from.len()).position(|part| part == from).expect("the ID");
+                ([&key[..at], &to, &key[at + from.len()..]].concat(), value)
+            })
+            .collect();
+        assert!(moved.len() > 5, "a group is more than a few rows");
+        store_rows(&alice, two, moved).await;
+
+        for error in [
+            alice.epoch(two).await.map(drop).expect_err("groupEpoch"),
+            alice
+                .engine
+                .create_message(two.to_vec(), alice.signer.clone(), b"for two".to_vec(), None)
+                .await
+                .map(drop)
+                .expect_err("createMessage"),
+        ] {
+            assert!(error.contains(&hex(one)), "refused, but not for that reason: {error}");
+        }
+        assert_eq!(alice.epoch(one).await, Ok(1), "the group itself");
+        alice.engine.delete_group(two.to_vec()).await.expect("it can be deleted");
+        assert_eq!(alice.engine.group_ids().await, Ok(vec![one.to_vec()]));
+        assert_eq!(alice.members(one).await, ["alice", "bob"], "the group itself");
+    }
+
+    /// `keyPackageRef` names the entry `deleteKeyPackage` deletes, for an
+    /// expired key package too, and what that returns says whether one was there.
+    async fn key_package_references() {
+        let alice = Party::new("alice").await;
+        let bob = Party::new("bob").await;
+        let stored = || async {
+            all_keys(&bob).await.iter().filter(|key| key.starts_with(b"KeyPackage")).count()
+        };
+        let options = KeyPackageOptions {
+            lifetime_seconds: Some(0),
+            last_resort: false,
+            capabilities: None,
+            leaf_node_extensions: None,
+            key_package_extensions: None,
+        };
+        let expired = bob
+            .engine
+            .create_key_package_with_options(
+                SUITE,
+                bob.signer.clone(),
+                b"bob".to_vec(),
+                bob.public_key.clone(),
+                options,
+                None,
+            )
+            .await
+            .expect("key package")
+            .key_package_bytes;
+        assert!(key_package_lifetime(expired.clone()).is_err(), "it has expired");
+        let kept = bob.key_package().await;
+        assert_eq!(stored().await, 2);
+
+        let reference = key_package_ref(expired.clone()).expect("reference");
+        assert_eq!(bob.engine.delete_key_package(reference.clone()).await, Ok(true));
+        assert_eq!(stored().await, 1);
+        assert_eq!(bob.engine.delete_key_package(reference).await, Ok(false), "already gone");
+        assert_eq!(stored().await, 1);
+
+        // The other one still joins, and that uses it up.
+        let group = alice.create_group(None).await.expect("alice's group");
+        let welcome = alice
+            .engine
+            .add_members(group, alice.signer.clone(), vec![kept.clone()])
+            .await
+            .expect("bob is added")
+            .welcome;
+        bob.join(&welcome).await.expect("bob joins");
+        let reference = key_package_ref(kept).expect("reference");
+        assert_eq!(bob.engine.delete_key_package(reference).await, Ok(false), "used");
+
+        // One cut short is a panic of tls_codec's in a debug build; the Dart
+        // tests, which run on a release build, have that case.
+        assert!(key_package_ref([&expired[..], b"\0"].concat()).is_err(), "something behind it");
+        assert!(key_package_ref(vec![]).is_err(), "empty");
+    }
+
+    /// Every call that creates or joins a group or changes the signer stored a
+    /// copy of it up to 2.6.1. Nothing read one, so nothing is stored now, and a
+    /// signer changed on the way signs all the same.
+    async fn signers_are_not_stored() {
+        let alice = Party::new("alice").await;
+        let bob = Party::new("bob").await;
+        let carol = Party::new("carol").await;
+        let dave = Party::new("dave").await;
+        let group: &[u8] = b"group";
+
+        alice.create_group(Some(group)).await.expect("createGroup");
+        carol.create_group_with_builder(b"other").await.expect("createGroupWithBuilder");
+        let welcome = alice.invite(group, &bob).await;
+        alice.engine.merge_pending_commit(group.to_vec()).await.expect("alice merges");
+        bob.join(&welcome).await.expect("joinGroupFromWelcome");
+        let welcome = alice.invite(group, &dave).await;
+        alice.engine.merge_pending_commit(group.to_vec()).await.expect("alice merges");
+        dave.join_with_options(&welcome).await.expect("joinGroupFromWelcomeWithOptions");
+
+        for v2 in [false, true] {
+            let info = alice.engine.export_group_info(group.to_vec(), alice.signer.clone()).await;
+            let tree = alice.engine.export_ratchet_tree(group.to_vec()).await.expect("tree");
+            let joined = carol
+                .join_externally(v2, &info.expect("group info"), &tree, Some(true))
+                .await
+                .expect("carol joins by an external commit");
+            alice
+                .engine
+                .process_message(group.to_vec(), joined.commit)
+                .await
+                .expect("alice takes the commit");
+        }
+
+        let changed = |name: &str| {
+            let keys = MlsSignatureKeyPair::generate(SUITE).expect("signature key pair");
+            let signer = serialize_signer(SUITE, keys.private_key(), keys.public_key())
+                .expect("serialized signer");
+            (signer, name.as_bytes().to_vec(), keys.public_key())
+        };
+        let (signer, identity, public_key) = changed("alice-2");
+        alice
+            .engine
+            .self_update_with_new_signer(
+                group.to_vec(),
+                alice.signer.clone(),
+                signer.clone(),
+                identity,
+                public_key,
+                None,
+            )
+            .await
+            .expect("selfUpdateWithNewSigner");
+        alice.engine.self_update(group.to_vec(), signer.clone()).await.expect("the new one signs");
+        let (next, identity, public_key) = changed("alice-3");
+        alice
+            .engine
+            .propose_self_update_with_new_signer(
+                group.to_vec(),
+                signer,
+                next,
+                identity,
+                public_key,
+                None,
+                None,
+                None,
+            )
+            .await
+            .expect("proposeSelfUpdateWithNewSigner");
+
+        for party in [&alice, &bob, &carol, &dave] {
+            let keys = all_keys(party).await;
+            assert!(!keys.is_empty(), "{} stored a group", party.name);
+            assert!(
+                !keys.iter().any(|key| key.starts_with(b"SignatureKeyPair")),
+                "a signer of {}'s is stored",
+                party.name
+            );
+        }
+    }
+
     /// A group from before openmls 0.10 renumbered its suite: no other member
     /// can take what this one makes in it, so every such call says so. Reading
     /// goes on, and so does deleting.
@@ -4867,8 +5130,7 @@ mod group_scope_tests {
         alice.create_group(Some(short)).await.expect("short ID");
         alice.create_group(Some(long)).await.expect("long ID");
         let other = alice.create_group(None).await.expect("random ID");
-        // Stored as well, and not groups: a key package and the signature
-        // key every call above stored.
+        // Stored as well, and not a group.
         alice.key_package().await;
 
         let mut stored = vec![short.to_vec(), long.to_vec(), other.clone()];

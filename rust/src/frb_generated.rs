@@ -42,7 +42,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueNom,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1609538643;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1064030350;
 
 // Section: executor
 
@@ -4458,6 +4458,24 @@ fn wire__crate__api__engine__key_package_lifetime_impl(
             let api_key_package_bytes = key_package_bytes.cst_decode();
             transform_result_dco::<_, _, String>((move || {
                 let output_ok = crate::api::engine::key_package_lifetime(api_key_package_bytes)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__engine__key_package_ref_impl(
+    key_package_bytes: impl CstDecode<Vec<u8>>,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::DcoCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "key_package_ref",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let api_key_package_bytes = key_package_bytes.cst_decode();
+            transform_result_dco::<_, _, String>((move || {
+                let output_ok = crate::api::engine::key_package_ref(api_key_package_bytes)?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -9694,6 +9712,13 @@ mod io {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__engine__key_package_ref(
+        key_package_bytes: *mut wire_cst_list_prim_u_8_loose,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__engine__key_package_ref_impl(key_package_bytes)
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_openmls_wire__crate__api__config__mls_group_config_default_config(
         ciphersuite: i32,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
@@ -12604,6 +12629,13 @@ mod web {
         key_package_bytes: Box<[u8]>,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
         wire__crate__api__engine__key_package_lifetime_impl(key_package_bytes)
+    }
+
+    #[wasm_bindgen]
+    pub fn wire__crate__api__engine__key_package_ref(
+        key_package_bytes: Box<[u8]>,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__engine__key_package_ref_impl(key_package_bytes)
     }
 
     #[wasm_bindgen]

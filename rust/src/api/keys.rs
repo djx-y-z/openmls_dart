@@ -76,13 +76,8 @@ impl MlsSignatureKeyPair {
     /// use `fromRaw()` with the original private key bytes.
     #[flutter_rust_bridge::frb(sync)]
     pub fn serialize(&self) -> Result<Vec<u8>, String> {
-        // SignatureKeyPair doesn't expose private key bytes directly.
-        // We serialize by storing public key + scheme, and the private key
-        // is stored/loaded through the provider storage mechanism.
-        // For standalone serialization, we use from_raw reconstruction approach:
-        // The caller must use from_raw() with the original private key to reconstruct.
-        //
-        // Alternative: serialize the public key and scheme so it can be identified.
+        // The private key is left out on purpose: `serialize_signer` is the call
+        // that writes it.
         serde_json::to_vec(&SerializableKeyPair {
             public: self.inner.public().to_vec(),
             scheme: self.inner.signature_scheme() as u16,

@@ -205,7 +205,8 @@ class KeyPackageOptions {
 /// leaf that leaves some of it out would be refused by every other member, so
 /// the call that would create it fails instead.
 class MlsCapabilities {
-  /// Supported protocol versions (1 = MLS 1.0). Empty: MLS 1.0.
+  /// Supported protocol versions (1 = MLS 1.0). Empty: MLS 1.0. A list that
+  /// leaves MLS 1.0 out gets it added, since there is no other version yet.
   final Uint16List versions;
 
   /// Supported ciphersuites, as raw MLS code points. Empty: the one
@@ -326,7 +327,9 @@ enum MlsCiphersuite {
   ///   side-channel-resistance verification).
   ///
   /// This is the only suite whose HPKE operations are delegated to the
-  /// libcrux provider; every other suite runs on RustCrypto.
+  /// libcrux provider; every other suite runs on RustCrypto. The SHAKE256
+  /// that derives the key pairs of a commit is libcrux's on every
+  /// post-quantum suite.
   mls256XwingChacha20Poly1305Sha256Ed25519,
 
   /// **Experimental** ML-KEM-1024 | AES-GCM 256 | SHA2-384 | ECDSA P-384

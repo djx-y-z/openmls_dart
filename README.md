@@ -201,7 +201,7 @@ of its own, replace them as well.
 | Messaging | Done | Encrypt/decrypt application messages with AAD |
 | Proposals | Done | Add, remove, self-update, custom, group context extensions. An external PSK can be proposed but not committed: no call stores one yet |
 | Commits | Done | Pending proposals, flexible commit, merge/clear |
-| Key Packages | Done | Create with options (lifetime, last-resort), read and check the validity window |
+| Key Packages | Done | Create with options (lifetime, last-resort), read and check the validity window, delete by reference |
 | Credentials | Done | Basic and X.509 credential types |
 | State Queries | Done | Members, epoch, extensions, ratchet tree, group info, PSK export |
 | Past Epoch Secrets | Done | Retention policy for past epochs' message secrets, and deletion on demand |
@@ -210,7 +210,7 @@ of its own, replace them as well.
 <details>
 <summary>Full API reference</summary>
 
-**Key Packages**: `createKeyPackage`, `createKeyPackageWithOptions`, `keyPackageLifetime`, `checkLifetimeAt`
+**Key Packages**: `createKeyPackage`, `createKeyPackageWithOptions`, `keyPackageLifetime`, `checkLifetimeAt`, `keyPackageRef`, `deleteKeyPackage`
 
 **Group Lifecycle**: `createGroup`, `createGroupWithBuilder`, `joinGroupFromWelcome`, `joinGroupFromWelcomeWithOptions`, `inspectWelcome`, `exportWelcomeSecret`, `welcomeGroupInfoExtensions`, `joinGroupExternalCommit`, `joinGroupExternalCommitV2`
 
@@ -226,7 +226,7 @@ of its own, replace them as well.
 
 **Past Epoch Secrets**: `pastEpochDeletionPolicy`, `setPastEpochDeletionPolicyMaxEpochs`, `setPastEpochDeletionPolicyKeepAll`, `deleteAllPastEpochSecrets`, `deletePastEpochSecretsOlderThan`, `deletePastEpochSecretsBefore`, `deletePastEpochSecretsWithoutTimestamps`
 
-**Engine & Storage**: `close`, `isClosed`, `schemaVersion`, `groupIds`, `deleteGroup`, `deleteKeyPackage`
+**Engine & Storage**: `close`, `isClosed`, `schemaVersion`, `groupIds`, `deleteGroup`
 
 </details>
 

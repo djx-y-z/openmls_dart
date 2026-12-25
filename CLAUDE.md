@@ -823,7 +823,7 @@ This project uses a **snapshot pattern** for MLS storage (vs Wire's 18+ entity t
 
 ### Native vs WASM loading
 
-- **Native (SQLCipher)**: Loads only target group's data + global data (key packages, signature keypairs). Other groups' data is NOT loaded.
+- **Native (SQLCipher)**: Loads only target group's data + global data (key packages, private keys of update proposals). Other groups' data is NOT loaded.
 - **WASM (IndexedDB)**: Loads ALL entries (IDB has no WHERE clause). Same user/key trust boundary — no security impact.
 
 ### Scalability

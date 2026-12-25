@@ -11,7 +11,7 @@
 //! CREATE TABLE db_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 //! ```
 
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Current database schema version.
 ///
@@ -41,12 +41,16 @@ const WASM_META_KEY: &[u8] = b"__openmls_schema_version__";
 #[cfg(target_arch = "wasm32")]
 const IDB_STRUCTURAL_VERSION: u32 = 1;
 
+/// Label of the signature keys that releases up to `openmls_frb` 2.6.1 stored.
+/// See `EncryptedDb::delete_stored_signers`.
+const SIGNATURE_KEY_LABEL: &[u8] = b"SignatureKeyPair";
+
 /// Labels for globally-scoped keys (not tied to a specific group).
 const GLOBAL_LABELS: &[&[u8]] = &[
     b"KeyPackage",
     b"Psk",
     b"EncryptionKeyPair",
-    b"SignatureKeyPair",
+    SIGNATURE_KEY_LABEL,
 ];
 
 /// Check if a storage key belongs to the global scope (not group-specific).
@@ -123,6 +127,30 @@ pub struct EncryptedDb {
 }
 
 // ═══════════════════════════════════════════════════════════════
+// BOTH PLATFORMS
+// ═══════════════════════════════════════════════════════════════
+
+impl EncryptedDb {
+    /// Deletes the signature keys that earlier releases stored.
+    ///
+    /// Up to `openmls_frb` 2.6.1 every call that created or joined a group, or
+    /// changed its signer, stored a copy of the signer it was given. No call
+    /// read one, and none deleted it.
+    ///
+    /// Run at every open, and not as a migration. That would raise the schema
+    /// version, after which no earlier release could open the database, and it
+    /// would run once: an earlier release that opens the database stores keys
+    /// again.
+    async fn delete_stored_signers(&self) -> Result<(), String> {
+        let deletes = self.keys_with_prefix(SIGNATURE_KEY_LABEL).await?;
+        if deletes.is_empty() {
+            return Ok(());
+        }
+        self.save_updates(StorageUpdates { upserts: Vec::new(), deletes }, None).await
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════
 // NATIVE IMPLEMENTATION (SQLCipher)
 // ═══════════════════════════════════════════════════════════════
 
@@ -132,9 +160,10 @@ impl EncryptedDb {
     ///
     /// - `db_path`: File path, or `":memory:"` for in-memory DB.
     /// - `encryption_key`: 32-byte AES-256 key for SQLCipher.
-    pub async fn open(db_path: String, mut encryption_key: Vec<u8>) -> Result<Self, String> {
+    pub async fn open(db_path: String, encryption_key: Vec<u8>) -> Result<Self, String> {
+        // Wiped on every way out of here.
+        let encryption_key = Zeroizing::new(encryption_key);
         if encryption_key.len() != 32 {
-            encryption_key.zeroize();
             return Err(format!(
                 "encryption_key must be 32 bytes, got {}",
                 encryption_key.len()
@@ -147,7 +176,6 @@ impl EncryptedDb {
         // single-writer lock file — two security properties quietly missing on
         // a database that otherwise looks like it has them. Refuse it instead.
         if db_path.starts_with("file:") {
-            encryption_key.zeroize();
             return Err("db_path must be a plain file path or \":memory:\", not a \
                         \"file:…\" URI: a URI-named database would get neither \
                         owner-only permissions nor the single-writer lock file."
@@ -158,7 +186,22 @@ impl EncryptedDb {
         // exists with the default world-readable mode.
         restrict_permissions(&db_path);
 
-        let conn = connect(&db_path).map_err(|e| format!("Failed to open database: {e}"))?;
+        let db = Self::open_connection(&db_path, &encryption_key)?;
+        if db.delete_stored_signers().await.is_ok() {
+            return Ok(db);
+        }
+        // Not a reason to refuse the database: the disk may be full, or a page
+        // damaged that no group needs. But SQLCipher refuses everything on a
+        // connection that has read a damaged page, so a new one takes over. The
+        // next open tries again to delete them.
+        drop(db);
+        Self::open_connection(&db_path, &encryption_key)
+    }
+
+    /// Connects to the database at `db_path`, sets the connection up, takes the
+    /// database for this engine alone, and migrates it.
+    fn open_connection(db_path: &str, encryption_key: &[u8]) -> Result<Self, String> {
+        let conn = connect(db_path).map_err(|e| format!("Failed to open database: {e}"))?;
 
         // Before the key, because this governs how SQLCipher allocates every
         // buffer that follows: with it on, SQLCipher wipes its own working
@@ -169,11 +212,10 @@ impl EncryptedDb {
             .map_err(|e| format!("Failed to enable cipher_memory_security: {e}"))?;
 
         // The key has to be set before anything reads or writes the file.
-        let pragma_key = raw_key_pragma(&encryption_key);
-        encryption_key.zeroize();
-        let keyed = conn.pragma_update(None, "key", pragma_key.as_str());
-        drop(pragma_key);
-        keyed.map_err(|e| format!("Failed to set encryption key: {e}"))?;
+        conn.execute_batch(&key_statement(encryption_key)).map_err(|e| {
+            // The code alone: rusqlite's error can quote the statement.
+            format!("Failed to set the encryption key: {:?}", e.sqlite_error_code())
+        })?;
 
         // First access to the file: proves the key decrypts it — and is where
         // an exclusive lock held by another connection first shows up.
@@ -188,7 +230,7 @@ impl EncryptedDb {
         // After the pragmas, so an opener that SQLite itself refuses reports
         // that without first waiting on the sidecar.
         #[cfg(unix)]
-        let single_writer_lock = acquire_single_writer_lock(&db_path)?;
+        let single_writer_lock = acquire_single_writer_lock(db_path)?;
 
         let db = Self {
             conn: std::sync::Mutex::new(conn),
@@ -520,28 +562,33 @@ fn connect(path: &str) -> rusqlite::Result<rusqlite::Connection> {
     rusqlite::Connection::open(path)
 }
 
-/// Build the SQLCipher `PRAGMA key` value for a raw 32-byte key.
+/// Build the statement that gives SQLCipher a raw 32-byte key.
 ///
 /// SQLCipher treats a passphrase of exactly `x'<64 hex digits>'` as the raw
 /// key and uses those bytes directly; anything else is a passphrase run
-/// through 256k PBKDF2-HMAC-SHA512 iterations. rusqlite passes this string as
-/// a SQL string literal, which SQLite unescapes back to these exact characters
-/// before SQLCipher inspects them.
+/// through 256k PBKDF2-HMAC-SHA512 iterations.
 ///
-/// The result is a plaintext copy of the key, hence `Zeroizing`. SQLite makes
-/// its own copy in the pragma's statement text; `cipher_memory_security` (set
-/// before the key in `open`) is what wipes that one when SQLite frees it.
+/// The result is a plaintext copy of the key, hence `Zeroizing`, and it is the
+/// whole statement because rusqlite's `pragma_update` would write one into a
+/// `String` of its own, which nothing wipes. SQLite makes its own copies too;
+/// `cipher_memory_security` (set before the key in `open`) is what wipes those
+/// when SQLite frees them.
 #[cfg(not(target_arch = "wasm32"))]
-fn raw_key_pragma(key: &[u8]) -> zeroize::Zeroizing<String> {
+fn key_statement(key: &[u8]) -> Zeroizing<String> {
     const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut pragma = zeroize::Zeroizing::new(String::with_capacity(key.len() * 2 + 3));
-    pragma.push_str("x'");
+    const START: &str = "PRAGMA key = \"x'";
+    const END: &str = "'\";";
+    // Room for all of it, because a `String` that grows moves, and leaves what
+    // it held behind.
+    let mut sql =
+        Zeroizing::new(String::with_capacity(START.len() + key.len() * 2 + END.len()));
+    sql.push_str(START);
     for byte in key {
-        pragma.push(HEX_DIGITS[(byte >> 4) as usize] as char);
-        pragma.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
+        sql.push(HEX_DIGITS[(byte >> 4) as usize] as char);
+        sql.push(HEX_DIGITS[(byte & 0x0f) as usize] as char);
     }
-    pragma.push('\'');
-    pragma
+    sql.push_str(END);
+    sql
 }
 
 /// Apply a pragma and read the value the connection actually ended up with.
@@ -733,9 +780,10 @@ impl EncryptedDb {
     ///   random name is generated to match SQLite's per-connection ephemeral behavior.
     /// - `encryption_key`: 32-byte AES-256-GCM key. Imported as a non-extractable
     ///   `CryptoKey` via `crypto.subtle`, then zeroized from WASM memory.
-    pub async fn open(db_path: String, mut encryption_key: Vec<u8>) -> Result<Self, String> {
+    pub async fn open(db_path: String, encryption_key: Vec<u8>) -> Result<Self, String> {
+        // Wiped on every way out of here.
+        let encryption_key = Zeroizing::new(encryption_key);
         if encryption_key.len() != 32 {
-            encryption_key.zeroize();
             return Err(format!(
                 "encryption_key must be 32 bytes, got {}",
                 encryption_key.len()
@@ -743,16 +791,9 @@ impl EncryptedDb {
         }
 
         // Import raw bytes as a non-extractable CryptoKey, then zeroize raw bytes.
-        let crypto_key = match wasm_import_key(&encryption_key).await {
-            Ok(k) => {
-                encryption_key.zeroize();
-                k
-            }
-            Err(e) => {
-                encryption_key.zeroize();
-                return Err(e);
-            }
-        };
+        let imported = wasm_import_key(&encryption_key).await;
+        drop(encryption_key);
+        let crypto_key = imported?;
 
         // Validate key works by encrypting/decrypting a test value.
         let test_ct = wasm_encrypt(&crypto_key, b"key_validation_test").await?;
@@ -777,6 +818,10 @@ impl EncryptedDb {
             key: WasmCryptoKey(crypto_key),
         };
         db.run_migrations().await?;
+        // Not a reason to refuse the database, as on the native side. No lock
+        // is needed: a tab that runs this release never touches these rows, and
+        // one that runs an earlier release writes them without reading them.
+        let _ = db.delete_stored_signers().await;
         Ok(db)
     }
 
@@ -1182,6 +1227,17 @@ impl EncryptedDb {
 
 // -- WASM encryption helpers (Web Crypto API) --
 
+/// Overwrite a buffer of the browser's that holds a secret in the clear. Left to
+/// the garbage collector, it stays readable for as long as that pleases.
+///
+/// What was handed to `crypto.subtle` can be wiped as soon as the call returns:
+/// each of its methods copies its input first, before the promise is there
+/// (<https://www.w3.org/TR/WebCryptoAPI/#SubtleCrypto-method-encrypt>, step 2).
+#[cfg(target_arch = "wasm32")]
+fn wipe(buffer: &js_sys::Uint8Array) {
+    buffer.fill(0, 0, buffer.length());
+}
+
 /// Import raw key bytes as a non-extractable AES-GCM CryptoKey.
 #[cfg(target_arch = "wasm32")]
 async fn wasm_import_key(raw: &[u8]) -> Result<web_sys::CryptoKey, String> {
@@ -1206,9 +1262,9 @@ async fn wasm_import_key(raw: &[u8]) -> Result<web_sys::CryptoKey, String> {
     usages.push(&"decrypt".into());
 
     let key_data = Uint8Array::from(raw);
-    let promise = subtle
-        .import_key_with_object("raw", &key_data.into(), &algorithm, false, &usages)
-        .map_err(|e| format!("importKey failed: {e:?}"))?;
+    let promise = subtle.import_key_with_object("raw", &key_data, &algorithm, false, &usages);
+    wipe(&key_data);
+    let promise = promise.map_err(|e| format!("importKey failed: {e:?}"))?;
     let result = JsFuture::from(promise)
         .await
         .map_err(|e| format!("importKey promise rejected: {e:?}"))?;
@@ -1238,9 +1294,9 @@ async fn wasm_encrypt(key: &web_sys::CryptoKey, plaintext: &[u8]) -> Result<Vec<
         .subtle();
 
     let data = Uint8Array::from(plaintext);
-    let promise = subtle
-        .encrypt_with_object_and_buffer_source(&params, key, &data)
-        .map_err(|e| format!("encrypt failed: {e:?}"))?;
+    let promise = subtle.encrypt_with_object_and_buffer_source(&params, key, &data);
+    wipe(&data);
+    let promise = promise.map_err(|e| format!("encrypt failed: {e:?}"))?;
     let result = JsFuture::from(promise)
         .await
         .map_err(|e| format!("encrypt promise rejected: {e:?}"))?;
@@ -1281,7 +1337,9 @@ async fn wasm_decrypt(key: &web_sys::CryptoKey, data: &[u8]) -> Result<Vec<u8>, 
         .map_err(|e| format!("decrypt failed: {e:?}"))?;
 
     let pt_array = Uint8Array::new(&result.unchecked_into::<js_sys::ArrayBuffer>());
-    Ok(pt_array.to_vec())
+    let plaintext = pt_array.to_vec();
+    wipe(&pt_array);
+    Ok(plaintext)
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -1367,13 +1425,22 @@ mod tests {
     }
 
     #[test]
-    fn raw_key_pragma_uses_sqlcipher_raw_key_form() {
-        let pragma = raw_key_pragma(&[0xab; 32]);
-        // Exactly "x'" + 64 hex digits + "'" (67 chars). Any other shape and
-        // SQLCipher treats the value as a passphrase to run through PBKDF2
-        // instead of using the caller's key directly.
-        assert_eq!(pragma.len(), 67);
-        assert_eq!(pragma.as_str(), format!("x'{}'", "ab".repeat(32)));
+    fn the_key_statement_uses_sqlcipher_raw_key_form() {
+        let sql = key_statement(&[0xab; 32]);
+        // Between the double quotes exactly "x'" + 64 hex digits + "'". Any
+        // other shape and SQLCipher treats the value as a passphrase to run
+        // through PBKDF2 instead of using the caller's key directly.
+        assert_eq!(sql.as_str(), format!("PRAGMA key = \"x'{}'\";", "ab".repeat(32)));
+        assert_eq!(sql.capacity(), sql.len(), "it never had to move");
+    }
+
+    #[test]
+    fn a_key_of_another_length_is_refused_with_its_length() {
+        let error = open_error(
+            block_on(EncryptedDb::open(":memory:".to_string(), vec![0x5a; 16])),
+            "a key of 16 bytes must not open a database",
+        );
+        assert_eq!(error, "encryption_key must be 32 bytes, got 16");
     }
 
     #[test]
@@ -1443,16 +1510,77 @@ mod tests {
         };
         block_on(db.save_updates(updates, Some(b"group-a"))).expect("save");
 
-        // Deleting the group writes its final state and purges its rows at once.
-        let final_state = StorageUpdates {
+        // The deletions and the purge of what else is filed under the group are
+        // one transaction.
+        let deletions = StorageUpdates {
             upserts: Vec::new(),
             deletes: vec![b"Tree/group-a".to_vec()],
         };
-        block_on(db.save_updates_and_purge_group(final_state, b"group-a")).expect("purge");
+        block_on(db.save_updates_and_purge_group(deletions, b"group-a")).expect("purge");
 
         let remaining = block_on(db.load_for_group(b"group-a")).expect("load");
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].0, b"KeyPackage/global");
+    }
+
+    #[test]
+    fn opening_deletes_the_signature_keys_earlier_releases_stored() {
+        let temp = TempDb::new("signers");
+        let others: [&[u8]; 4] =
+            [b"KeyPackage/kept", b"Psk/kept", b"SignatureKeyPais", b"SignatureKeyPai"];
+        let db = open_db(temp.as_str()).expect("open");
+        for key in [&b"SignatureKeyPair[1]"[..], b"SignatureKeyPair", b"SignatureKeyPair\xff\xff"]
+            .iter()
+            .chain(&others)
+        {
+            store(&db, key, b"value");
+        }
+        drop(db);
+
+        let db = open_db(temp.as_str()).expect("reopen");
+        let mut left: Vec<Vec<u8>> =
+            db.rows_with_group_column().into_iter().map(|(key, _)| key).collect();
+        left.sort();
+        assert_eq!(left, [others[0], others[1], others[3], others[2]]);
+    }
+
+    /// Reading a group needs no index of keys, and deleting the signature keys
+    /// does. So a page of that index that is damaged must not cost the groups
+    /// anything: SQLCipher refuses everything on a connection that has read a
+    /// damaged page.
+    #[test]
+    fn a_damaged_page_met_while_deleting_leaves_the_groups_readable() {
+        const PAGE: usize = 4096;
+        let temp = TempDb::new("damaged");
+        let db = open_db(temp.as_str()).expect("open");
+        store(&db, b"SignatureKeyPair[1]", b"value");
+        let group = StorageUpdates {
+            upserts: vec![(b"Tree/group".to_vec(), b"value".to_vec())],
+            deletes: Vec::new(),
+        };
+        block_on(db.save_updates(group, Some(b"group"))).expect("save");
+        let index: usize = db
+            .conn
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT rootpage FROM sqlite_master WHERE name = 'sqlite_autoindex_mls_storage_1'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .expect("the index of the keys")
+            .try_into()
+            .expect("a page number");
+        drop(db);
+        let mut file = std::fs::read(&temp.path).expect("read the database");
+        file[(index - 1) * PAGE + PAGE / 2] ^= 1;
+        std::fs::write(&temp.path, file).expect("damage the page");
+
+        let db = open_db(temp.as_str()).expect("the damage is no reason to refuse it");
+        let rows = block_on(db.load_for_group(b"group")).expect("the group reads");
+        assert_eq!(rows.len(), 2, "its own row, and the key that could not be deleted");
+        // The page is damaged indeed.
+        block_on(db.keys_with_prefix(b"SignatureKeyPair")).expect_err("the index does not read");
     }
 
     #[test]
@@ -1529,9 +1657,7 @@ mod tests {
         let conn = connect(path).expect("open connection");
         conn.execute_batch("PRAGMA cipher_memory_security = ON;")
             .expect("cipher_memory_security");
-        let pragma = raw_key_pragma(&[0x5a; 32]);
-        conn.pragma_update(None, "key", pragma.as_str())
-            .expect("set key");
+        conn.execute_batch(&key_statement(&[0x5a; 32])).expect("set key");
         conn
     }
 
@@ -1741,13 +1867,8 @@ mod tests {
         let donor = TempDb::new("wal_donor");
         let conn = connect(donor.as_str()).expect("open the donor");
         // SQLCipher's raw key with an explicit salt: "x'<key><salt>'".
-        let mut key = raw_key_pragma(&[0x5a; 32]);
-        key.pop();
-        for byte in &header[..16] {
-            key.push_str(&format!("{byte:02x}"));
-        }
-        key.push('\'');
-        conn.pragma_update(None, "key", key.as_str())
+        let salt: String = header[..16].iter().map(|byte| format!("{byte:02x}")).collect();
+        conn.execute_batch(&format!("PRAGMA key = \"x'{}{salt}'\";", "5a".repeat(32)))
             .expect("set the key and salt");
         conn.execute_batch(&format!(
             "PRAGMA cipher_page_size = {page_size};
@@ -1857,6 +1978,116 @@ mod web_tests {
             .await
             .expect("the migration lock must be released when open returns");
         assert!(after.is_held(), "this browser must expose navigator.locks");
+    }
+
+    #[wasm_bindgen_test]
+    async fn opening_deletes_the_signature_keys_earlier_releases_stored() {
+        let name = format!("openmls_frb_test_signers_{}", js_sys::Date::now() as u64);
+        let open = || EncryptedDb::open(name.clone(), vec![7u8; 32]);
+        let row = |key: &[u8]| (key.to_vec(), b"value".to_vec());
+
+        let db = open().await.expect("open");
+        let stored = StorageUpdates {
+            upserts: vec![row(b"SignatureKeyPair[1]"), row(b"KeyPackage/kept"), row(b"Psk/kept")],
+            deletes: Vec::new(),
+        };
+        db.save_updates(stored, None).await.expect("save");
+
+        // A browser that cannot delete them must not keep the database shut.
+        let end = roll_back_writes_to(&name);
+        let refused = open().await;
+        end.call0(&JsValue::NULL).expect("restore commit");
+        let keys = |db: EncryptedDb| async move {
+            let mut keys = db.keys_with_prefix(b"").await.expect("keys");
+            keys.sort();
+            keys
+        };
+        assert_eq!(keys(refused.expect("opens all the same")).await.len(), 3);
+
+        let left = keys(open().await.expect("reopen")).await;
+        assert_eq!(left, [b"KeyPackage/kept".to_vec(), b"Psk/kept".to_vec()]);
+    }
+
+    /// Has `crypto.subtle` note every buffer that holds something in the clear:
+    /// what it is given to import or to encrypt, and what it returns decrypted.
+    /// The object this returns counts the ones that held a value (`seen`), those
+    /// that still do (`left`), and ends it (`end`).
+    fn watch_the_clear() -> impl Fn(&str, &[u8]) -> f64 {
+        let watch = js_sys::Function::new_no_args(
+            "const subtle = SubtleCrypto.prototype, { importKey, encrypt, decrypt } = subtle;
+             const noted = [];
+             const note = (data) => {
+               const now = ArrayBuffer.isView(data)
+                 ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                 : new Uint8Array(data);
+               noted.push({ then: now.slice(), now });
+             };
+             subtle.importKey = function (format, data, ...rest) {
+               note(data);
+               return importKey.call(this, format, data, ...rest);
+             };
+             subtle.encrypt = function (algorithm, key, data) {
+               note(data);
+               return encrypt.call(this, algorithm, key, data);
+             };
+             subtle.decrypt = async function (...given) {
+               const data = await decrypt.apply(this, given);
+               note(data);
+               return data;
+             };
+             const holds = (data, value) => ` ${data} `.includes(` ${value} `);
+             const count = (which, value) => noted
+               .filter((one) => holds(one[which].join(' '), value.join(' '))).length;
+             return {
+               seen: (value) => count('then', value),
+               left: (value) => count('now', value),
+               end: () => { Object.assign(subtle, { importKey, encrypt, decrypt }); return 0; },
+             };",
+        )
+        .call0(&JsValue::NULL)
+        .expect("watch crypto.subtle");
+        move |what, value| {
+            js_sys::Reflect::get(&watch, &what.into())
+                .expect("a function of the watch's")
+                .unchecked_into::<js_sys::Function>()
+                .call1(&watch, &js_sys::Uint8Array::from(value))
+                .expect(what)
+                .as_f64()
+                .expect("a number")
+        }
+    }
+
+    /// The encryption key and every stored value pass through buffers of the
+    /// browser's. None of them keeps what it held.
+    #[wasm_bindgen_test]
+    async fn no_secret_is_left_in_the_browsers_buffers() {
+        // Like no other test's, because the tests share a page.
+        let key: Vec<u8> = (100..132).collect();
+        let secret = b"a secret that only this test stores";
+        let name = format!("openmls_frb_test_wipe_{}", js_sys::Date::now() as u64);
+
+        let watch = watch_the_clear();
+        let db = EncryptedDb::open(name, key.clone()).await.expect("open");
+        let stored = StorageUpdates {
+            upserts: vec![(b"KeyPackage/wipe".to_vec(), secret.to_vec())],
+            deletes: Vec::new(),
+        };
+        db.save_updates(stored, None).await.expect("save");
+        assert_eq!(db.load_global().await.expect("load")[0].1, secret);
+        watch("end", &[]);
+
+        for (what, value, times) in
+            [("the key", key.as_slice(), 1.0), ("the value", secret.as_slice(), 2.0)]
+        {
+            assert_eq!(watch("seen", value), times, "{what} went through the browser");
+            assert_eq!(watch("left", value), 0.0, "{what} is still in a buffer of its");
+        }
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_key_of_another_length_is_refused_with_its_length() {
+        let error = EncryptedDb::open("never_opened".to_string(), vec![7u8; 16]).await.err();
+        assert_eq!(error.as_deref(), Some("encryption_key must be 32 bytes, got 16"));
     }
 
     /// Has the browser roll back every write to the database `name`, the way it

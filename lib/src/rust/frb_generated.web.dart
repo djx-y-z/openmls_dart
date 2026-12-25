@@ -2993,6 +2993,10 @@ class RustLibWire implements BaseWire {
       );
 
   JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__engine__key_package_ref(JSAny key_package_bytes) =>
+      wasmModule.wire__crate__api__engine__key_package_ref(key_package_bytes);
+
+  JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__config__mls_group_config_default_config(int ciphersuite) =>
       wasmModule.wire__crate__api__config__mls_group_config_default_config(
         ciphersuite,
@@ -3724,6 +3728,9 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__engine__key_package_lifetime(JSAny key_package_bytes);
+
+  external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__engine__key_package_ref(JSAny key_package_bytes);
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__config__mls_group_config_default_config(int ciphersuite);

@@ -6,9 +6,9 @@
 
 - **openmls v0.10.0** — the fix for a possible timing leak in P-256 and P-384
   arithmetic; see *Security*.
-- **Secrets that outlived their use are deleted** — keys of update proposals,
-  past epochs, and what the journal file next to the database kept; see
-  *Security*.
+- **Secrets that outlived their use are deleted** — copies of signature keys,
+  keys of update proposals, past epochs, and what the journal file next to the
+  database kept; see *Security*.
 - **A call on the web fails when the browser could not save its result** — it
   used to report success; see *Fixed*.
 - **The post-quantum suites follow the current drafts** **(breaking)** — groups
@@ -31,6 +31,8 @@
   AES-256-GCM, SHA-384 and ECDSA P-384, which RFC 9420 registers as 0x0007.
   `supportedCiphersuites()` returns it: fourteen suites, four of them
   registered with IANA.
+- **`keyPackageRef`** — the reference `deleteKeyPackage` takes, made from the
+  bytes of a key package. Applications had to compute it themselves.
 
 #### Changed (Breaking)
 
@@ -107,6 +109,8 @@
 
 #### Changed
 
+- **`deleteKeyPackage` returns whether there was a key package to delete** — a
+  reference that matched none went unnoticed.
 - **Another member's commit that carries a ReInit closes the group** —
   `groupIsActive` returns false once it is applied, as RFC 9420 §11.2 requires.
   Earlier releases applied it and went on in a group the others had closed.
@@ -159,6 +163,19 @@
   the last epoch now go as well, not only with `deleteGroup`. Keys an earlier
   release left behind stay; `SECURITY.md` (known limitation 22) says what they
   can open.
+- **Signature keys are no longer copied into the database** — the calls that
+  create or join a group, or change its signer, stored the signer they were
+  given. Nothing read that copy, and no call deleted it. This release stores
+  none, and deletes the copies of earlier releases when it opens the database;
+  see known limitation 25 in `SECURITY.md`.
+- **A group put in the place of another is refused** — whoever can write to a web
+  application's IndexedDB can move its entries about, though not read them. With
+  the entries of one group in the place of another's, the application read and
+  answered the wrong one. Every call now checks the ID of the group it has
+  loaded. Section C of `SECURITY.md` says what stays possible.
+- **The engine wipes more of its copies of the database key and of what it
+  stores** — the key also when opening the database fails, and on the web the
+  buffers in which the key and every entry pass through the browser.
 - **Deleted secrets no longer stay in the journal file** — on native platforms
   SQLite keeps `<db_path>-journal` next to an open database, and it held the
   pages the last operations had changed as they were before, encrypted like the
@@ -188,9 +205,14 @@
   join by external commit, if all members use X.509. No client can join a group
   with both types that way: these calls take no capabilities. In earlier
   releases the call succeeded, and the members refused the commit.
+- **`deleteGroup` deletes a group that no longer loads** — it loaded the group
+  first, so one whose entries OpenMLS could not read stayed, and its ID could not
+  be used again.
 - **A commit cannot give its sender another member's signature key** —
   `selfUpdateWithNewSigner` refuses to make one, and `processMessage` to apply
   one. Both used to go through, and nobody could join the group from then on.
+- **The error for a database key of the wrong length says how long it was** — it
+  always said 0.
 - **Members that use GREASE extension types are accepted** — a peer on another
   MLS implementation may put them into its leaf or key package (RFC 9420 §13.5).
   A member that is still on 4.2.0 refuses the commit that adds such a peer, and

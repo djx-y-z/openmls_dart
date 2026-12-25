@@ -130,9 +130,9 @@ engine = await MlsEngine.create(dbPath: 'mls_data.db', encryptionKey: myKey);
 | `locking_mode = EXCLUSIVE` | single writer, see below |
 | file mode `0600` (Unix) | the file is created owner-only rather than with the process umask default (typically world-readable on desktops) |
 
-`fullfsync` is deliberately **off**. On Apple platforms it additionally flushes the drive's own write cache, which measured **16 ms per MLS operation** against 318 µs without it — paid on every message sent and received. `synchronous = FULL` still fsyncs each commit, so the residual exposure is a power cut with data in a volatile drive cache, costing at most the last operation.
+`fullfsync` is deliberately **off**. On Apple platforms it additionally flushes the drive's own write cache, which measured **16 ms per MLS operation** against about half a millisecond without it — paid on every message sent and received. `synchronous = FULL` still fsyncs each commit, so the residual exposure is a power cut with data in a volatile drive cache, costing at most the last operation.
 
-The wrapper zeroizes its own copies of stored values and of the hex-encoded key; the 32-byte key you pass in from Dart still lives in Dart's heap (see [Known Limitations](#known-limitations) #1).
+The wrapper zeroizes its own copies of stored values and of the hex-encoded key; the 32-byte key you pass in from Dart still lives in Dart's heap, and the buffer that carries it across is not wiped (see [Known Limitations](#known-limitations) #1 and #10).
 
 **One engine per database file.** The database is locked exclusively: a second `MlsEngine` on the same file — another instance, isolate, or process — is refused with *"Database is already open by another connection or process"* instead of silently overwriting the first one's group state. `close()` releases the lock, and a second opener waits out a 5-second timeout before failing, which covers a brief overlap while the previous engine tears down. Do not share one database file between an app and an extension or background process. (An app-group shared container is doubly unsuitable on iOS: the system terminates a suspended app that still holds a lock on a file there — exception code `0xdead10cc`.)
 
@@ -171,7 +171,7 @@ A tab is opened and closed by the person using the application rather than by th
 - **Sealing the key in hardware is not a fix.** Secure Enclave / StrongBox / TPM protect confidentiality; the same key still decrypts the stale copy.
 - MLS is not defenceless: every application message carries a fresh random `reuse_guard` (RFC 9420 §6.3.2), so a single rollback produces a rejected message rather than a repeated keystream. But the guard is 32 bits — across a large or repeated rollback the birthday bound (~2¹⁶ messages under one key) makes an actual collision, and with it keystream reuse, plausible.
 - **iOS provides no app-accessible monotonic counter**, so on iOS this cannot be fully closed today; it is an accepted limitation.
-- **On the web a single entry can be put back, not only the whole database.** Each entry is encrypted on its own and not bound to its name, so whoever can write to the site's IndexedDB can restore an older value of one entry, or put one entry's value in another's place, without the encryption key and without touching the rest.
+- **On the web a single entry can be put back, not only the whole database.** Each entry is encrypted on its own and not bound to its name, so whoever can write to the site's IndexedDB can restore an older value of one entry, or put one entry's value in another's place, without the encryption key and without touching the rest. After `openmls_frb` 2.6.1 (package 4.2.0) the engine refuses a group that names itself by another ID than the one it is stored under, so one group cannot be passed off as another whole. That binds nothing else.
 
 ### D: Initialization
 
@@ -327,10 +327,10 @@ These return `Uint8List` or `List<int>` due to FRB signature constraints. Caller
 
 ### Web Crypto API
 
-On WASM, the database encryption key is imported as a **non-extractable `CryptoKey`** via `crypto.subtle.importKey()`. The raw key bytes are zeroized from WASM memory immediately after import.
+On WASM, the database encryption key is imported as a **non-extractable `CryptoKey`** via `crypto.subtle.importKey()`. The engine zeroizes its copies of the raw key immediately after the import, the one it hands to the browser included. The buffer in which the key crossed from Dart is freed without that, so a copy can stay in WASM memory until something overwrites it (*Known Limitations*, #10).
 
 **What this protects against:**
-- Key extraction via `WebAssembly.Memory` inspection (key is not in WASM linear memory)
+- Key extraction via `WebAssembly.Memory` inspection, once that copy is overwritten (the `CryptoKey` is not in WASM linear memory)
 - Key extraction via JavaScript API (`crypto.subtle.exportKey()` fails for non-extractable keys)
 
 **What this does NOT protect against:**
@@ -365,7 +365,7 @@ Since `crypto.subtle` protects the key but not the plaintext at the API boundary
 
 4. **Concurrency:** Operations on one `MlsEngine` are serialized internally — each load → operate → save runs under an engine-wide async lock — and a second connection to the same database file is refused, so concurrent calls cannot lose each other's state. What the library cannot decide for you is *protocol* order: handing `processMessage` messages out of order still breaks the group's epoch sequence.
 
-5. **Storage atomicity:** Each operation's write-back is a single SQL transaction (native) or IDB transaction (WASM) — including `deleteGroup`, which writes the group's final state and purges its rows together — so a crash cannot apply half of one operation. Durability is `synchronous = FULL` without `fullfsync` (see Section C), so a power cut can still lose the last committed operation on Apple hardware. On the web the browser decides when a transaction reaches the disk, and by default may report it saved before that, so a power cut can lose the last operations there too. Database **migrations** are transactional — each runs in its own transaction with the version written atomically inside it, and a failed migration is fully rolled back.
+5. **Storage atomicity:** Each operation's write-back is a single SQL transaction (native) or IDB transaction (WASM) — including `deleteGroup`, which deletes the group's state and whatever else is filed under the group together — so a crash cannot apply half of one operation. Durability is `synchronous = FULL` without `fullfsync` (see Section C), so a power cut can still lose the last committed operation on Apple hardware. On the web the browser decides when a transaction reaches the disk, and by default may report it saved before that, so a power cut can lose the last operations there too. Database **migrations** are transactional — each runs in its own transaction with the version written atomically inside it, and a failed migration is fully rolled back.
 
     Every page of the native database carries an authentication code, so a page that a failing disk or someone with access to the file has changed is refused rather than read. Up to `openmls_frb` 2.6.1 (package 4.2.0) only the calls that need such a page fail. In later releases the first of them stops the engine: calls for every group fail from then on, until the engine is closed and created again, and only reads that SQLite still answers from memory succeed. An older copy of a page, put back in its place, carries a valid code and is read: against a rollback the code does not help (*Anti-rollback storage*, Section C).
 
@@ -386,7 +386,7 @@ Since `crypto.subtle` protects the key but not the plaintext at the API boundary
 
 9. **X.509 certificate chain validation:** The `MlsCredential.x509()` function does not validate certificate chains (expiration, signatures, revocation, trust anchors). The application layer must validate X.509 chains before use.
 
-10. **serde_json intermediate buffers:** During signer serialization/deserialization, `serde_json` creates temporary `Vec<u8>` buffers containing sensitive data. These are dropped without zeroization. This is a platform limitation — Rust's allocator does not guarantee memory is not copied, so zeroizing every intermediate buffer provides limited benefit.
+10. **Intermediate buffers:** During signer serialization/deserialization, `serde_json` creates temporary `Vec<u8>` buffers containing sensitive data. flutter_rust_bridge does the same for every call: all its arguments and its result cross between Dart and Rust in such a buffer, the database key, signer bytes and plaintext included. These are dropped without zeroization. This is a platform limitation — Rust's allocator does not guarantee memory is not copied, so zeroizing every intermediate buffer provides limited benefit.
 
 11. **Web Crypto plaintext visibility:** On WASM, while the encryption key is protected as a non-extractable `CryptoKey`, plaintext is briefly visible during `crypto.subtle.encrypt/decrypt` calls. An attacker with XSS could monkey-patch these methods. Mitigate with strict CSP headers (see [Web Deployment Recommendations](#web-deployment-recommendations)).
 
@@ -422,7 +422,7 @@ Since `crypto.subtle` protects the key but not the plaintext at the API boundary
 
 24. **Up to `openmls_frb` 2.6.1 (package 4.2.0), secrets an operation has deleted stay in the journal file.** Before SQLite changes a page of the database it copies the page to `<db_path>-journal`, and the exclusive lock of Section C makes it keep that file. So the pages the last operations changed are there as they were before: with the message keys a processed message used up, the private keys an update replaced, or a group that `deleteGroup` has deleted. They are encrypted like the database, so this matters where forward secrecy at rest does, to someone who gets the files and the key. They stay until `close()`; after a crash, until an engine is opened again, has written something and is closed. Later releases empty the file with every operation. If you cannot upgrade, call `close()` after a deletion that matters. The Web is not affected.
 
-25. **The signature keys you pass are copied into the database.** Creating or joining a group, `selfUpdateWithNewSigner` and `proposeSelfUpdateWithNewSigner` store the signer they are given. Nothing reads that copy, no call returns or deletes it, and it stays after `deleteGroup`. It is encrypted like the rest, so whoever opens the database with its key has those private keys too. Deleting the database is what removes them.
+25. **Up to `openmls_frb` 2.6.1 (package 4.2.0), the signature keys you pass are copied into the database.** Creating or joining a group, `selfUpdateWithNewSigner` and `proposeSelfUpdateWithNewSigner` store the signer they are given. Nothing reads that copy, no call returns or deletes it, and it stays after `deleteGroup`. It is encrypted like the rest, so whoever opens the database with its key has those private keys too. Later releases store none, and delete the copies when they open the database. If you cannot upgrade, only deleting the database removes them.
 
 ## Code Review Security Checklist
 

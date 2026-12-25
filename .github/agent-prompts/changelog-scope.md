@@ -61,11 +61,12 @@ prefer concrete names over categories: a model can check "does this change touch
   - **Messages**: `create_message`, `process_message`,
     `process_message_with_inspect`, and the three sync helpers that read a
     serialized `MlsMessage` without a group — group id, epoch, content type.
-  - **Key material and exports**: key packages (create, delete), signature keys,
-    credentials, `export_secret`, `export_welcome_secret` (the same derivation
-    on a `ProcessedWelcome`, before joining), `export_ratchet_tree`,
-    `export_group_info`, `export_group_context`, `group_epoch_authenticator`,
-    `get_past_resumption_psk`, `group_confirmation_tag`.
+  - **Key material and exports**: key packages (create, reference, delete),
+    signature keys, credentials, `export_secret`, `export_welcome_secret` (the
+    same derivation on a `ProcessedWelcome`, before joining),
+    `export_ratchet_tree`, `export_group_info`, `export_group_context`,
+    `group_epoch_authenticator`, `get_past_resumption_psk`,
+    `group_confirmation_tag`.
   - **Group state and configuration**: epoch, ciphersuite, extensions, active
     flag, `set_configuration`, `update_group_context_extensions`.
   - **Key package validity**: `Lifetime` — both its bounds

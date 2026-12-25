@@ -5339,6 +5339,28 @@ class RustLibWire implements BaseWire {
             )
           >();
 
+  WireSyncRust2DartDco wire__crate__api__engine__key_package_ref(
+    ffi.Pointer<wire_cst_list_prim_u_8_loose> key_package_bytes,
+  ) {
+    return _wire__crate__api__engine__key_package_ref(key_package_bytes);
+  }
+
+  late final _wire__crate__api__engine__key_package_refPtr =
+      _lookup<
+        ffi.NativeFunction<
+          WireSyncRust2DartDco Function(
+            ffi.Pointer<wire_cst_list_prim_u_8_loose>,
+          )
+        >
+      >('frbgen_openmls_wire__crate__api__engine__key_package_ref');
+  late final _wire__crate__api__engine__key_package_ref =
+      _wire__crate__api__engine__key_package_refPtr
+          .asFunction<
+            WireSyncRust2DartDco Function(
+              ffi.Pointer<wire_cst_list_prim_u_8_loose>,
+            )
+          >();
+
   WireSyncRust2DartDco
   wire__crate__api__config__mls_group_config_default_config(int ciphersuite) {
     return _wire__crate__api__config__mls_group_config_default_config(

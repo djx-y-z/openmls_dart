@@ -101,9 +101,12 @@ void keyPackageCapabilities() {
       final deleted = await bob.keyPackage();
       final kept = await carol.keyPackage();
 
-      await bob.engine.deleteKeyPackage(
-        keyPackageRefBytes: keyPackageRef(deleted),
-      );
+      final reference = keyPackageRef(keyPackageBytes: deleted);
+      expect(reference, expectedKeyPackageRef(deleted));
+      Future<bool> delete() =>
+          bob.engine.deleteKeyPackage(keyPackageRefBytes: reference);
+      expect(await delete(), isTrue);
+      expect(await delete(), isFalse, reason: 'it is gone');
 
       final group = await alice.createGroup();
       final added = await alice.engine.addMembers(

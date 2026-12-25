@@ -55,26 +55,62 @@ void main() {
   });
 
   group('deleteKeyPackage', () {
-    test('create and delete a key package', () async {
-      // Create a key package — it gets stored internally
-      final kpResult = await alice.createKeyPackage(
-        ciphersuite: ciphersuite,
-        signerBytes: aliceId.signerBytes,
-        credentialIdentity: aliceId.credentialIdentity,
-        signerPublicKey: aliceId.publicKey,
-      );
-      expect(kpResult.keyPackageBytes, isNotEmpty);
+    Future<Uint8List> keyPackage({BigInt? lifetimeSeconds}) async =>
+        (await alice.createKeyPackageWithOptions(
+          ciphersuite: ciphersuite,
+          signerBytes: aliceId.signerBytes,
+          credentialIdentity: aliceId.credentialIdentity,
+          signerPublicKey: aliceId.publicKey,
+          options: KeyPackageOptions(
+            lifetimeSeconds: lifetimeSeconds,
+            lastResort: false,
+          ),
+        )).keyPackageBytes;
 
-      // The key package hash ref is computed from the serialized bytes.
-      // We need to get the hash ref to delete. OpenMLS computes this
-      // internally. For this test, we verify that deleteKeyPackage doesn't
-      // throw with well-formed (though manually constructed) ref bytes.
-      // Since we can't easily extract the hash ref from the Dart side,
-      // we test that malformed ref bytes throw.
+    Future<bool> delete(Uint8List keyPackage) => alice.deleteKeyPackage(
+      keyPackageRefBytes: keyPackageRef(keyPackageBytes: keyPackage),
+    );
+
+    test('deletes the one whose reference it gets, and says whether there '
+        'was one', () async {
+      final first = await keyPackage();
+      final second = await keyPackage();
+      expect(await delete(first), isTrue);
+      expect(await delete(first), isFalse);
+      expect(await delete(second), isTrue, reason: 'it was left alone');
+    });
+
+    test('an expired key package can still be deleted', () async {
+      final expired = await keyPackage(lifetimeSeconds: BigInt.zero);
       expect(
-        () => alice.deleteKeyPackage(keyPackageRefBytes: [1, 2, 3]),
+        () => keyPackageLifetime(keyPackageBytes: expired),
+        throwsA(isA<Object>()),
+        reason: 'it has expired',
+      );
+      expect(await delete(expired), isTrue);
+    });
+
+    test('bytes that are no reference are refused', () async {
+      await expectLater(
+        alice.deleteKeyPackage(keyPackageRefBytes: [1, 2, 3]),
         throwsA(isA<Object>()),
       );
+    });
+
+    test('bytes that are no key package have no reference', () async {
+      final bytes = await keyPackage();
+      for (final wrong in [
+        Uint8List(0),
+        Uint8List.fromList([1, 2, 3]),
+        bytes.sublist(0, bytes.length - 1),
+        Uint8List.fromList([...bytes, 0]),
+      ]) {
+        expect(
+          () => keyPackageRef(keyPackageBytes: wrong),
+          throwsA(isA<Object>()),
+          reason: '${wrong.length} bytes, the key package has ${bytes.length}',
+        );
+      }
     });
   });
 

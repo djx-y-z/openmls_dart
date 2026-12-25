@@ -157,6 +157,11 @@ impl SnapshotStorageProvider {
         Self { initial, current }
     }
 
+    /// Whether the snapshot holds any entry of the group `group_id`.
+    pub(crate) fn holds_group(&self, group_id: &[u8]) -> bool {
+        self.current.lock().keys().any(|key| key_belongs_to_group(key, group_id))
+    }
+
     /// Takes every entry of the group `group_id` out of the snapshot, wiping
     /// what it held. An entry that was loaded and is no longer here is a
     /// delete when the snapshot is written back, so the write that stores
