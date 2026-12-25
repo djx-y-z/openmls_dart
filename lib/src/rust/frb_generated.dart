@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 778271597;
+  int get rustContentHash => -1856651123;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -646,6 +646,10 @@ abstract class RustLibApi extends BaseApi {
   });
 
   List<MlsExternalSenderInfo> crateApiTypesDecodeExternalSenders({
+    required List<int> data,
+  });
+
+  List<MlsExtension> crateApiTypesDecodeGroupContextExtensions({
     required List<int> data,
   });
 
@@ -4587,6 +4591,35 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  List<MlsExtension> crateApiTypesDecodeGroupContextExtensions({
+    required List<int> data,
+  }) {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          var arg0 = cst_encode_list_prim_u_8_loose(data);
+          return wire.wire__crate__api__types__decode_group_context_extensions(
+            arg0,
+          );
+        },
+        codec: DcoCodec(
+          decodeSuccessData: dco_decode_list_mls_extension,
+          decodeErrorData: dco_decode_String,
+        ),
+        constMeta: kCrateApiTypesDecodeGroupContextExtensionsConstMeta,
+        argValues: [data],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTypesDecodeGroupContextExtensionsConstMeta =>
+      const TaskConstMeta(
+        debugName: "decode_group_context_extensions",
+        argNames: ["data"],
+      );
+
+  @override
   void crateApiInitInitOpenmls({required String libraryPath}) {
     return handler.executeSync(
       SyncTask(
@@ -8508,7 +8541,8 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   );
 
   /// All extensions of the group's current context, encoded as one list, as
-  /// `MlsGroupContextInfo.extensions` holds them.
+  /// `MlsGroupContextInfo.extensions` holds them:
+  /// `decodeGroupContextExtensions` takes it apart.
   Future<Uint8List> groupExtensions({required List<int> groupIdBytes}) =>
       RustLib.instance.api.crateApiEngineMlsEngineGroupExtensions(
         that: this,
@@ -8971,6 +9005,12 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
 
   /// Proposes to replace the extensions of the group context. The list is the
   /// whole of them: one it leaves out is gone once the proposal is committed.
+  ///
+  /// The list has to be one that `updateGroupContextExtensions` takes, and this
+  /// call does not check all of it: with an extension of the application's own
+  /// that RequiredCapabilities does not name, the proposal goes out, and every
+  /// commit that takes it up fails, until `removePendingProposal` or
+  /// `clearPendingProposals` drops it.
   Future<ProposalResult> proposeGroupContextExtensions({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
@@ -9292,6 +9332,13 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
 
   /// Replaces the extensions of the group context, in a commit. The list is the
   /// whole of them: one it leaves out is gone.
+  ///
+  /// An extension of the application's own, one the group was created with
+  /// included, needs its type in the RequiredCapabilities extension (0x0003)
+  /// of the same list. And every member has to support all that
+  /// RequiredCapabilities names, one that the same commit adds included
+  /// (RFC 9420 §12.1.7). The call fails when the list lacks such a type, or
+  /// when a member of the group does not list it.
   ///
   /// The commit is applied to this engine's group at once. If the delivery
   /// service then takes another member's commit for the same epoch, this

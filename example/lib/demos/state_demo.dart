@@ -145,7 +145,9 @@ class _StateDemoTabState extends State<StateDemoTab> {
       r.writeln();
 
       final ext = await aliceClient.groupExtensions(groupIdBytes: gid);
-      r.writeln('11. Extensions: ${ext.length} bytes');
+      r.writeln(
+        '11. Extensions: ${decodeGroupContextExtensions(data: ext).length}',
+      );
       r.writeln();
 
       final rt = await aliceClient.exportRatchetTree(groupIdBytes: gid);

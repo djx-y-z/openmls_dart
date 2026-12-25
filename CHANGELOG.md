@@ -53,6 +53,11 @@
   `processMessageWithInspect` and `inspectMessage` return the additional
   authenticated data the sender attached, empty when there is none. Three calls
   could send it, and none read it.
+- **`decodeGroupContextExtensions`** — takes apart the list of extensions that
+  `groupExtensions` and `exportGroupContext` return.
+  `updateGroupContextExtensions` and `proposeGroupContextExtensions` replace that
+  list as a whole, so to change one extension an application has to know the
+  others.
 - **`keyPackageRef`** — the reference `deleteKeyPackage` takes, made from the
   bytes of a key package, one of an earlier release included. Applications had to
   compute it themselves.
@@ -292,10 +297,16 @@
   database under a random name, which stays in the browser. The README, the API
   reference and `SECURITY.md` say so now.
 - **`decodeExternalSenders` takes the data of one extension** — as
-  `StagedCommitInfo.groupContextExtensions` reports it. The API reference also
-  named `exportGroupContext`, which returns all extensions encoded as one list, as
-  `groupExtensions` does: given that list, the call fails or returns an external
-  sender the group does not have.
+  `StagedCommitInfo.groupContextExtensions` and `decodeGroupContextExtensions`
+  report it. The API reference also named `exportGroupContext`, which returns all
+  extensions encoded as one list, as `groupExtensions` does: given that list, the
+  call fails or returns an external sender the group does not have.
+- **An extension of the application's own needs its type in
+  RequiredCapabilities** — in the same list, and every member has to support what
+  RequiredCapabilities names. `updateGroupContextExtensions` and `flexibleCommit`
+  fail when the type is missing there, or in the leaf of a member of the group,
+  and so does a commit that takes up a proposal with such a list. That is as
+  before, but the API reference did not say so.
 - **Linux needs glibc 2.38 or later** — as before, but nothing said so.
 - **`SECURITY.md` and the README name `'wasm-unsafe-eval'` in the Content
   Security Policy they recommend** — `init()` cannot load the module without it.

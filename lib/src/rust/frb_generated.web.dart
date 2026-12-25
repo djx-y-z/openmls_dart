@@ -3003,6 +3003,10 @@ class RustLibWire implements BaseWire {
       wasmModule.wire__crate__api__types__decode_external_senders(data);
 
   JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__decode_group_context_extensions(JSAny data) =>
+      wasmModule.wire__crate__api__types__decode_group_context_extensions(data);
+
+  JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__init__init_openmls(String _library_path) =>
       wasmModule.wire__crate__api__init__init_openmls(_library_path);
 
@@ -3755,6 +3759,9 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__types__decode_external_senders(JSAny data);
+
+  external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__decode_group_context_extensions(JSAny data);
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__init__init_openmls(String _library_path);

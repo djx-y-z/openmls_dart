@@ -167,7 +167,7 @@ Future<void> runStateDemo() async {
   // 12. Group extensions
   final extensions = await aliceClient.groupExtensions(groupIdBytes: groupId);
   printStep(12, 'Group extensions', [
-    'Extensions bytes size: ${extensions.length}',
+    'Extensions: ${decodeGroupContextExtensions(data: extensions).length}',
   ]);
   print('');
 

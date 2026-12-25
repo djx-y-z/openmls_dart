@@ -9,8 +9,20 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored because they are not marked as `pub`: `capabilities_to_native`, `ciphersuite_to_native`, `extension_from_mls`, `extension_to_mls`, `extensions_from_mls`, `external_senders_to_mls`, `is_default_extension_type`, `native_to_ciphersuite`, `suite_of_former_code_point`, `was_renumbered`, `wire_format_to_native`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `LeafUses`
 
+/// Takes apart the list of extensions that `groupExtensions` and
+/// `exportGroupContext` return: each with its type and data, in the order of
+/// the list.
+///
+/// `updateGroupContextExtensions` and `proposeGroupContextExtensions` replace
+/// the whole list. To change one extension and keep the others, give them this
+/// one with that extension changed, read in the epoch the change is made in: an
+/// older one undoes what another member has changed since.
+List<MlsExtension> decodeGroupContextExtensions({required List<int> data}) =>
+    RustLib.instance.api.crateApiTypesDecodeGroupContextExtensions(data: data);
+
 /// Decodes the data of an `ExternalSenders` extension (type 0x0005), as
-/// `StagedCommitInfo.groupContextExtensions` reports it, into its entries.
+/// `StagedCommitInfo.groupContextExtensions` and
+/// `decodeGroupContextExtensions` report it, into its entries.
 ///
 /// It takes the data of that one extension. `groupExtensions` and
 /// `exportGroupContext` return all extensions encoded as one list: given that
@@ -44,7 +56,8 @@ class FlexibleCommitOptions {
   /// member: a proposal is for one epoch.
   final bool consumePendingProposals;
 
-  /// Group context extensions to propose.
+  /// The new extensions of the group context: the whole list, as
+  /// `updateGroupContextExtensions` takes it. Null proposes no change.
   final List<MlsExtension>? groupContextExtensions;
 
   /// Additional authenticated data of the commit, signed but not encrypted:
@@ -464,7 +477,8 @@ class MlsGroupContextInfo {
   final Uint8List treeHash;
   final Uint8List confirmedTranscriptHash;
 
-  /// All extensions of the group context, encoded as one list.
+  /// All extensions of the group context, encoded as one list:
+  /// `decodeGroupContextExtensions` takes it apart.
   final Uint8List extensions;
 
   const MlsGroupContextInfo({

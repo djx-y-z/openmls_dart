@@ -305,7 +305,8 @@ pub struct MlsGroupContextInfo {
     pub ciphersuite: MlsCiphersuite,
     pub tree_hash: Vec<u8>,
     pub confirmed_transcript_hash: Vec<u8>,
-    /// All extensions of the group context, encoded as one list.
+    /// All extensions of the group context, encoded as one list:
+    /// `decodeGroupContextExtensions` takes it apart.
     pub extensions: Vec<u8>,
 }
 
@@ -454,7 +455,8 @@ pub struct FlexibleCommitOptions {
     /// except a ReInit. Those it leaves out are gone once it is applied, at every
     /// member: a proposal is for one epoch.
     pub consume_pending_proposals: bool,
-    /// Group context extensions to propose.
+    /// The new extensions of the group context: the whole list, as
+    /// `updateGroupContextExtensions` takes it. Null proposes no change.
     pub group_context_extensions: Option<Vec<MlsExtension>>,
     /// Additional authenticated data of the commit, signed but not encrypted:
     /// the members that process it find it in `ProcessedMessageResult.aad`.
@@ -802,6 +804,24 @@ pub(crate) fn extension_to_mls(ext: &Extension) -> Result<MlsExtension, String> 
     Ok(MlsExtension { extension_type, data: data.as_slice().to_vec() })
 }
 
+/// Takes apart the list of extensions that `groupExtensions` and
+/// `exportGroupContext` return: each with its type and data, in the order of
+/// the list.
+///
+/// `updateGroupContextExtensions` and `proposeGroupContextExtensions` replace
+/// the whole list. To change one extension and keep the others, give them this
+/// one with that extension changed, read in the epoch the change is made in: an
+/// older one undoes what another member has changed since.
+#[flutter_rust_bridge::frb(sync)]
+pub fn decode_group_context_extensions(data: Vec<u8>) -> Result<Vec<MlsExtension>, String> {
+    use openmls::prelude::tls_codec::DeserializeBytes;
+    Extensions::<openmls::group::GroupContext>::tls_deserialize_exact_bytes(&data)
+        .map_err(|e| format!("Invalid group context extensions: {}", e))?
+        .iter()
+        .map(extension_to_mls)
+        .collect()
+}
+
 /// The entries of an `ExternalSenders` extension. OpenMLS keeps their fields
 /// to itself, so each is read back from its wire form: the signature key,
 /// then the credential.
@@ -826,7 +846,8 @@ pub(crate) fn external_senders_to_mls(
 }
 
 /// Decodes the data of an `ExternalSenders` extension (type 0x0005), as
-/// `StagedCommitInfo.groupContextExtensions` reports it, into its entries.
+/// `StagedCommitInfo.groupContextExtensions` and
+/// `decodeGroupContextExtensions` report it, into its entries.
 ///
 /// It takes the data of that one extension. `groupExtensions` and
 /// `exportGroupContext` return all extensions encoded as one list: given that

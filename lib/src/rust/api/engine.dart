@@ -513,7 +513,8 @@ abstract class MlsEngine implements RustOpaqueInterface {
   Future<Uint8List> groupEpochAuthenticator({required List<int> groupIdBytes});
 
   /// All extensions of the group's current context, encoded as one list, as
-  /// `MlsGroupContextInfo.extensions` holds them.
+  /// `MlsGroupContextInfo.extensions` holds them:
+  /// `decodeGroupContextExtensions` takes it apart.
   Future<Uint8List> groupExtensions({required List<int> groupIdBytes});
 
   Future<bool> groupHasPendingProposals({required List<int> groupIdBytes});
@@ -853,6 +854,12 @@ abstract class MlsEngine implements RustOpaqueInterface {
 
   /// Proposes to replace the extensions of the group context. The list is the
   /// whole of them: one it leaves out is gone once the proposal is committed.
+  ///
+  /// The list has to be one that `updateGroupContextExtensions` takes, and this
+  /// call does not check all of it: with an extension of the application's own
+  /// that RequiredCapabilities does not name, the proposal goes out, and every
+  /// commit that takes it up fails, until `removePendingProposal` or
+  /// `clearPendingProposals` drops it.
   Future<ProposalResult> proposeGroupContextExtensions({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
@@ -1095,6 +1102,13 @@ abstract class MlsEngine implements RustOpaqueInterface {
 
   /// Replaces the extensions of the group context, in a commit. The list is the
   /// whole of them: one it leaves out is gone.
+  ///
+  /// An extension of the application's own, one the group was created with
+  /// included, needs its type in the RequiredCapabilities extension (0x0003)
+  /// of the same list. And every member has to support all that
+  /// RequiredCapabilities names, one that the same commit adds included
+  /// (RFC 9420 §12.1.7). The call fails when the list lacks such a type, or
+  /// when a member of the group does not list it.
   ///
   /// The commit is applied to this engine's group at once. If the delivery
   /// service then takes another member's commit for the same epoch, this

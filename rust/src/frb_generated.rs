@@ -42,7 +42,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueNom,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 778271597;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1856651123;
 
 // Section: executor
 
@@ -4504,6 +4504,24 @@ fn wire__crate__api__types__decode_external_senders_impl(
             let api_data = data.cst_decode();
             transform_result_dco::<_, _, String>((move || {
                 let output_ok = crate::api::types::decode_external_senders(api_data)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__types__decode_group_context_extensions_impl(
+    data: impl CstDecode<Vec<u8>>,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::DcoCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "decode_group_context_extensions",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let api_data = data.cst_decode();
+            transform_result_dco::<_, _, String>((move || {
+                let output_ok = crate::api::types::decode_group_context_extensions(api_data)?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -9831,6 +9849,13 @@ mod io {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__types__decode_group_context_extensions(
+        data: *mut wire_cst_list_prim_u_8_loose,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__decode_group_context_extensions_impl(data)
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_openmls_wire__crate__api__init__init_openmls(
         _library_path: *mut wire_cst_list_prim_u_8_strict,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
@@ -12773,6 +12798,13 @@ mod web {
         data: Box<[u8]>,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
         wire__crate__api__types__decode_external_senders_impl(data)
+    }
+
+    #[wasm_bindgen]
+    pub fn wire__crate__api__types__decode_group_context_extensions(
+        data: Box<[u8]>,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__decode_group_context_extensions_impl(data)
     }
 
     #[wasm_bindgen]

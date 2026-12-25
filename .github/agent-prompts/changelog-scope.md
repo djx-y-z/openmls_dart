@@ -68,8 +68,10 @@ prefer concrete names over categories: a model can check "does this change touch
     `ProcessedWelcome`, before joining), `export_ratchet_tree`,
     `export_group_info`, `export_group_context`, `group_epoch_authenticator`,
     `get_past_resumption_psk`, `group_confirmation_tag`.
-  - **Group state and configuration**: epoch, ciphersuite, extensions, active
-    flag, `set_configuration`, `update_group_context_extensions`.
+  - **Group state and configuration**: epoch, ciphersuite, extensions (one by
+    one through `decode_group_context_extensions` and
+    `decode_external_senders`), active flag, `set_configuration`,
+    `update_group_context_extensions`.
   - **Key package validity**: `Lifetime` — both its bounds
     (`KeyPackage::life_time`, read out through `key_package_lifetime`) and its
     comparison against a supplied instant (`Lifetime::validate_with_time`,

@@ -161,10 +161,9 @@ void stateCapabilities() {
       final group = await groupOf(alice, [bob]);
       // None to begin with: an empty list.
       for (final party in [alice, bob]) {
-        expect(
-          await party.engine.groupExtensions(groupIdBytes: group),
-          _wireExtensions(const []),
-        );
+        final none = await party.engine.groupExtensions(groupIdBytes: group);
+        expect(none, _wireExtensions(const []));
+        expect(decodeGroupContextExtensions(data: none), isEmpty);
       }
 
       final deliveryService = MlsSignatureKeyPair.generate(
@@ -205,6 +204,13 @@ void stateCapabilities() {
           groupIdBytes: group,
         );
         expect(context.extensions, expected, reason: party.name);
+
+        // Taken apart, the list holds the extension as it was set.
+        final read = decodeGroupContextExtensions(
+          data: context.extensions,
+        ).single;
+        expect(read.extensionType, _externalSendersType, reason: party.name);
+        expect(read.data, externalSenders.data, reason: party.name);
       }
     });
 
