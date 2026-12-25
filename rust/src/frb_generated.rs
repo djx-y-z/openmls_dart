@@ -5609,6 +5609,7 @@ impl SseDecode for crate::api::engine::ProcessedMessageInspectResult {
             <Option<crate::api::types::StagedProposalInfo>>::sse_decode(deserializer);
         let mut var_messageEpoch = <Option<u64>>::sse_decode(deserializer);
         let mut var_senderCredential = <Option<Vec<u8>>>::sse_decode(deserializer);
+        let mut var_aad = <Option<Vec<u8>>>::sse_decode(deserializer);
         return crate::api::engine::ProcessedMessageInspectResult {
             message_type: var_messageType,
             sender_index: var_senderIndex,
@@ -5620,6 +5621,7 @@ impl SseDecode for crate::api::engine::ProcessedMessageInspectResult {
             proposal_info: var_proposalInfo,
             message_epoch: var_messageEpoch,
             sender_credential: var_senderCredential,
+            aad: var_aad,
         };
     }
 }
@@ -5638,6 +5640,7 @@ impl SseDecode for crate::api::engine::ProcessedMessageResult {
             <Option<crate::api::types::MlsProposalType>>::sse_decode(deserializer);
         let mut var_messageEpoch = <Option<u64>>::sse_decode(deserializer);
         let mut var_senderCredential = <Option<Vec<u8>>>::sse_decode(deserializer);
+        let mut var_aad = <Option<Vec<u8>>>::sse_decode(deserializer);
         return crate::api::engine::ProcessedMessageResult {
             message_type: var_messageType,
             sender_index: var_senderIndex,
@@ -5648,6 +5651,7 @@ impl SseDecode for crate::api::engine::ProcessedMessageResult {
             proposal_type: var_proposalType,
             message_epoch: var_messageEpoch,
             sender_credential: var_senderCredential,
+            aad: var_aad,
         };
     }
 }
@@ -6503,6 +6507,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::engine::ProcessedMessageInspe
             self.proposal_info.into_into_dart().into_dart(),
             self.message_epoch.into_into_dart().into_dart(),
             self.sender_credential.into_into_dart().into_dart(),
+            self.aad.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6531,6 +6536,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::engine::ProcessedMessageResul
             self.proposal_type.into_into_dart().into_dart(),
             self.message_epoch.into_into_dart().into_dart(),
             self.sender_credential.into_into_dart().into_dart(),
+            self.aad.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -7315,6 +7321,7 @@ impl SseEncode for crate::api::engine::ProcessedMessageInspectResult {
         <Option<crate::api::types::StagedProposalInfo>>::sse_encode(self.proposal_info, serializer);
         <Option<u64>>::sse_encode(self.message_epoch, serializer);
         <Option<Vec<u8>>>::sse_encode(self.sender_credential, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.aad, serializer);
     }
 }
 
@@ -7330,6 +7337,7 @@ impl SseEncode for crate::api::engine::ProcessedMessageResult {
         <Option<crate::api::types::MlsProposalType>>::sse_encode(self.proposal_type, serializer);
         <Option<u64>>::sse_encode(self.message_epoch, serializer);
         <Option<Vec<u8>>>::sse_encode(self.sender_credential, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.aad, serializer);
     }
 }
 
@@ -8031,6 +8039,7 @@ mod io {
                 proposal_info: self.proposal_info.cst_decode(),
                 message_epoch: self.message_epoch.cst_decode(),
                 sender_credential: self.sender_credential.cst_decode(),
+                aad: self.aad.cst_decode(),
             }
         }
     }
@@ -8047,6 +8056,7 @@ mod io {
                 proposal_type: self.proposal_type.cst_decode(),
                 message_epoch: self.message_epoch.cst_decode(),
                 sender_credential: self.sender_credential.cst_decode(),
+                aad: self.aad.cst_decode(),
             }
         }
     }
@@ -8456,6 +8466,7 @@ mod io {
                 proposal_info: core::ptr::null_mut(),
                 message_epoch: core::ptr::null_mut(),
                 sender_credential: core::ptr::null_mut(),
+                aad: core::ptr::null_mut(),
             }
         }
     }
@@ -8476,6 +8487,7 @@ mod io {
                 proposal_type: core::ptr::null_mut(),
                 message_epoch: core::ptr::null_mut(),
                 sender_credential: core::ptr::null_mut(),
+                aad: core::ptr::null_mut(),
             }
         }
     }
@@ -10437,6 +10449,7 @@ mod io {
         proposal_info: *mut wire_cst_staged_proposal_info,
         message_epoch: *mut u64,
         sender_credential: *mut wire_cst_list_prim_u_8_strict,
+        aad: *mut wire_cst_list_prim_u_8_strict,
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -10450,6 +10463,7 @@ mod io {
         proposal_type: *mut i32,
         message_epoch: *mut u64,
         sender_credential: *mut wire_cst_list_prim_u_8_strict,
+        aad: *mut wire_cst_list_prim_u_8_strict,
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -11146,8 +11160,8 @@ mod web {
                 .unwrap();
             assert_eq!(
                 self_.length(),
-                10,
-                "Expected 10 elements, got {}",
+                11,
+                "Expected 11 elements, got {}",
                 self_.length()
             );
             crate::api::engine::ProcessedMessageInspectResult {
@@ -11161,6 +11175,7 @@ mod web {
                 proposal_info: self_.get(7).cst_decode(),
                 message_epoch: self_.get(8).cst_decode(),
                 sender_credential: self_.get(9).cst_decode(),
+                aad: self_.get(10).cst_decode(),
             }
         }
     }
@@ -11174,8 +11189,8 @@ mod web {
                 .unwrap();
             assert_eq!(
                 self_.length(),
-                9,
-                "Expected 9 elements, got {}",
+                10,
+                "Expected 10 elements, got {}",
                 self_.length()
             );
             crate::api::engine::ProcessedMessageResult {
@@ -11188,6 +11203,7 @@ mod web {
                 proposal_type: self_.get(6).cst_decode(),
                 message_epoch: self_.get(7).cst_decode(),
                 sender_credential: self_.get(8).cst_decode(),
+                aad: self_.get(9).cst_decode(),
             }
         }
     }

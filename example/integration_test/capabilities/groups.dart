@@ -227,6 +227,7 @@ void groupCapabilities() {
 
         final processed = await alice.receive(group, joined.commit);
         expect(processed.messageType, ProcessedMessageType.stagedCommit);
+        expect(processed.aad, v2 ? bytesOf('joining from outside') : isEmpty);
         expect(await alice.epochOf(group), BigInt.one);
         expect(await bob.epochOf(group), BigInt.one);
         for (final party in [alice, bob]) {

@@ -722,6 +722,16 @@ pub struct ProcessedMessageResult {
     /// Always set by the engine; optional only so code that builds a result
     /// itself keeps compiling.
     pub sender_credential: Option<Vec<u8>>,
+    /// The additional authenticated data the sender attached to the message,
+    /// empty when there is none. With this package it is the `aad` given to
+    /// `createMessage`, `flexibleCommit` or `joinGroupExternalCommitV2`. A
+    /// sender on another MLS implementation can attach it to a proposal too.
+    ///
+    /// It is signed with the message, so it is worth as much as
+    /// `senderCredential` is. It is not encrypted: whoever delivers the
+    /// message can read it. Always set by the engine; optional only so code
+    /// that builds a result itself keeps compiling.
+    pub aad: Option<Vec<u8>>,
 }
 
 pub struct ProcessedMessageInspectResult {
@@ -781,6 +791,16 @@ pub struct ProcessedMessageInspectResult {
     /// Always set by the engine; optional only so code that builds a result
     /// itself keeps compiling.
     pub sender_credential: Option<Vec<u8>>,
+    /// The additional authenticated data the sender attached to the message,
+    /// empty when there is none. With this package it is the `aad` given to
+    /// `createMessage`, `flexibleCommit` or `joinGroupExternalCommitV2`. A
+    /// sender on another MLS implementation can attach it to a proposal too.
+    ///
+    /// It is signed with the message, so it is worth as much as
+    /// `senderCredential` is. It is not encrypted: whoever delivers the
+    /// message can read it. Always set by the engine; optional only so code
+    /// that builds a result itself keeps compiling.
+    pub aad: Option<Vec<u8>>,
 }
 
 pub struct KeyPackageResult {
@@ -3116,7 +3136,8 @@ impl MlsEngine {
     // ═══════════════════════════════════════════════════════════
 
     /// Encrypts an application message for the group. `aad` goes out with it,
-    /// authenticated but not encrypted.
+    /// authenticated but not encrypted: its readers find it in
+    /// `ProcessedMessageResult.aad`.
     ///
     /// Fails while a proposal is pending: commit it first, or drop it with
     /// `clearPendingProposals`.
@@ -3178,6 +3199,7 @@ impl MlsEngine {
         };
         let epoch = group.epoch().as_u64();
         let (message_epoch, sender_credential) = message_origin(&processed)?;
+        let aad = Some(processed.aad().to_vec());
 
         let (message_type, application_message, has_staged_commit, has_proposal, proposal_type) =
             match processed.into_content() {
@@ -3230,7 +3252,7 @@ impl MlsEngine {
 
         Ok(ProcessedMessageResult {
             message_type, sender_index, epoch, application_message, has_staged_commit, has_proposal, proposal_type,
-            message_epoch, sender_credential,
+            message_epoch, sender_credential, aad,
         })
     }
 
@@ -3338,6 +3360,7 @@ impl MlsEngine {
         let sender = Some(sender_info(processed.sender())?);
         let epoch = group.epoch().as_u64();
         let (message_epoch, sender_credential) = message_origin(&processed)?;
+        let aad = Some(processed.aad().to_vec());
 
         let (message_type, application_message, staged_commit_info, proposal_type, proposal_info) =
             match processed.into_content() {
@@ -3395,7 +3418,7 @@ impl MlsEngine {
 
         Ok(ProcessedMessageInspectResult {
             message_type, sender_index, epoch, application_message, staged_commit_info, proposal_type,
-            sender, proposal_info, message_epoch, sender_credential,
+            sender, proposal_info, message_epoch, sender_credential, aad,
         })
     }
 
@@ -4255,6 +4278,40 @@ mod external_sender_tests {
         assert_eq!(senders.len(), 1);
         assert_eq!(senders[0].signature_key, ds_key);
         assert_eq!(senders[0].credential, credential.tls_serialize_detached().unwrap());
+    }
+}
+
+/// No call here attaches AAD to a proposal, but a sender on another MLS
+/// implementation can, so the proposal is made with OpenMLS itself.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod received_aad_tests {
+    use super::group_scope_tests::Party;
+    use super::*;
+    use futures::executor::block_on;
+
+    #[test]
+    fn a_proposal_comes_with_the_aad_its_sender_attached() {
+        let alice = block_on(Party::new("alice"));
+        let bob = block_on(Party::new("bob"));
+        let group = block_on(alice.create_group(None)).expect("group is created");
+        block_on(bob.join(&block_on(alice.invite(&group, &bob)))).expect("bob joins");
+
+        let proposal = block_on(async {
+            let provider = bob.engine.load_for_group(&group).await.expect("bob's group loads");
+            let mut bobs = load_group(&group, &provider).expect("bob's group loads");
+            let signer = signer_from_bytes(bob.signer.clone()).expect("bob's signer");
+            bobs.set_aad(b"from elsewhere".to_vec());
+            let (message, _) = bobs
+                .propose_remove_member(&provider, &signer, LeafNodeIndex::new(0))
+                .expect("proposes");
+            message.tls_serialize_detached().expect("message encodes")
+        });
+
+        let aad = Some(b"from elsewhere".to_vec());
+        let inspected = block_on(alice.engine.inspect_message(group.clone(), proposal.clone()));
+        assert_eq!(inspected.expect("alice inspects it").aad, aad);
+        let processed = block_on(alice.engine.process_message(group, proposal));
+        assert_eq!(processed.expect("alice processes it").aad, aad);
     }
 }
 

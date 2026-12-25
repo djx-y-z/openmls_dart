@@ -135,19 +135,18 @@ Future<void> runGroupsDemo() async {
   print('');
 
   // 8. Message with Additional Authenticated Data (AAD)
-  const aadText = 'message-id:123';
   final aadMessage = await aliceClient.createMessage(
     groupIdBytes: groupId,
     signerBytes: aliceSigner,
     message: utf8.encode('Secret with AAD'),
-    aad: Uint8List.fromList(utf8.encode(aadText)),
+    aad: Uint8List.fromList(utf8.encode('message-id:123')),
   );
   final aadProcessed = await bobClient.processMessage(
     groupIdBytes: groupId,
     messageBytes: aadMessage.ciphertext,
   );
   printStep(8, 'Message with AAD', [
-    'AAD: "$aadText"',
+    'AAD: "${utf8.decode(aadProcessed.aad!)}"',
     'Decrypted: "${utf8.decode(aadProcessed.applicationMessage!)}"',
   ]);
   print('');

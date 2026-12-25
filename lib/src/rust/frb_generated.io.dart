@@ -1492,6 +1492,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     wireObj.sender_credential = cst_encode_opt_list_prim_u_8_strict(
       apiObj.senderCredential,
     );
+    wireObj.aad = cst_encode_opt_list_prim_u_8_strict(apiObj.aad);
   }
 
   @protected
@@ -1518,6 +1519,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     wireObj.sender_credential = cst_encode_opt_list_prim_u_8_strict(
       apiObj.senderCredential,
     );
+    wireObj.aad = cst_encode_opt_list_prim_u_8_strict(apiObj.aad);
   }
 
   @protected
@@ -6420,6 +6422,8 @@ final class wire_cst_processed_message_inspect_result extends ffi.Struct {
   external ffi.Pointer<ffi.Uint64> message_epoch;
 
   external ffi.Pointer<wire_cst_list_prim_u_8_strict> sender_credential;
+
+  external ffi.Pointer<wire_cst_list_prim_u_8_strict> aad;
 }
 
 final class wire_cst_processed_message_result extends ffi.Struct {
@@ -6444,6 +6448,8 @@ final class wire_cst_processed_message_result extends ffi.Struct {
   external ffi.Pointer<ffi.Uint64> message_epoch;
 
   external ffi.Pointer<wire_cst_list_prim_u_8_strict> sender_credential;
+
+  external ffi.Pointer<wire_cst_list_prim_u_8_strict> aad;
 }
 
 final class wire_cst_proposal_result extends ffi.Struct {

@@ -59,7 +59,8 @@ prefer concrete names over categories: a model can check "does this change touch
     (commit) and `propose_self_update_with_new_signer` (proposal), the latter
     reachable only while openmls's `virtual-clients-draft` feature stays off.
   - **Messages**: `create_message`, `process_message`,
-    `process_message_with_inspect`, and the three sync helpers that read a
+    `process_message_with_inspect`, `inspect_message`, with the additional
+    authenticated data on both ends, and the three sync helpers that read a
     serialized `MlsMessage` without a group — group id, epoch, content type.
   - **Key material and exports**: key packages (create, reference, delete),
     external pre-shared keys (store, delete), signature keys, credentials,

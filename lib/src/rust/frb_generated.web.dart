@@ -1226,6 +1226,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_opt_box_autoadd_staged_proposal_info(raw.proposalInfo),
       cst_encode_opt_box_autoadd_u_64(raw.messageEpoch),
       cst_encode_opt_list_prim_u_8_strict(raw.senderCredential),
+      cst_encode_opt_list_prim_u_8_strict(raw.aad),
     ].jsify()!;
   }
 
@@ -1242,6 +1243,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_opt_box_autoadd_mls_proposal_type(raw.proposalType),
       cst_encode_opt_box_autoadd_u_64(raw.messageEpoch),
       cst_encode_opt_list_prim_u_8_strict(raw.senderCredential),
+      cst_encode_opt_list_prim_u_8_strict(raw.aad),
     ].jsify()!;
   }
 

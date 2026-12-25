@@ -5546,8 +5546,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return ProcessedMessageInspectResult(
       messageType: dco_decode_processed_message_type(arr[0]),
       senderIndex: dco_decode_opt_box_autoadd_u_32(arr[1]),
@@ -5559,6 +5559,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       proposalInfo: dco_decode_opt_box_autoadd_staged_proposal_info(arr[7]),
       messageEpoch: dco_decode_opt_box_autoadd_u_64(arr[8]),
       senderCredential: dco_decode_opt_list_prim_u_8_strict(arr[9]),
+      aad: dco_decode_opt_list_prim_u_8_strict(arr[10]),
     );
   }
 
@@ -5566,8 +5567,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ProcessedMessageResult dco_decode_processed_message_result(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return ProcessedMessageResult(
       messageType: dco_decode_processed_message_type(arr[0]),
       senderIndex: dco_decode_opt_box_autoadd_u_32(arr[1]),
@@ -5578,6 +5579,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       proposalType: dco_decode_opt_box_autoadd_mls_proposal_type(arr[6]),
       messageEpoch: dco_decode_opt_box_autoadd_u_64(arr[7]),
       senderCredential: dco_decode_opt_list_prim_u_8_strict(arr[8]),
+      aad: dco_decode_opt_list_prim_u_8_strict(arr[9]),
     );
   }
 
@@ -6599,6 +6601,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_senderCredential = sse_decode_opt_list_prim_u_8_strict(
       deserializer,
     );
+    var var_aad = sse_decode_opt_list_prim_u_8_strict(deserializer);
     return ProcessedMessageInspectResult(
       messageType: var_messageType,
       senderIndex: var_senderIndex,
@@ -6610,6 +6613,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       proposalInfo: var_proposalInfo,
       messageEpoch: var_messageEpoch,
       senderCredential: var_senderCredential,
+      aad: var_aad,
     );
   }
 
@@ -6633,6 +6637,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_senderCredential = sse_decode_opt_list_prim_u_8_strict(
       deserializer,
     );
+    var var_aad = sse_decode_opt_list_prim_u_8_strict(deserializer);
     return ProcessedMessageResult(
       messageType: var_messageType,
       senderIndex: var_senderIndex,
@@ -6643,6 +6648,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       proposalType: var_proposalType,
       messageEpoch: var_messageEpoch,
       senderCredential: var_senderCredential,
+      aad: var_aad,
     );
   }
 
@@ -7803,6 +7809,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     );
     sse_encode_opt_box_autoadd_u_64(self.messageEpoch, serializer);
     sse_encode_opt_list_prim_u_8_strict(self.senderCredential, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.aad, serializer);
   }
 
   @protected
@@ -7820,6 +7827,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_mls_proposal_type(self.proposalType, serializer);
     sse_encode_opt_box_autoadd_u_64(self.messageEpoch, serializer);
     sse_encode_opt_list_prim_u_8_strict(self.senderCredential, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.aad, serializer);
   }
 
   @protected
@@ -8197,7 +8205,8 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   );
 
   /// Encrypts an application message for the group. `aad` goes out with it,
-  /// authenticated but not encrypted.
+  /// authenticated but not encrypted: its readers find it in
+  /// `ProcessedMessageResult.aad`.
   ///
   /// Fails while a proposal is pending: commit it first, or drop it with
   /// `clearPendingProposals`.

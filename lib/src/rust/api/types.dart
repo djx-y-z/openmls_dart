@@ -47,7 +47,8 @@ class FlexibleCommitOptions {
   /// Group context extensions to propose.
   final List<MlsExtension>? groupContextExtensions;
 
-  /// Additional authenticated data.
+  /// Additional authenticated data of the commit, signed but not encrypted:
+  /// the members that process it find it in `ProcessedMessageResult.aad`.
   final Uint8List? aad;
 
   /// Whether to create a GroupInfo message (default: true).

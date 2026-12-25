@@ -135,6 +135,7 @@ class _GroupsDemoTabState extends State<GroupsDemoTab> {
         messageBytes: aadMsg.ciphertext,
       );
       r.writeln('7. Message with AAD');
+      r.writeln('   AAD: "${utf8.decode(aadDec.aad!)}"');
       r.writeln('   Decrypted: "${utf8.decode(aadDec.applicationMessage!)}"');
       r.writeln();
 

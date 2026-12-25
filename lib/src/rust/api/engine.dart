@@ -305,7 +305,8 @@ abstract class MlsEngine implements RustOpaqueInterface {
   });
 
   /// Encrypts an application message for the group. `aad` goes out with it,
-  /// authenticated but not encrypted.
+  /// authenticated but not encrypted: its readers find it in
+  /// `ProcessedMessageResult.aad`.
   ///
   /// Fails while a proposal is pending: commit it first, or drop it with
   /// `clearPendingProposals`.
@@ -1526,6 +1527,17 @@ class ProcessedMessageInspectResult {
   /// itself keeps compiling.
   final Uint8List? senderCredential;
 
+  /// The additional authenticated data the sender attached to the message,
+  /// empty when there is none. With this package it is the `aad` given to
+  /// `createMessage`, `flexibleCommit` or `joinGroupExternalCommitV2`. A
+  /// sender on another MLS implementation can attach it to a proposal too.
+  ///
+  /// It is signed with the message, so it is worth as much as
+  /// `senderCredential` is. It is not encrypted: whoever delivers the
+  /// message can read it. Always set by the engine; optional only so code
+  /// that builds a result itself keeps compiling.
+  final Uint8List? aad;
+
   const ProcessedMessageInspectResult({
     required this.messageType,
     this.senderIndex,
@@ -1537,6 +1549,7 @@ class ProcessedMessageInspectResult {
     this.proposalInfo,
     this.messageEpoch,
     this.senderCredential,
+    this.aad,
   });
 
   @override
@@ -1550,7 +1563,8 @@ class ProcessedMessageInspectResult {
       sender.hashCode ^
       proposalInfo.hashCode ^
       messageEpoch.hashCode ^
-      senderCredential.hashCode;
+      senderCredential.hashCode ^
+      aad.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1566,7 +1580,8 @@ class ProcessedMessageInspectResult {
           sender == other.sender &&
           proposalInfo == other.proposalInfo &&
           messageEpoch == other.messageEpoch &&
-          senderCredential == other.senderCredential;
+          senderCredential == other.senderCredential &&
+          aad == other.aad;
 }
 
 class ProcessedMessageResult {
@@ -1623,6 +1638,17 @@ class ProcessedMessageResult {
   /// itself keeps compiling.
   final Uint8List? senderCredential;
 
+  /// The additional authenticated data the sender attached to the message,
+  /// empty when there is none. With this package it is the `aad` given to
+  /// `createMessage`, `flexibleCommit` or `joinGroupExternalCommitV2`. A
+  /// sender on another MLS implementation can attach it to a proposal too.
+  ///
+  /// It is signed with the message, so it is worth as much as
+  /// `senderCredential` is. It is not encrypted: whoever delivers the
+  /// message can read it. Always set by the engine; optional only so code
+  /// that builds a result itself keeps compiling.
+  final Uint8List? aad;
+
   const ProcessedMessageResult({
     required this.messageType,
     this.senderIndex,
@@ -1633,6 +1659,7 @@ class ProcessedMessageResult {
     this.proposalType,
     this.messageEpoch,
     this.senderCredential,
+    this.aad,
   });
 
   @override
@@ -1645,7 +1672,8 @@ class ProcessedMessageResult {
       hasProposal.hashCode ^
       proposalType.hashCode ^
       messageEpoch.hashCode ^
-      senderCredential.hashCode;
+      senderCredential.hashCode ^
+      aad.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -1660,7 +1688,8 @@ class ProcessedMessageResult {
           hasProposal == other.hasProposal &&
           proposalType == other.proposalType &&
           messageEpoch == other.messageEpoch &&
-          senderCredential == other.senderCredential;
+          senderCredential == other.senderCredential &&
+          aad == other.aad;
 }
 
 class ProposalResult {

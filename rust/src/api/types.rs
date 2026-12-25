@@ -456,7 +456,8 @@ pub struct FlexibleCommitOptions {
     pub consume_pending_proposals: bool,
     /// Group context extensions to propose.
     pub group_context_extensions: Option<Vec<MlsExtension>>,
-    /// Additional authenticated data.
+    /// Additional authenticated data of the commit, signed but not encrypted:
+    /// the members that process it find it in `ProcessedMessageResult.aad`.
     pub aad: Option<Vec<u8>>,
     /// Whether to create a GroupInfo message (default: true).
     ///

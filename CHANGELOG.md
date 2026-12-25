@@ -49,6 +49,10 @@
   with it can a client join from outside a group that has both Basic and X.509
   credentials, an extension of the application's own in its context, or a
   RequiredCapabilities extension that asks for more than the leaf uses.
+- **`aad` of a received message** — `processMessage`,
+  `processMessageWithInspect` and `inspectMessage` return the additional
+  authenticated data the sender attached, empty when there is none. Three calls
+  could send it, and none read it.
 - **`keyPackageRef`** — the reference `deleteKeyPackage` takes, made from the
   bytes of a key package, one of an earlier release included. Applications had to
   compute it themselves.
