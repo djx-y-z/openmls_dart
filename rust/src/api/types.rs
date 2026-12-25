@@ -305,6 +305,7 @@ pub struct MlsGroupContextInfo {
     pub ciphersuite: MlsCiphersuite,
     pub tree_hash: Vec<u8>,
     pub confirmed_transcript_hash: Vec<u8>,
+    /// All extensions of the group context, encoded as one list.
     pub extensions: Vec<u8>,
 }
 
@@ -823,9 +824,12 @@ pub(crate) fn external_senders_to_mls(
         .collect()
 }
 
-/// Decodes the data of an `ExternalSenders` extension (type 0x0005) — as
-/// `groupContextExtensions` or `exportGroupContext` report it — into its
-/// entries.
+/// Decodes the data of an `ExternalSenders` extension (type 0x0005), as
+/// `StagedCommitInfo.groupContextExtensions` reports it, into its entries.
+///
+/// It takes the data of that one extension. `groupExtensions` and
+/// `exportGroupContext` return all extensions encoded as one list: given that
+/// list, this call fails, or returns an entry the group does not have.
 #[flutter_rust_bridge::frb(sync)]
 pub fn decode_external_senders(data: Vec<u8>) -> Result<Vec<MlsExternalSenderInfo>, String> {
     match extension_from_mls(&MlsExtension { extension_type: 0x0005, data })? {

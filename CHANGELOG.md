@@ -135,6 +135,20 @@
   `signerBytes`** — joining signs nothing, and the two calls had no use for it.
   **Action required:** drop the argument. Every call that signs still takes the
   signer.
+- **Others can join from every `groupInfo` and `welcome` a call returns** — each
+  is now the MLS message the joining calls read. Eight calls left the header of
+  that message out of the GroupInfo: `addMembers`, `addMembersWithoutUpdate`,
+  `removeMembers`, `selfUpdate`, `selfUpdateWithNewSigner`,
+  `commitToPendingProposals`, `updateGroupContextExtensions` and
+  `joinGroupExternalCommit`. The two self-updates left it out of the Welcome too,
+  so a member they added from a pending proposal could not join. **Action
+  required:** if your application adds the header itself, do so only to a
+  GroupInfo that does not start with the bytes 0, 1, 0, 4 and to a Welcome that
+  does not start with 0, 1, 0, 3: what a member on 4.2.0 sends, or an earlier
+  release returned, can still be without it. If the header is added where the
+  bytes are read, every client needs that check before the first one upgrades.
+  Code that reads a GroupInfo or a Welcome alone has to skip the header where
+  there is one.
 - **`MlsCiphersuite` has a new value** — see *Added*. **Action required:** an
   exhaustive `switch` over it needs one more case.
 
@@ -273,6 +287,11 @@
 - **`":memory:"` is not in memory on the web** — it is an ordinary IndexedDB
   database under a random name, which stays in the browser. The README, the API
   reference and `SECURITY.md` say so now.
+- **`decodeExternalSenders` takes the data of one extension** — as
+  `StagedCommitInfo.groupContextExtensions` reports it. The API reference also
+  named `exportGroupContext`, which returns all extensions encoded as one list, as
+  `groupExtensions` does: given that list, the call fails or returns an external
+  sender the group does not have.
 - **Linux needs glibc 2.38 or later** — as before, but nothing said so.
 - **`SECURITY.md` and the README name `'wasm-unsafe-eval'` in the Content
   Security Policy they recommend** — `init()` cannot load the module without it.

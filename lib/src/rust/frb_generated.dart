@@ -8350,6 +8350,13 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
     groupIdBytes: groupIdBytes,
   );
 
+  /// The GroupInfo of the group's current epoch, signed by this member, as the
+  /// MLS message `joinGroupExternalCommit` and `joinGroupExternalCommitV2`
+  /// read. The ratchet tree is in it.
+  ///
+  /// It is not encrypted, and whoever has it can join the group by external
+  /// commit, and remove a member with that commit. What to check before
+  /// applying one: `SECURITY.md`, known limitation 7.
   Future<Uint8List> exportGroupInfo({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
@@ -8491,6 +8498,8 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
     groupIdBytes: groupIdBytes,
   );
 
+  /// All extensions of the group's current context, encoded as one list, as
+  /// `MlsGroupContextInfo.extensions` holds them.
   Future<Uint8List> groupExtensions({required List<int> groupIdBytes}) =>
       RustLib.instance.api.crateApiEngineMlsEngineGroupExtensions(
         that: this,

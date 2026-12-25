@@ -8,7 +8,7 @@ import 'config.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `acquire_locks`, `apply_past_epoch_deletion`, `apply_past_epoch_policy`, `build_credential_with_key`, `check_signer_suits`, `commit_deletion`, `commit`, `db`, `extension_types`, `external_joiner_capabilities`, `external_psk_id`, `forget_group`, `hex`, `is_reinit`, `key_package_capabilities`, `leaf_node_info`, `leave_out_psk_proposals`, `load_for_external_join`, `load_for_group`, `load_for_welcome`, `load_global`, `load_group_to_commit`, `load_group_to_send`, `load_group`, `max_epochs_to_native`, `member_info`, `message_origin`, `native_to_past_epoch_policy`, `new_group_error`, `own_private_message_error`, `process_inspected`, `proposal_info`, `proposal_type_of`, `sender_info`, `serialize_proposal_ref`, `staged_commit_info`, `unix_seconds_to_system_time`, `update_leaf_parameters`, `welcome_error`, `with_cap`
+// These functions are ignored because they are not marked as `pub`: `acquire_locks`, `apply_past_epoch_deletion`, `apply_past_epoch_policy`, `build_credential_with_key`, `check_signer_suits`, `commit_deletion`, `commit`, `db`, `extension_types`, `external_joiner_capabilities`, `external_psk_id`, `forget_group`, `group_info_message`, `hex`, `is_reinit`, `key_package_capabilities`, `leaf_node_info`, `leave_out_psk_proposals`, `load_for_external_join`, `load_for_group`, `load_for_welcome`, `load_global`, `load_group_to_commit`, `load_group_to_send`, `load_group`, `max_epochs_to_native`, `member_info`, `message_origin`, `native_to_past_epoch_policy`, `new_group_error`, `own_private_message_error`, `process_inspected`, `proposal_info`, `proposal_type_of`, `sender_info`, `serialize_proposal_ref`, `staged_commit_info`, `unix_seconds_to_system_time`, `update_leaf_parameters`, `welcome_error`, `with_cap`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OpLocks`, `OpSession`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `crypto`, `rand`, `storage`
 
@@ -417,6 +417,13 @@ abstract class MlsEngine implements RustOpaqueInterface {
     required List<int> groupIdBytes,
   });
 
+  /// The GroupInfo of the group's current epoch, signed by this member, as the
+  /// MLS message `joinGroupExternalCommit` and `joinGroupExternalCommitV2`
+  /// read. The ratchet tree is in it.
+  ///
+  /// It is not encrypted, and whoever has it can join the group by external
+  /// commit, and remove a member with that commit. What to check before
+  /// applying one: `SECURITY.md`, known limitation 7.
   Future<Uint8List> exportGroupInfo({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
@@ -504,6 +511,8 @@ abstract class MlsEngine implements RustOpaqueInterface {
 
   Future<Uint8List> groupEpochAuthenticator({required List<int> groupIdBytes});
 
+  /// All extensions of the group's current context, encoded as one list, as
+  /// `MlsGroupContextInfo.extensions` holds them.
   Future<Uint8List> groupExtensions({required List<int> groupIdBytes});
 
   Future<bool> groupHasPendingProposals({required List<int> groupIdBytes});
@@ -1148,6 +1157,11 @@ abstract class MlsEngine implements RustOpaqueInterface {
 class AddMembersResult {
   final Uint8List commit;
   final Uint8List welcome;
+
+  /// The GroupInfo of the epoch the commit creates, as `exportGroupInfo`
+  /// returns it: from it a client can join by external commit.
+  /// `CommitResult.groupInfo` says when to hand one out and who can use it.
+  /// Null when `useRatchetTreeExtension` is off in the group's configuration.
   final Uint8List? groupInfo;
 
   const AddMembersResult({
@@ -1182,15 +1196,21 @@ class CommitResult {
   /// `mergePendingCommit`, then send the Welcome.
   final Uint8List? welcome;
 
-  /// The GroupInfo of the epoch the commit creates, when it was asked for.
+  /// The GroupInfo of the epoch the commit creates, as the MLS message the
+  /// external joins read. `flexibleCommit` makes one as its options ask, the
+  /// other calls when `useRatchetTreeExtension` is on in the group's
+  /// configuration. One that `flexibleCommit` makes with its option
+  /// `useRatchetTreeExtension` off has no ratchet tree in it, and who joins
+  /// from it needs `ratchetTreeBytes` too.
   ///
   /// Publish it, like the Welcome, only once the delivery service has
   /// accepted `commit`: a party joining by external commit from it would
   /// otherwise enter an epoch that may never happen.
   ///
-  /// It is not encrypted. With `FlexibleCommitOptions.groupInfoExtensions`
-  /// it carries those extensions, and it is created only when
-  /// `createGroupInfo` asks for it.
+  /// It is not encrypted, and whoever has it can join the group by external
+  /// commit. With `FlexibleCommitOptions.groupInfoExtensions` it carries
+  /// those extensions, and it is created only when `createGroupInfo` asks for
+  /// it.
   final Uint8List? groupInfo;
 
   const CommitResult({required this.commit, this.welcome, this.groupInfo});
@@ -1243,6 +1263,11 @@ class CreateMessageResult {
 class ExternalJoinResult {
   final Uint8List groupId;
   final Uint8List commit;
+
+  /// The GroupInfo of the epoch the commit creates, as `exportGroupInfo`
+  /// returns it: from it the next client can join. `CommitResult.groupInfo`
+  /// says when to hand one out and who can use it. Null when
+  /// `useRatchetTreeExtension` is off in the `config` of the join.
   final Uint8List? groupInfo;
 
   const ExternalJoinResult({

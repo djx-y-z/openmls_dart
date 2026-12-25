@@ -169,6 +169,17 @@ fn load_group_to_commit(group_id: &[u8], provider: &OpSession<'_>) -> Result<Mls
     Ok(group)
 }
 
+/// The bytes of a GroupInfo as the external joins read them: as an MLS message.
+/// Some calls of OpenMLS return that message, others the GroupInfo alone.
+fn group_info_message(
+    group_info: Option<impl Into<MlsMessageOut>>,
+) -> Result<Option<Vec<u8>>, String> {
+    group_info
+        .map(|group_info| group_info.into().tls_serialize_detached())
+        .transpose()
+        .map_err(|e| format!("Failed to serialize group info: {}", e))
+}
+
 /// Takes the pre-shared key proposals out of the loaded `group`, for a commit
 /// that leaves the pending proposals out. The stored ones stay: the commit may
 /// be kept pending, and lose to one that takes them up.
@@ -599,12 +610,20 @@ pub struct JoinGroupResult {
 pub struct ExternalJoinResult {
     pub group_id: Vec<u8>,
     pub commit: Vec<u8>,
+    /// The GroupInfo of the epoch the commit creates, as `exportGroupInfo`
+    /// returns it: from it the next client can join. `CommitResult.groupInfo`
+    /// says when to hand one out and who can use it. Null when
+    /// `useRatchetTreeExtension` is off in the `config` of the join.
     pub group_info: Option<Vec<u8>>,
 }
 
 pub struct AddMembersResult {
     pub commit: Vec<u8>,
     pub welcome: Vec<u8>,
+    /// The GroupInfo of the epoch the commit creates, as `exportGroupInfo`
+    /// returns it: from it a client can join by external commit.
+    /// `CommitResult.groupInfo` says when to hand one out and who can use it.
+    /// Null when `useRatchetTreeExtension` is off in the group's configuration.
     pub group_info: Option<Vec<u8>>,
 }
 
@@ -619,15 +638,21 @@ pub struct CommitResult {
     /// send the commit, wait for the delivery service to accept it,
     /// `mergePendingCommit`, then send the Welcome.
     pub welcome: Option<Vec<u8>>,
-    /// The GroupInfo of the epoch the commit creates, when it was asked for.
+    /// The GroupInfo of the epoch the commit creates, as the MLS message the
+    /// external joins read. `flexibleCommit` makes one as its options ask, the
+    /// other calls when `useRatchetTreeExtension` is on in the group's
+    /// configuration. One that `flexibleCommit` makes with its option
+    /// `useRatchetTreeExtension` off has no ratchet tree in it, and who joins
+    /// from it needs `ratchetTreeBytes` too.
     ///
     /// Publish it, like the Welcome, only once the delivery service has
     /// accepted `commit`: a party joining by external commit from it would
     /// otherwise enter an epoch that may never happen.
     ///
-    /// It is not encrypted. With `FlexibleCommitOptions.groupInfoExtensions`
-    /// it carries those extensions, and it is created only when
-    /// `createGroupInfo` asks for it.
+    /// It is not encrypted, and whoever has it can join the group by external
+    /// commit. With `FlexibleCommitOptions.groupInfoExtensions` it carries
+    /// those extensions, and it is created only when `createGroupInfo` asks for
+    /// it.
     pub group_info: Option<Vec<u8>>,
 }
 
@@ -1778,10 +1803,7 @@ impl MlsEngine {
         let commit_bytes = commit_out
             .tls_serialize_detached()
             .map_err(|e| format!("Failed to serialize commit: {}", e))?;
-        let gi_bytes = group_info_opt
-            .map(|gi| gi.tls_serialize_detached())
-            .transpose()
-            .map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let gi_bytes = group_info_message(group_info_opt)?;
 
         self.commit(provider, Some(&gid)).await?;
 
@@ -1884,10 +1906,7 @@ impl MlsEngine {
         let commit_bytes = commit_out
             .tls_serialize_detached()
             .map_err(|e| format!("Failed to serialize commit: {}", e))?;
-        let gi_bytes = gi_opt
-            .map(|gi| gi.tls_serialize_detached())
-            .transpose()
-            .map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let gi_bytes = group_info_message(gi_opt)?;
 
         self.commit(provider, Some(&gid)).await?;
 
@@ -2001,6 +2020,8 @@ impl MlsEngine {
             .map_err(|e| format!("Failed to serialize credential: {}", e))
     }
 
+    /// All extensions of the group's current context, encoded as one list, as
+    /// `MlsGroupContextInfo.extensions` holds them.
     pub async fn group_extensions(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2093,6 +2114,13 @@ impl MlsEngine {
             .map_err(|e| format!("Failed to serialize ratchet tree: {}", e))
     }
 
+    /// The GroupInfo of the group's current epoch, signed by this member, as the
+    /// MLS message `joinGroupExternalCommit` and `joinGroupExternalCommitV2`
+    /// read. The ratchet tree is in it.
+    ///
+    /// It is not encrypted, and whoever has it can join the group by external
+    /// commit, and remove a member with that commit. What to check before
+    /// applying one: `SECURITY.md`, known limitation 7.
     pub async fn export_group_info(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2226,7 +2254,7 @@ impl MlsEngine {
 
         let commit_bytes = commit_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize commit: {}", e))?;
         let welcome_bytes = welcome_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
-        let gi_bytes = group_info_opt.map(|gi| gi.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let gi_bytes = group_info_message(group_info_opt)?;
 
         self.commit(provider, Some(&group_id_bytes)).await?;
 
@@ -2266,7 +2294,7 @@ impl MlsEngine {
 
         let commit_bytes = commit_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize commit: {}", e))?;
         let welcome_bytes = welcome_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
-        let gi_bytes = group_info_opt.map(|gi| gi.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let gi_bytes = group_info_message(group_info_opt)?;
 
         self.commit(provider, Some(&group_id_bytes)).await?;
 
@@ -2298,7 +2326,7 @@ impl MlsEngine {
 
         let commit_bytes = commit_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize commit: {}", e))?;
         let welcome_bytes: Option<Vec<u8>> = welcome_opt.map(|w: MlsMessageOut| w.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
-        let gi_bytes = group_info_opt.map(|gi| gi.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let gi_bytes = group_info_message(group_info_opt)?;
 
         self.commit(provider, Some(&group_id_bytes)).await?;
 
@@ -2323,12 +2351,12 @@ impl MlsEngine {
         let bundle = group
             .self_update(&provider, &signer, LeafNodeParameters::default())
             .map_err(|e| format!("Failed to self-update: {}", e))?;
-        let (commit_out, welcome_opt, group_info_opt) = bundle.into_contents();
+        let (commit_out, welcome_opt, group_info_opt) = bundle.into_messages();
         group.merge_pending_commit(&provider).map_err(|e| format!("Failed to merge pending commit: {}", e))?;
 
         let commit_bytes = commit_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize commit: {}", e))?;
-        let welcome_bytes: Option<Vec<u8>> = welcome_opt.map(|w: Welcome| w.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
-        let gi_bytes = group_info_opt.map(|gi| gi.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let welcome_bytes: Option<Vec<u8>> = welcome_opt.map(|w: MlsMessageOut| w.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
+        let gi_bytes = group_info_message(group_info_opt)?;
 
         self.commit(provider, Some(&group_id_bytes)).await?;
 
@@ -2369,12 +2397,12 @@ impl MlsEngine {
         let bundle = group
             .self_update_with_new_signer(&provider, &old_signer, new_signer_bundle, LeafNodeParameters::default())
             .map_err(|e| format!("Failed to self-update with new signer: {}", e))?;
-        let (commit_out, welcome_opt, group_info_opt) = bundle.into_contents();
+        let (commit_out, welcome_opt, group_info_opt) = bundle.into_messages();
         group.merge_pending_commit(&provider).map_err(|e| format!("Failed to merge pending commit: {}", e))?;
 
         let commit_bytes = commit_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize commit: {}", e))?;
-        let welcome_bytes: Option<Vec<u8>> = welcome_opt.map(|w: Welcome| w.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
-        let gi_bytes = group_info_opt.map(|gi| gi.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let welcome_bytes: Option<Vec<u8>> = welcome_opt.map(|w: MlsMessageOut| w.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
+        let gi_bytes = group_info_message(group_info_opt)?;
 
         self.commit(provider, Some(&group_id_bytes)).await?;
 
@@ -2415,7 +2443,7 @@ impl MlsEngine {
 
         let commit_bytes = result.commit.tls_serialize_detached().map_err(|e| format!("Failed to serialize commit: {}", e))?;
         let welcome_bytes = result.welcome.tls_serialize_detached().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
-        let gi_bytes = result.group_info.map(|gi| gi.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let gi_bytes = group_info_message(result.group_info)?;
 
         self.commit(provider, Some(&group_id_bytes)).await?;
 
@@ -2852,7 +2880,7 @@ impl MlsEngine {
 
         let commit_bytes = commit_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize commit: {}", e))?;
         let welcome_bytes: Option<Vec<u8>> = welcome_opt.map(|w: MlsMessageOut| w.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
-        let gi_bytes = group_info_opt.map(|gi| gi.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let gi_bytes = group_info_message(group_info_opt)?;
 
         self.commit(provider, Some(&group_id_bytes)).await?;
 
@@ -2958,7 +2986,7 @@ impl MlsEngine {
 
         let commit_bytes = commit_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize commit: {}", e))?;
         let welcome_bytes: Option<Vec<u8>> = welcome_opt.map(|w: MlsMessageOut| w.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
-        let gi_bytes = group_info_opt.map(|gi| gi.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let gi_bytes = group_info_message(group_info_opt)?;
 
         self.commit(provider, Some(&group_id_bytes)).await?;
 
@@ -3076,7 +3104,7 @@ impl MlsEngine {
         let (commit_out, welcome_opt, gi_opt) = bundle.into_messages();
         let commit_bytes = commit_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize commit: {}", e))?;
         let welcome_bytes: Option<Vec<u8>> = welcome_opt.map(|w| w.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize welcome: {}", e))?;
-        let gi_bytes = gi_opt.map(|gi| gi.tls_serialize_detached()).transpose().map_err(|e| format!("Failed to serialize group info: {}", e))?;
+        let gi_bytes = group_info_message(gi_opt)?;
 
         self.commit(provider, Some(&group_id_bytes)).await?;
 

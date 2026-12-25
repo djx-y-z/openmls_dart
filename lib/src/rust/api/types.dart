@@ -9,9 +9,12 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored because they are not marked as `pub`: `capabilities_to_native`, `ciphersuite_to_native`, `extension_from_mls`, `extension_to_mls`, `extensions_from_mls`, `external_senders_to_mls`, `is_default_extension_type`, `native_to_ciphersuite`, `suite_of_former_code_point`, `was_renumbered`, `wire_format_to_native`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `LeafUses`
 
-/// Decodes the data of an `ExternalSenders` extension (type 0x0005) — as
-/// `groupContextExtensions` or `exportGroupContext` report it — into its
-/// entries.
+/// Decodes the data of an `ExternalSenders` extension (type 0x0005), as
+/// `StagedCommitInfo.groupContextExtensions` reports it, into its entries.
+///
+/// It takes the data of that one extension. `groupExtensions` and
+/// `exportGroupContext` return all extensions encoded as one list: given that
+/// list, this call fails, or returns an entry the group does not have.
 List<MlsExternalSenderInfo> decodeExternalSenders({required List<int> data}) =>
     RustLib.instance.api.crateApiTypesDecodeExternalSenders(data: data);
 
@@ -459,6 +462,8 @@ class MlsGroupContextInfo {
   final MlsCiphersuite ciphersuite;
   final Uint8List treeHash;
   final Uint8List confirmedTranscriptHash;
+
+  /// All extensions of the group context, encoded as one list.
   final Uint8List extensions;
 
   const MlsGroupContextInfo({
