@@ -96,8 +96,8 @@ impl MlsSignatureKeyPair {
     /// a full key pair with private key, use `fromRaw()`.
     #[flutter_rust_bridge::frb(sync)]
     pub fn deserialize_public(bytes: Vec<u8>) -> Result<MlsSignatureKeyPair, String> {
-        let skp: SerializableKeyPair =
-            serde_json::from_slice(&bytes).map_err(|e| format!("Failed to deserialize key pair: {}", e))?;
+        let skp: SerializableKeyPair = serde_json::from_slice(&bytes)
+            .map_err(|e| format!("Failed to deserialize key pair: {}", where_it_stopped(&e)))?;
         let scheme = SignatureScheme::try_from(skp.scheme)
             .map_err(|_| format!("Invalid signature scheme: {}", skp.scheme))?;
         // Reconstruct with empty private key — only use for public key operations
@@ -143,11 +143,18 @@ pub fn serialize_signer(
     result
 }
 
+/// Where the parser stopped, and nothing of what it read. `serde_json` quotes a
+/// value it did not expect, and in a signer that value can be the private key:
+/// one an application stored as text, for example. Error messages end up in logs.
+fn where_it_stopped(error: &serde_json::Error) -> String {
+    format!("unexpected content at line {}, column {}", error.line(), error.column())
+}
+
 /// Reconstruct a `SignatureKeyPair` from raw signer bytes (JSON-serialized).
 /// Zeroizes the input bytes regardless of success or failure.
 pub(crate) fn signer_from_bytes(mut signer_bytes: Vec<u8>) -> Result<SignatureKeyPair, String> {
     let result = serde_json::from_slice::<SerializableSigner>(&signer_bytes)
-        .map_err(|e| format!("Failed to deserialize signer: {}", e));
+        .map_err(|e| format!("Failed to deserialize signer: {}", where_it_stopped(&e)));
     signer_bytes.zeroize(); // Always zeroize, even on error
     let mut skp = result?;
     let scheme = SignatureScheme::try_from(skp.scheme)
@@ -157,4 +164,30 @@ pub(crate) fn signer_from_bytes(mut signer_bytes: Vec<u8>) -> Result<SignatureKe
         std::mem::take(&mut skp.private),
         std::mem::take(&mut skp.public),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `serde_json` did not expect it quotes, and in signer bytes that can
+    /// be the private key. It must not get into a message an application logs.
+    #[test]
+    fn unreadable_key_bytes_are_not_quoted_in_the_error() {
+        const SECRET: &str = "VEhFLVBSSVZBVEUtS0VZ";
+        let private = format!(r#"{{"private":"{SECRET}","public":[1],"scheme":2055}}"#);
+        let public = format!(r#"{{"public":"{SECRET}","scheme":2055}}"#);
+        let bare = format!(r#""{SECRET}""#);
+
+        for error in [
+            signer_from_bytes(private.into_bytes()).err(),
+            signer_from_bytes(bare.clone().into_bytes()).err(),
+            MlsSignatureKeyPair::deserialize_public(public.into_bytes()).err(),
+            MlsSignatureKeyPair::deserialize_public(bare.into_bytes()).err(),
+        ] {
+            let error = error.expect("such bytes are refused");
+            assert!(!error.contains(SECRET), "{error}");
+            assert!(error.contains("line 1, column"), "{error}");
+        }
+    }
 }

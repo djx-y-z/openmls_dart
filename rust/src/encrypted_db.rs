@@ -231,6 +231,24 @@ impl EncryptedDb {
             ));
         }
 
+        // Empty the journal with every commit. `DELETE` does not, together with
+        // the exclusive locking mode below: SQLite then keeps the file, and ends
+        // a transaction by overwriting its first 28 bytes. What follows them are
+        // pages as they were before the last writes, with the secrets that an
+        // operation has just deleted. They are encrypted like the database, but
+        // they would stay until the engine is closed, or after a crash until
+        // another one writes.
+        conn.execute_batch("PRAGMA journal_size_limit = 0;")
+            .map_err(|e| format!("Failed to set journal_size_limit: {e}"))?;
+        let journal_size_limit: i64 = conn
+            .query_row("PRAGMA journal_size_limit;", [], |row| row.get(0))
+            .map_err(|e| format!("Failed to read journal_size_limit: {e}"))?;
+        if journal_size_limit != 0 {
+            return Err(format!(
+                "journal_size_limit is {journal_size_limit}, expected 0"
+            ));
+        }
+
         // fsync on every commit, so a crash cannot lose an operation that was
         // reported as done. Deliberately *not* `fullfsync`: on Apple platforms
         // that additionally flushes the drive's own write cache, which measured
@@ -902,13 +920,9 @@ impl EncryptedDb {
             .await
             .map_err(|e| format!("put schema_version.await failed: {e}"))?;
 
-        txn.commit()
-            .map_err(|e| format!("commit schema_version failed: {e}"))?
-            .await
-            .map_err(|e| format!("commit schema_version.await failed: {e}"))?;
-
+        let saved = Self::idb_commit(txn).await;
         db.close();
-        Ok(())
+        saved.map_err(|e| format!("Failed to save the schema version: {e}"))
     }
 
     /// Load all global entries (key starts with a global label prefix).
@@ -1036,12 +1050,9 @@ impl EncryptedDb {
                 .map_err(|e| format!("delete.await failed: {e}"))?;
         }
 
-        txn.commit()
-            .map_err(|e| format!("commit failed: {e}"))?
-            .await
-            .map_err(|e| format!("commit.await failed: {e}"))?;
+        let saved = Self::idb_commit(txn).await;
         db.close();
-        Ok(())
+        saved
     }
 
     /// Close the database. On WASM, this is a no-op (IDB connections are per-operation).
@@ -1050,6 +1061,34 @@ impl EncryptedDb {
     }
 
     // -- IDB helpers --
+
+    /// Commit a write transaction, and fail unless the browser saved it.
+    ///
+    /// Awaiting the commit is not enough. That the disk or the origin's quota
+    /// is full can show only now, after every `put` has succeeded: the browser
+    /// then rolls the transaction back and fires `abort` and no `error`, which
+    /// `idb` returns as `Ok(TransactionResult::Aborted)`. A caller that is not
+    /// told goes on as if its state were stored, and hands out a message or a
+    /// commit made from it.
+    async fn idb_commit(txn: idb::Transaction) -> Result<(), String> {
+        // `commit` takes the transaction, and only the transaction knows why it
+        // was rolled back.
+        let handle = wasm_bindgen::JsValue::from(txn);
+        let result = idb::Transaction::try_from(handle.clone())
+            .map_err(|e| format!("transaction handle failed: {e}"))?
+            .commit()
+            .map_err(|e| format!("commit failed: {e}"))?
+            .await
+            .map_err(|e| format!("commit.await failed: {e}"))?;
+        if result.is_committed() {
+            return Ok(());
+        }
+        let reason = idb::Transaction::try_from(handle)
+            .ok()
+            .and_then(|txn| txn.error())
+            .map_or_else(|| "it gave no reason".to_string(), |e| format!("{e:?}"));
+        Err(format!("the browser rolled the write back and saved none of it: {reason}"))
+    }
 
     async fn idb_open(&self) -> Result<idb::Database, String> {
         use idb::{DatabaseEvent, Factory, ObjectStoreParams};
@@ -1280,7 +1319,7 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.path);
             // Rollback journals are named "<database>-journal". SQLite removes
-            // one on commit; this only catches a run that died mid-write.
+            // one when the connection closes; this catches a run that died.
             let _ = std::fs::remove_file(std::path::PathBuf::from(format!(
                 "{}-journal",
                 self.path.display()
@@ -1435,9 +1474,36 @@ mod tests {
         assert_eq!(text("locking_mode"), "exclusive", "single writer");
         assert_eq!(text("cipher_memory_security"), "1", "wipe SQLCipher buffers");
         assert_eq!(number("synchronous"), 2, "synchronous must be FULL");
+        assert_eq!(number("journal_size_limit"), 0, "old pages must not stay");
         // fullfsync stays off on purpose — see `apply_pragmas`. Asserted so
         // that turning it on becomes a deliberate change with a test to update.
         assert_eq!(number("fullfsync"), 0, "fullfsync costs 16 ms per operation");
+    }
+
+    #[test]
+    fn the_journal_is_empty_between_operations() {
+        // Without `journal_size_limit` this file holds the pages the operation
+        // has just changed, as they were before it.
+        let temp = TempDb::new("journal");
+        let db = open_db(temp.as_str()).expect("open");
+        let journal = || {
+            // Exclusive locking keeps the file. Were it gone, or somewhere else,
+            // an empty one would prove nothing.
+            std::fs::metadata(format!("{}-journal", temp.as_str()))
+                .expect("the journal stays while the database is open")
+                .len()
+        };
+
+        store(&db, b"EncryptionKeyPair/spent", &[0x5a; 6000]);
+        assert_eq!(journal(), 0, "after a write");
+
+        let delete = StorageUpdates {
+            upserts: Vec::new(),
+            deletes: vec![b"EncryptionKeyPair/spent".to_vec()],
+        };
+        block_on(db.save_updates(delete, None)).expect("delete");
+        assert_eq!(journal(), 0, "after a deletion");
+        assert!(block_on(db.load_global()).expect("load").is_empty());
     }
 
     #[test]
@@ -1758,6 +1824,7 @@ mod tests {
 #[cfg(all(test, target_arch = "wasm32"))]
 mod web_tests {
     use super::*;
+    use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
     wasm_bindgen_test_configure!(run_in_browser);
@@ -1790,5 +1857,62 @@ mod web_tests {
             .await
             .expect("the migration lock must be released when open returns");
         assert!(after.is_held(), "this browser must expose navigator.locks");
+    }
+
+    /// Has the browser roll back every write to the database `name`, the way it
+    /// does when the disk or the origin's quota turns out to be full: each `put`
+    /// succeeds, and the transaction is aborted when it commits. Returns the
+    /// function that ends this. For one database, because the tests share a page.
+    fn roll_back_writes_to(name: &str) -> js_sys::Function {
+        js_sys::Function::new_with_args(
+            "name",
+            "const prototype = IDBTransaction.prototype, commit = prototype.commit;
+             prototype.commit = function () {
+               return this.db.name === name ? this.abort() : commit.call(this);
+             };
+             return () => { prototype.commit = commit; };",
+        )
+        .call1(&JsValue::NULL, &name.into())
+        .expect("replace IDBTransaction.commit")
+        .unchecked_into()
+    }
+
+    /// A write the browser rolled back has to fail. The caller would otherwise
+    /// hand out a message or a commit whose state was never stored.
+    #[wasm_bindgen_test]
+    async fn a_write_the_browser_rolls_back_fails() {
+        let name = format!("openmls_frb_test_full_{}", js_sys::Date::now() as u64);
+        let open = || EncryptedDb::open(name.clone(), vec![7u8; 32]);
+        let value = |v: &[u8]| StorageUpdates {
+            upserts: vec![(b"KeyPackage/full".to_vec(), v.to_vec())],
+            deletes: Vec::new(),
+        };
+        let refused = |what: &str, result: Result<(), String>| {
+            let error = result.err().unwrap_or_else(|| panic!("{what} was reported as saved"));
+            assert!(error.contains("rolled the write back"), "{what}: {error}");
+        };
+
+        // The first write of a new database is its schema version.
+        let end = roll_back_writes_to(&name);
+        refused("the schema version", open().await.map(|_| ()));
+        end.call0(&JsValue::NULL).expect("restore commit");
+
+        let db = open().await.expect("open once there is room");
+        db.save_updates(value(b"first"), None).await.expect("save");
+
+        let end = roll_back_writes_to(&name);
+        refused("an update", db.save_updates(value(b"second"), None).await);
+        let delete = StorageUpdates {
+            upserts: Vec::new(),
+            deletes: vec![b"KeyPackage/full".to_vec()],
+        };
+        refused("a deletion", db.save_updates(delete, None).await);
+        end.call0(&JsValue::NULL).expect("restore commit");
+
+        // Nothing of either was kept, and the database goes on working.
+        let stored = || async { db.load_global().await.expect("load") };
+        assert_eq!(stored().await, vec![(b"KeyPackage/full".to_vec(), b"first".to_vec())]);
+        db.save_updates(value(b"second"), None).await.expect("save again");
+        assert_eq!(stored().await, vec![(b"KeyPackage/full".to_vec(), b"second".to_vec())]);
     }
 }

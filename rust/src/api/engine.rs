@@ -841,8 +841,9 @@ impl MlsEngine {
     ///     to cannot be recovered without parsing the URI, so such a database
     ///     would get neither owner-only permissions nor the lock file below.
     ///   - **WASM**: IndexedDB database name (e.g. `"mls_account_123"`).
-    ///     `":memory:"` generates a unique random name per instance to match the
-    ///     native ephemeral behavior.
+    ///     `":memory:"` stands for a new name with every engine, so no two share
+    ///     a database. ⚠ It is not in memory: the database stays in the browser,
+    ///     encrypted, until the site's data is cleared.
     ///   - Tip: include an account identifier in the path to isolate data per user
     ///     (e.g. `"mls_{account_id}.db"` on native, `"mls_{account_id}"` on web).
     ///
@@ -2062,6 +2063,16 @@ impl MlsEngine {
     // MEMBER MANAGEMENT (mutating)
     // ═══════════════════════════════════════════════════════════
 
+    /// Adds members by their key packages, in one commit.
+    ///
+    /// The commit goes to the other members, the Welcome to the new ones. A key
+    /// package that is not valid, an expired one for example, fails the call for
+    /// all of them.
+    ///
+    /// The commit is applied to this engine's group at once. If the delivery
+    /// service then takes another member's commit for the same epoch, this
+    /// client is left in an epoch of its own. To wait for the answer, use
+    /// `flexibleCommit` with `keepPending`.
     pub async fn add_members(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2099,6 +2110,13 @@ impl MlsEngine {
         Ok(AddMembersResult { commit: commit_bytes, welcome: welcome_bytes, group_info: gi_bytes })
     }
 
+    /// `addMembers` with a commit that gives this member no new keys, which makes
+    /// it smaller.
+    ///
+    /// The commit is applied to this engine's group at once. If the delivery
+    /// service then takes another member's commit for the same epoch, this
+    /// client is left in an epoch of its own. To wait for the answer, use
+    /// `flexibleCommit` with `keepPending`.
     pub async fn add_members_without_update(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2132,6 +2150,13 @@ impl MlsEngine {
         Ok(AddMembersResult { commit: commit_bytes, welcome: welcome_bytes, group_info: gi_bytes })
     }
 
+    /// Removes the members at `memberIndices` (`MlsMemberInfo.index`), in one
+    /// commit.
+    ///
+    /// The commit is applied to this engine's group at once. If the delivery
+    /// service then takes another member's commit for the same epoch, this
+    /// client is left in an epoch of its own. To wait for the answer, use
+    /// `flexibleCommit` with `keepPending`.
     pub async fn remove_members(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2157,6 +2182,12 @@ impl MlsEngine {
         Ok(CommitResult { commit: commit_bytes, welcome: welcome_bytes, group_info: gi_bytes })
     }
 
+    /// Gives this member new keys, in a commit.
+    ///
+    /// The commit is applied to this engine's group at once. If the delivery
+    /// service then takes another member's commit for the same epoch, this
+    /// client is left in an epoch of its own. To wait for the answer, use
+    /// `flexibleCommit` with `keepPending`.
     pub async fn self_update(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2181,6 +2212,18 @@ impl MlsEngine {
         Ok(CommitResult { commit: commit_bytes, welcome: welcome_bytes, group_info: gi_bytes })
     }
 
+    /// Gives this member new keys, a new signature key and a new credential, in a
+    /// commit. Every later call for this group takes `newSignerBytes` as its
+    /// signer.
+    ///
+    /// The leaf keeps its lists of capabilities. So a credential of a type that
+    /// is not among them is refused: list it first, with `proposeSelfUpdate` and
+    /// `leafNodeCapabilities`. Every other member's leaf has to list it too.
+    ///
+    /// The commit is applied to this engine's group at once, and no call makes
+    /// the same commit and waits. If the delivery service then takes another
+    /// member's commit for the same epoch, this client is left in an epoch of its
+    /// own. `proposeSelfUpdateWithNewSigner` leaves the commit to another member.
     pub async fn self_update_with_new_signer(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2217,6 +2260,13 @@ impl MlsEngine {
         Ok(CommitResult { commit: commit_bytes, welcome: welcome_bytes, group_info: gi_bytes })
     }
 
+    /// Removes members and adds others, in one commit. See `removeMembers` and
+    /// `addMembers`.
+    ///
+    /// The commit is applied to this engine's group at once. If the delivery
+    /// service then takes another member's commit for the same epoch, this
+    /// client is left in an epoch of its own. To wait for the answer, use
+    /// `flexibleCommit` with `keepPending`.
     pub async fn swap_members(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2426,15 +2476,12 @@ impl MlsEngine {
     /// every member's leaf lists that type, this member's present one included:
     /// it takes a `proposeSelfUpdate` with the type in its lists first.
     ///
-    /// The new signer is stored before the proposal is created, matching
-    /// `selfUpdateWithNewSigner`, so the key is available to sign with once the
-    /// proposal is committed. Fails if a commit is already pending.
-    ///
-    /// Availability rests on this crate not enabling openmls's
-    /// `virtual-clients-draft` feature. Upstream gates this function on
-    /// `not(virtual-clients-draft)`, its own `test-utils`, or `test` — and that
-    /// `test-utils` was deliberately dropped from the shipped binary in 3.0.0,
-    /// so `not(virtual-clients-draft)` is the only arm holding it open here.
+    /// Keep the new signer yourself: once the proposal is committed, every call
+    /// for this group takes it as its signer, and no call returns it. Fails if a
+    /// commit is already pending.
+    // Upstream has this function only without its `virtual-clients-draft` feature,
+    // or with `test-utils`, which this crate must not enable (see "Feature Graph
+    // Gate" in CLAUDE.md). So that first feature has to stay off as well.
     #[allow(clippy::too_many_arguments)]
     pub async fn propose_self_update_with_new_signer(
         &self,
@@ -2481,6 +2528,14 @@ impl MlsEngine {
         })
     }
 
+    /// Proposes an external pre-shared key (RFC 9420 §8.4).
+    ///
+    /// ⚠ **No member on this package can commit it.** The package has no call
+    /// that stores a pre-shared key, so a commit that takes the proposal up
+    /// fails, and so does processing one that another member made. While the
+    /// proposal is pending, every call that makes a commit fails, `flexibleCommit`
+    /// without `consumePendingProposals` included, for this member and for each
+    /// one that has processed the proposal. `clearPendingProposals` ends that.
     pub async fn propose_external_psk(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2620,6 +2675,12 @@ impl MlsEngine {
     // COMMIT / MERGE OPERATIONS (mutating)
     // ═══════════════════════════════════════════════════════════
 
+    /// Commits every pending proposal, whoever sent it, except a ReInit.
+    ///
+    /// The commit is applied to this engine's group at once. If the delivery
+    /// service then takes another member's commit for the same epoch, this
+    /// client is left in an epoch of its own. To wait for the answer, use
+    /// `flexibleCommit` with `keepPending`.
     pub async fn commit_to_pending_proposals(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2643,6 +2704,8 @@ impl MlsEngine {
         Ok(CommitResult { commit: commit_bytes, welcome: welcome_bytes, group_info: gi_bytes })
     }
 
+    /// Applies the commit that `flexibleCommit` left pending with `keepPending`.
+    /// Call it once the delivery service has accepted that commit.
     pub async fn merge_pending_commit(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2654,6 +2717,9 @@ impl MlsEngine {
         self.commit(provider, Some(&group_id_bytes)).await
     }
 
+    /// Drops the commit that `flexibleCommit` left pending with `keepPending`.
+    /// Call it when the delivery service has taken another commit, and never for
+    /// one that another member may have applied.
     pub async fn clear_pending_commit(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2665,6 +2731,13 @@ impl MlsEngine {
         self.commit(provider, Some(&group_id_bytes)).await
     }
 
+    /// Drops every pending proposal, this member's own ones included.
+    ///
+    /// ⚠ **The other members keep theirs.** If one of them then commits a
+    /// proposal that was dropped here, this client cannot process that commit,
+    /// and reading the proposal's message again does not work either: it has to
+    /// join the group anew. So drop a proposal only if no other member will
+    /// commit it. To judge one before it is stored, use `inspectMessage`.
     pub async fn clear_pending_proposals(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2700,6 +2773,13 @@ impl MlsEngine {
         self.commit(provider, Some(&group_id_bytes)).await
     }
 
+    /// Replaces the extensions of the group context, in a commit. The list is the
+    /// whole of them: one it leaves out is gone.
+    ///
+    /// The commit is applied to this engine's group at once. If the delivery
+    /// service then takes another member's commit for the same epoch, this
+    /// client is left in an epoch of its own. To wait for the answer, use
+    /// `flexibleCommit` with `keepPending`.
     pub async fn update_group_context_extensions(
         &self,
         group_id_bytes: Vec<u8>,
@@ -3105,6 +3185,8 @@ impl MlsEngine {
     // STORAGE CLEANUP (mutating)
     // ═══════════════════════════════════════════════════════════
 
+    /// Deletes everything this engine stores for the group. The other members do
+    /// not learn of it, and to them this client is still one.
     pub async fn delete_group(
         &self,
         group_id_bytes: Vec<u8>,
@@ -3122,6 +3204,12 @@ impl MlsEngine {
             .await
     }
 
+    /// Deletes a key package and its private keys. A Welcome made with it can no
+    /// longer be joined.
+    ///
+    /// `keyPackageRefBytes` is the TLS-serialized KeyPackageRef (RFC 9420 §5.2),
+    /// a length byte and the hash. The package has no call that computes it. A
+    /// reference that matches no stored key package is not an error.
     pub async fn delete_key_package(
         &self,
         key_package_ref_bytes: Vec<u8>,
@@ -3414,8 +3502,9 @@ impl MlsEngine {
         crate::encrypted_db::LATEST_SCHEMA_VERSION
     }
 
-    /// Close the engine, wiping the encryption key from memory and closing the
-    /// database connection. After calling this, all operations will fail with
+    /// Close the engine and its database connection, and let go of the
+    /// encryption key: SQLCipher wipes its copy, and on the web the `CryptoKey`
+    /// is left to the browser. After calling this, all operations will fail with
     /// "MlsEngine is closed". Idempotent — calling close on an already-closed
     /// engine is a no-op.
     pub async fn close(&self) -> Result<(), String> {
@@ -5133,6 +5222,24 @@ mod leaf_capabilities_tests {
                 },
             );
             assert!(key_package.is_err(), "a key package without the {missing}");
+        }
+        // So do the extensions of the key package around the leaf. OpenMLS makes
+        // that one, and whoever adds it refuses it.
+        for last_resort in [false, true] {
+            let error = key_package_lists(
+                &alice,
+                KeyPackageOptions {
+                    last_resort,
+                    capabilities: Some(MlsCapabilities {
+                        extensions: vec![APP_EXTENSION + 1],
+                        ..nothing_given()
+                    }),
+                    key_package_extensions: Some(vec![extension(APP_EXTENSION)]),
+                    ..options()
+                },
+            )
+            .expect_err("a key package without the type of its own extension");
+            assert!(error.contains(&format!("0x{APP_EXTENSION:04x}")), "{error}");
         }
         assert_eq!(block_on(alice.engine.group_ids()), Ok(vec![]), "nothing was stored");
     }

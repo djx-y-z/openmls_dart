@@ -58,7 +58,9 @@ pub enum MlsCiphersuite {
     ///   side-channel-resistance verification).
     ///
     /// This is the only suite whose HPKE operations are delegated to the
-    /// libcrux provider; every other suite runs on RustCrypto.
+    /// libcrux provider; every other suite runs on RustCrypto. The SHAKE256
+    /// that derives the key pairs of a commit is libcrux's on every
+    /// post-quantum suite.
     Mls256XwingChacha20poly1305Sha256Ed25519,
 
     // ---------------------------------------------------------------------
@@ -198,7 +200,8 @@ pub struct MlsPendingProposalInfo {
 /// leaf that leaves some of it out would be refused by every other member, so
 /// the call that would create it fails instead.
 pub struct MlsCapabilities {
-    /// Supported protocol versions (1 = MLS 1.0). Empty: MLS 1.0.
+    /// Supported protocol versions (1 = MLS 1.0). Empty: MLS 1.0. A list that
+    /// leaves MLS 1.0 out gets it added, since there is no other version yet.
     pub versions: Vec<u16>,
     /// Supported ciphersuites, as raw MLS code points. Empty: the one
     /// ciphersuite the leaf is for.
@@ -684,6 +687,20 @@ pub(crate) fn capabilities_to_native(
         }
     } else {
         extensions.extend(caps.extensions.iter().map(|&e| ExtensionType::from(e)));
+        // OpenMLS checks the leaf's own extensions against the list, but not
+        // those of the key package around it: that one is made, and whoever adds
+        // it refuses it.
+        let missing = leaf
+            .extensions
+            .iter()
+            .find(|&&used| !is_default_extension_type(used) && !extensions.contains(&used));
+        if let Some(&missing) = missing {
+            return Err(format!(
+                "Extension type 0x{:04x} is used by the leaf or its key package but not listed in \
+                 the extensions of the capabilities",
+                u16::from(missing)
+            ));
+        }
     }
     if leaf.last_resort && !extensions.contains(&ExtensionType::LastResort) {
         extensions.push(ExtensionType::LastResort);

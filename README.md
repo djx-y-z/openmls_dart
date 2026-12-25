@@ -17,6 +17,9 @@ Dart bindings for [OpenMLS](https://github.com/openmls/openmls), providing a Rus
 | **Support** | SDK 24+ | 13.0+ | 10.15+ | arm64, x64 | x64     | WASM |
 | **Arch**    | arm64, armv7, x64 | arm64, x64 (sim) | arm64, x64 | arm64, x64 | x64 | wasm32 |
 
+Linux needs glibc 2.38 or later: Ubuntu 24.04, Debian 13 and Fedora 39 have it, Ubuntu 22.04 and
+Debian 12 do not.
+
 ## Features
 
 - **MLS Protocol (RFC 9420)**: Secure group messaging with forward secrecy and post-compromise security
@@ -91,7 +94,9 @@ fallback**: a break of ML-KEM (or ML-DSA) breaks the suite outright.
 ML-KEM-768 combined with X25519, so group secrets stay confidential if *either*
 component remains unbroken. It is the only suite whose HPKE operations run on
 [libcrux](https://github.com/cryspen/libcrux) (formally verified ML-KEM); every
-other suite, classical and post-quantum alike, runs on RustCrypto.
+other suite, classical and post-quantum alike, runs on RustCrypto. One step is
+libcrux's on all ten post-quantum suites: the SHAKE256 that derives the key pairs
+of a commit.
 
 - **libcrux is pre-1.0 and not fully audited.** Its ML-KEM source is formally
   verified (hax/F*: correctness, secret independence, panic freedom), but
@@ -134,13 +139,16 @@ ones will do, since they are filled with what the new leaf uses, unless your
 group needs more of it, such as both credential types.
 
 Up to package 4.2.0 an empty list meant **every** suite the package supports,
-the post-quantum ones included, and a leaf made then keeps that list until it is
-replaced: `proposeSelfUpdate` with explicit `leafNodeCapabilities` replaces it.
+the post-quantum ones included, and a leaf made then keeps that list, whatever
+its member commits, until a `proposeSelfUpdate` with explicit
+`leafNodeCapabilities` replaces it.
 
 ### Post-quantum groups from package 4.2.0 and earlier
 
 **X-Wing groups (0x004D) carry over.** They keep their state, and members on
-4.2.0 and members on later releases work in one group.
+4.2.0 and members on later releases work in one group, as on the classical
+suites. One kind of commit is an exception: 4.2.0 refuses one that adds a client
+with GREASE extension types, and is left behind by it.
 
 **On the nine ML-KEM suites, members on the two sides of the upgrade cannot work
 together.** The current drafts derive the key pairs of a commit differently, so
@@ -148,15 +156,23 @@ neither side can apply the other's commits.
 
 - **0x0906 keeps its code point, and a group on it carries over as a whole.** It
   goes on once all its members have upgraded and nothing an earlier release made
-  for it is still under way: a commit, a Welcome or a group info. If you cannot
-  make sure of that, replace the group as below.
+  for it is still under way: a commit, a Welcome or a group info. Nothing stops a
+  client that is too early: it makes its commit, and the members on the other
+  release are left behind. If you cannot make sure of that, replace the group as
+  below.
 - **The other eight have new code points** (the table above has both), **and
-  their groups do not carry over.** MLS has no way to move a group to another
-  suite. An upgraded client can still read such a group, and the messages sent
+  their groups do not carry over.** A group keeps its suite: to change it, MLS
+  replaces the group (ReInit, RFC 9420 §11.2), and this package cannot start that.
+  An upgraded client can still read such a group, and the messages sent
   in the epoch the group is in. It refuses the next commit, so what was sent
   after that commit is lost to it. The calls that make something for the other
   members, such as a message, a commit or a proposal, fail with an error that
   points here, and key packages of earlier releases are refused.
+
+**If your users update on their own**, as with an app store, there is no moment at
+which all clients have upgraded. So replace these groups before the upgrade: in an
+update of your app that still uses 4.2.0, move them to X-Wing or a classical suite
+with steps 3 to 5.
 
 To replace a group:
 
@@ -165,7 +181,9 @@ To replace a group:
 3. Read what you still need from the old group, the list of its members
    (`groupMembers`) for one.
 4. Delete it on every client with `deleteGroup`.
-5. Let every client publish a new key package, and create the group again.
+5. Let every client publish a new key package in place of the old ones, and create
+   the group again. One old key package among those you pass to `addMembers` fails
+   the whole call.
 
 Steps 3 to 5 need nothing from your users: your application can do them by
 itself. Messages it has received and saved stay where it saved them, since this
@@ -181,7 +199,7 @@ of its own, replace them as well.
 | Group Lifecycle | Done | Create, join (Welcome, external commit), leave, inspect |
 | Member Management | Done | Add, remove, swap members |
 | Messaging | Done | Encrypt/decrypt application messages with AAD |
-| Proposals | Done | Add, remove, self-update, PSK, custom, group context extensions |
+| Proposals | Done | Add, remove, self-update, custom, group context extensions. An external PSK can be proposed but not committed: no call stores one yet |
 | Commits | Done | Pending proposals, flexible commit, merge/clear |
 | Key Packages | Done | Create with options (lifetime, last-resort), read and check the validity window |
 | Credentials | Done | Basic and X.509 credential types |
@@ -204,7 +222,7 @@ of its own, replace them as well.
 
 **Commit/Merge**: `commitToPendingProposals`, `mergePendingCommit`, `clearPendingCommit`, `clearPendingProposals`, `setConfiguration`, `updateGroupContextExtensions`, `flexibleCommit`
 
-**Messages**: `createMessage`, `processMessage`, `processMessageWithInspect`, `mlsMessageExtractGroupId`, `mlsMessageExtractEpoch`, `mlsMessageContentType`
+**Messages**: `createMessage`, `inspectMessage`, `processMessage`, `processMessageWithInspect`, `mlsMessageExtractGroupId`, `mlsMessageExtractEpoch`, `mlsMessageContentType`
 
 **Past Epoch Secrets**: `pastEpochDeletionPolicy`, `setPastEpochDeletionPolicyMaxEpochs`, `setPastEpochDeletionPolicyKeepAll`, `deleteAllPastEpochSecrets`, `deletePastEpochSecretsOlderThan`, `deletePastEpochSecretsBefore`, `deletePastEpochSecretsWithoutTimestamps`
 
@@ -239,7 +257,8 @@ void main() async {
   // Create an MlsEngine with encrypted storage.
   // - Native: SQLCipher database at the given file path
   // - Web: IndexedDB with AES-256-GCM encryption via Web Crypto API
-  // Use ":memory:" for ephemeral in-memory storage (testing).
+  // ":memory:" is for tests. On native the database lives in memory; on the web
+  // it is an ordinary one under a random name, and stays in the browser.
   final encryptionKey = Uint8List(32); // 32-byte key — store in platform secure storage!
   final engine = await MlsEngine.create(
     dbPath: ':memory:',
@@ -532,7 +551,7 @@ new version in `.copier-answers.yml`.
 
 **Key Properties:**
 - **MLS Protocol (RFC 9420)** - Standardized group key agreement with forward secrecy and post-compromise security
-- **Rust Implementation** - All cryptographic operations run in Rust (OpenMLS with RustCrypto backend; the experimental X-Wing post-quantum KEM is delegated to libcrux)
+- **Rust Implementation** - All cryptographic operations run in Rust (OpenMLS with RustCrypto backend; the experimental X-Wing post-quantum KEM is delegated to libcrux, and so is one derivation step of every post-quantum suite)
 - **Encrypted at Rest** - All MLS state encrypted via SQLCipher (native) or Web Crypto AES-256-GCM (WASM)
 - **Web Crypto on WASM** - Encryption key stored as non-extractable `CryptoKey` via `crypto.subtle` — raw bytes never persist in WASM memory
 - **Memory Safety** - Rust's ownership model prevents memory-related vulnerabilities
@@ -545,7 +564,7 @@ new version in `.copier-answers.yml`.
 - Use `SecureBytes.wrap()` or `.zeroize()` for sensitive data (serialized keys, shared secrets) — see [SECURITY.md](SECURITY.md)
 - Process MLS messages in order to maintain group state consistency
 - Tell who sent a message by `senderCredential`, not by `senderIndex`: the index is a leaf in the epoch the message was sent in (`messageEpoch`), and in a group that keeps past epochs (`maxPastEpochs` above zero) another member may hold that leaf now — see [SECURITY.md](SECURITY.md)
-- **Web deployment:** Enable strict CSP headers (`script-src 'self'`) and serve over HTTPS
+- **Web deployment:** Enable strict CSP headers (`script-src 'self' 'wasm-unsafe-eval'`) and serve over HTTPS
 
 See [SECURITY.md](SECURITY.md) for full security guidelines.
 
