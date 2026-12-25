@@ -518,6 +518,52 @@ void main() {
       );
     });
 
+    test('a member without the key can commit without the proposal, and in '
+        'no other way', () async {
+      await addBob();
+      await alice.storeExternalPsk(
+        pskId: utf8.encode('my-psk-id'),
+        psk: testEncryptionKey(),
+      );
+      await bob.processMessage(
+        groupIdBytes: groupIdBytes,
+        messageBytes: (await propose()).proposalMessage,
+      );
+
+      await expectLater(
+        bob.createMessage(
+          groupIdBytes: groupIdBytes,
+          signerBytes: bobId.signerBytes,
+          message: utf8.encode('hello'),
+        ),
+        throwsA(isA<Object>()),
+      );
+      await expectLater(
+        bob.selfUpdate(
+          groupIdBytes: groupIdBytes,
+          signerBytes: bobId.signerBytes,
+        ),
+        throwsA(isA<Object>()),
+      );
+      final commit = await bob.flexibleCommit(
+        groupIdBytes: groupIdBytes,
+        signerBytes: bobId.signerBytes,
+        options: FlexibleCommitOptions(
+          addKeyPackages: const [],
+          removeIndices: Uint32List(0),
+          forceSelfUpdate: true,
+          consumePendingProposals: false,
+          createGroupInfo: false,
+          useRatchetTreeExtension: false,
+        ),
+      );
+      await alice.processMessage(
+        groupIdBytes: groupIdBytes,
+        messageBytes: commit.commit,
+      );
+      expect(await secret(alice), await secret(bob));
+    });
+
     test('get past resumption PSK at epoch 0', () async {
       // The resumption PSK for the current epoch is available
       final psk = await alice.getPastResumptionPsk(

@@ -6,6 +6,8 @@
 
 - **openmls v0.10.0** — the fix for a possible timing leak in P-256 and P-384
   arithmetic; see *Security*.
+- **A security fix for commits made while a pre-shared key proposal is
+  pending** — see *Security*.
 - **Secrets that outlived their use are deleted** — copies of signature keys,
   keys of update proposals, past epochs, and what the journal file next to the
   database kept; see *Security*.
@@ -141,10 +143,11 @@
 - **External senders can propose a pre-shared key or a ReInit** —
   `processMessage` used to refuse both from a sender in the group's
   `ExternalSenders`. A member whose client is not built on this package may
-  commit such a ReInit, which closes the group. While a proposal of an external
-  pre-shared key is pending, from an external sender or from a member as before,
-  a member that has not stored the key cannot commit. `SECURITY.md` (known
-  limitation 8) says what ends that.
+  commit such a ReInit, which closes the group. While a proposal of a pre-shared
+  key is pending, from an external sender or from a member as before, a member
+  that does not have the key can neither send nor commit, except with
+  `flexibleCommit` and `consumePendingProposals: false`. `SECURITY.md` (known
+  limitation 8) says what to do about one.
 - **SQLCipher 4.21.0 with SQLite 3.54.1 and OpenSSL 4.1.0 in the native
   libraries** — up from 4.6.1, 3.46.1 and 3.6.3. OpenSSL no longer supports its
   3.6 series. Databases of earlier releases open as they are. If a page of the
@@ -161,6 +164,11 @@
 
 #### Security
 
+- **Commits made while a pre-shared key proposal is pending** — this release
+  fixes a security problem with them. The details will follow in a security
+  advisory of this repository. With an earlier release, look for a
+  `preSharedKey` in `groupPendingProposals` before every commit, and call
+  `clearPendingProposals` first if there is one.
 - **P-256 and P-384 no longer run on the arithmetic
   [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387) names**
   — the native libraries and the web module carry `crypto-bigint` 0.7.12, past
@@ -226,6 +234,11 @@
   join by external commit; if some members use Basic ones, it has to list both
   types in `leafNodeCapabilities`. In earlier releases the call succeeded, and
   the members refused the commit.
+- **`flexibleCommit` with `consumePendingProposals: false` needs no key of a
+  proposal it leaves out** — it asked for the key of a pending pre-shared key
+  proposal all the same, so a member that did not have it could not commit.
+- **A proposal that comes in twice is kept once** — `groupPendingProposals`
+  listed it twice.
 - **`deleteGroup` deletes a group that no longer loads** — it loaded the group
   first, so one whose entries OpenMLS could not read stayed, and its ID could not
   be used again.

@@ -8903,10 +8903,12 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// `storeExternalPsk`.
   ///
   /// ⚠ **Every other member needs the key too, and before it processes this
-  /// proposal.** While the proposal is pending at one that does not have it,
-  /// each of its calls that make a commit fails, `flexibleCommit` without
-  /// `consumePendingProposals` included, and it cannot process the commit that
-  /// takes the proposal up. Storing the key there ends that.
+  /// proposal.** One that does not have it cannot process the commit that takes
+  /// the proposal up. Nor can it send a message or make a commit while the
+  /// proposal is pending there, except with `flexibleCommit` without
+  /// `consumePendingProposals`. Storing the key there ends that. A member on
+  /// package 4.2.0 or earlier cannot store it: propose one only when all members
+  /// have upgraded.
   Future<ProposalResult> proposeExternalPsk({
     required List<int> groupIdBytes,
     required List<int> signerBytes,

@@ -167,6 +167,30 @@ fn load_group_to_commit(group_id: &[u8], provider: &OpSession<'_>) -> Result<Mls
     Ok(group)
 }
 
+/// Takes the pre-shared key proposals out of the loaded `group`, for a commit
+/// that leaves the pending proposals out. The stored ones stay: the commit may
+/// be kept pending, and lose to one that takes them up.
+///
+/// OpenMLS loads the key of every proposal it has, also of those the commit
+/// does not carry (`CommitBuilder::load_psks`), so without the key this member
+/// could make no commit at all.
+fn leave_out_psk_proposals(group: &mut MlsGroup) -> Result<(), String> {
+    let psk_proposals: Vec<ProposalRef> = group
+        .pending_proposals()
+        .filter(|proposal| matches!(proposal.proposal(), Proposal::PreSharedKey(_)))
+        .map(|proposal| proposal.proposal_reference_ref().clone())
+        .collect();
+    // OpenMLS deletes a proposal from the storage it is given as well, so it
+    // gets an empty one.
+    let no_storage = SnapshotStorageProvider::from_entries(Vec::new());
+    for proposal_ref in psk_proposals {
+        group
+            .remove_pending_proposal(&no_storage, &proposal_ref)
+            .map_err(|e| format!("Failed to leave a pre-shared key proposal out: {}", e))?;
+    }
+    Ok(())
+}
+
 /// Why a group cannot be created or joined under an ID this engine already
 /// stores.
 ///
@@ -2603,10 +2627,12 @@ impl MlsEngine {
     /// `storeExternalPsk`.
     ///
     /// ⚠ **Every other member needs the key too, and before it processes this
-    /// proposal.** While the proposal is pending at one that does not have it,
-    /// each of its calls that make a commit fails, `flexibleCommit` without
-    /// `consumePendingProposals` included, and it cannot process the commit that
-    /// takes the proposal up. Storing the key there ends that.
+    /// proposal.** One that does not have it cannot process the commit that takes
+    /// the proposal up. Nor can it send a message or make a commit while the
+    /// proposal is pending there, except with `flexibleCommit` without
+    /// `consumePendingProposals`. Storing the key there ends that. A member on
+    /// package 4.2.0 or earlier cannot store it: propose one only when all members
+    /// have upgraded.
     pub async fn propose_external_psk(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2908,6 +2934,10 @@ impl MlsEngine {
                  with clearPendingCommit (it lost) before creating another"
                     .to_string(),
             );
+        }
+
+        if !options.consume_pending_proposals {
+            leave_out_psk_proposals(&mut group)?;
         }
 
         if let Some(aad_bytes) = options.aad {
@@ -6005,6 +6035,7 @@ mod external_psk_tests {
     use super::group_scope_tests::{Party, SUITE};
     use super::*;
     use futures::executor::block_on;
+    use openmls::schedule::psk::ResumptionPskUsage;
 
     const ID: &[u8] = b"psk-1";
 
@@ -6019,6 +6050,51 @@ mod external_psk_tests {
             ID.to_vec(),
         ))
         .map(|proposed| proposed.proposal_message)
+    }
+
+    /// Proposals of `party` for the keys `ids` names in its loaded group, made
+    /// with OpenMLS itself: the engine makes none like them, a client that is not
+    /// built on this package may.
+    fn propose_others(
+        party: &Party,
+        group: &[u8],
+        ids: impl Fn(&MlsGroup) -> Vec<PreSharedKeyId>,
+    ) -> Vec<Vec<u8>> {
+        block_on(async {
+            let provider = party.engine.load_for_group(group).await.expect("group loads");
+            let mut loaded = load_group(group, &provider).expect("group loads");
+            let signer = signer_from_bytes(party.signer.clone()).expect("signer");
+            let mut messages = Vec::new();
+            for id in ids(&loaded) {
+                let (message, _) =
+                    loaded.propose_pre_shared_key(&provider, &signer, id).expect("proposed");
+                messages.push(message.tls_serialize_detached().expect("message encodes"));
+            }
+            party.engine.commit(provider, Some(group)).await.expect("saved");
+            messages
+        })
+    }
+
+    /// A commit by `party` that adds `newcomer` and takes no pending proposal up.
+    fn commit_without_the_pending(
+        party: &Party,
+        group: &[u8],
+        newcomer: &Party,
+        keep_pending: bool,
+    ) -> Result<CommitResult, String> {
+        let options = FlexibleCommitOptions {
+            add_key_packages: vec![block_on(newcomer.key_package())],
+            remove_indices: vec![],
+            force_self_update: true,
+            consume_pending_proposals: false,
+            group_context_extensions: None,
+            aad: None,
+            create_group_info: false,
+            use_ratchet_tree_extension: true,
+            keep_pending,
+            group_info_extensions: None,
+        };
+        block_on(party.engine.flexible_commit(group.to_vec(), party.signer.clone(), options))
     }
 
     fn pending(party: &Party, group: &[u8]) -> Vec<MlsPendingProposalInfo> {
@@ -6190,6 +6266,257 @@ mod external_psk_tests {
             .expect("proposed");
             block_on(alice.engine.commit_to_pending_proposals(group, signer)).expect("it fits");
         }
+    }
+
+    /// Every other member follows such a commit, whether the one that makes it
+    /// has the key or not.
+    #[test]
+    fn a_commit_that_leaves_the_proposal_out_needs_no_key() {
+        for (has_key, keep_pending) in [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let [alice, bob, carol, dave] =
+                ["alice", "bob", "carol", "dave"].map(|name| block_on(Party::new(name)));
+            let group = group_of(&alice, &[&bob, &carol]);
+            store(&bob, &[7; 32]);
+            if has_key {
+                store(&alice, &[7; 32]);
+            }
+            let proposal = propose(&bob, &group).expect("proposed");
+            process(&alice, &group, &proposal).expect("alice takes it, and carol never sees it");
+
+            let made = commit_without_the_pending(&alice, &group, &dave, keep_pending)
+                .expect("alice commits without it");
+            if keep_pending {
+                assert_eq!(pending(&alice, &group).len(), 1, "this commit may still lose");
+                block_on(alice.engine.merge_pending_commit(group.clone())).expect("merged");
+            }
+            assert!(pending(&alice, &group).is_empty(), "the new epoch has none");
+            process(&bob, &group, &made.commit).expect("bob follows");
+            process(&carol, &group, &made.commit).expect("so does carol");
+            block_on(dave.join(&made.welcome.expect("a Welcome"))).expect("dave needs no key");
+            for other in [&bob, &carol, &dave] {
+                assert_eq!(shared(&alice, &group), shared(other, &group), "{}", other.name);
+            }
+        }
+    }
+
+    /// Kept pending, such a commit can lose to one that takes the proposal up, so
+    /// the proposal has to stay stored.
+    #[test]
+    fn a_pending_commit_without_the_proposal_keeps_it_stored() {
+        let [alice, bob, dave] = ["alice", "bob", "dave"].map(|name| block_on(Party::new(name)));
+        let group = group_of(&alice, &[&bob]);
+        store(&alice, &[7; 32]);
+        store(&bob, &[7; 32]);
+        let proposal = propose(&bob, &group).expect("proposed");
+        process(&alice, &group, &proposal).expect("alice takes it");
+        commit_without_the_pending(&alice, &group, &dave, true).expect("alice's own commit");
+
+        let bobs = commit(&bob, &group).expect("bob commits his proposal").commit;
+        process(&alice, &group, &bobs).expect("alice follows that one instead");
+        assert_eq!(shared(&alice, &group), shared(&bob, &group));
+    }
+
+    /// What a member of another client can send: a nonce no commit can take up,
+    /// and a key this member does not have because MLS derives it. Neither stops
+    /// the commit that leaves the pending proposals out.
+    #[test]
+    fn a_proposal_no_commit_can_take_up_can_be_left_out() {
+        for unusable in [
+            |_: &MlsGroup| vec![PreSharedKeyId::external(ID.to_vec(), vec![1; 12])],
+            |loaded: &MlsGroup| {
+                vec![PreSharedKeyId::resumption(
+                    ResumptionPskUsage::Branch,
+                    loaded.group_id().clone(),
+                    loaded.epoch(),
+                    vec![1; 32],
+                )]
+            },
+        ] {
+            let [alice, bob, dave] =
+                ["alice", "bob", "dave"].map(|name| block_on(Party::new(name)));
+            let group = group_of(&alice, &[&bob]);
+            store(&alice, &[7; 32]);
+            for message in propose_others(&bob, &group, unusable) {
+                process(&alice, &group, &message).expect("alice takes the proposal");
+            }
+            commit(&alice, &group).map(drop).expect_err("it cannot be committed");
+            block_on(alice.engine.self_update(group.clone(), alice.signer.clone()))
+                .map(drop)
+                .expect_err("nor anything beside it");
+
+            let made = commit_without_the_pending(&alice, &group, &dave, false).expect("commits");
+            process(&bob, &group, &made.commit).expect("bob follows");
+            block_on(dave.join(&made.welcome.expect("a Welcome"))).expect("dave joins");
+            assert_eq!(shared(&alice, &group), shared(&bob, &group));
+            assert_eq!(shared(&alice, &group), shared(&dave, &group));
+        }
+    }
+
+    /// The calls that commit whatever is pending, each on `party`'s group. Carol
+    /// is at leaf 2, and `newcomer` joins where the call adds somebody.
+    type Commit = fn(&Party, &[u8], &Party) -> Result<Vec<u8>, String>;
+    const COMMITS: [(&str, Commit); 9] = [
+        ("commitToPendingProposals", |party, group, _| commit(party, group).map(|made| made.commit)),
+        ("selfUpdate", |party, group, _| {
+            block_on(party.engine.self_update(group.to_vec(), party.signer.clone()))
+                .map(|made| made.commit)
+        }),
+        ("selfUpdateWithNewSigner", |party, group, newcomer| {
+            block_on(party.engine.self_update_with_new_signer(
+                group.to_vec(),
+                party.signer.clone(),
+                newcomer.signer.clone(),
+                party.name.as_bytes().to_vec(),
+                newcomer.public_key.clone(),
+                None,
+            ))
+            .map(|made| made.commit)
+        }),
+        ("addMembers", |party, group, newcomer| {
+            let added = vec![block_on(newcomer.key_package())];
+            block_on(party.engine.add_members(group.to_vec(), party.signer.clone(), added))
+                .map(|made| made.commit)
+        }),
+        ("addMembersWithoutUpdate", |party, group, newcomer| {
+            let added = vec![block_on(newcomer.key_package())];
+            block_on(party.engine.add_members_without_update(
+                group.to_vec(),
+                party.signer.clone(),
+                added,
+            ))
+            .map(|made| made.commit)
+        }),
+        ("removeMembers", |party, group, _| {
+            block_on(party.engine.remove_members(group.to_vec(), party.signer.clone(), vec![2]))
+                .map(|made| made.commit)
+        }),
+        ("swapMembers", |party, group, newcomer| {
+            let added = vec![block_on(newcomer.key_package())];
+            block_on(party.engine.swap_members(
+                group.to_vec(),
+                party.signer.clone(),
+                vec![2],
+                added,
+            ))
+            .map(|made| made.commit)
+        }),
+        ("updateGroupContextExtensions", |party, group, _| {
+            block_on(party.engine.update_group_context_extensions(
+                group.to_vec(),
+                party.signer.clone(),
+                vec![],
+            ))
+            .map(|made| made.commit)
+        }),
+        ("flexibleCommit", |party, group, _| {
+            let options = FlexibleCommitOptions {
+                add_key_packages: vec![],
+                remove_indices: vec![],
+                force_self_update: false,
+                consume_pending_proposals: true,
+                group_context_extensions: None,
+                aad: None,
+                create_group_info: false,
+                use_ratchet_tree_extension: false,
+                keep_pending: false,
+                group_info_extensions: None,
+            };
+            block_on(party.engine.flexible_commit(group.to_vec(), party.signer.clone(), options))
+                .map(|made| made.commit)
+        }),
+    ];
+
+    /// Its sender can send the same proposal again, and a delivery service can
+    /// deliver an unencrypted one again. It is one proposal, under one reference.
+    #[test]
+    fn a_proposal_that_comes_twice_is_taken_up_once() {
+        for (call, make) in COMMITS {
+            let [alice, bob, carol, dave] =
+                ["alice", "bob", "carol", "dave"].map(|name| block_on(Party::new(name)));
+            let group = group_of(&alice, &[&bob, &carol]);
+            store(&alice, &[7; 32]);
+            store(&bob, &[7; 32]);
+            let twice = propose_others(&bob, &group, |_| {
+                vec![PreSharedKeyId::external(ID.to_vec(), vec![1; 32]); 2]
+            });
+            assert_ne!(twice[0], twice[1], "two messages, each encrypted for itself");
+            for message in &twice {
+                process(&alice, &group, message).expect("alice takes both");
+            }
+            assert_eq!(pending(&alice, &group).len(), 1, "{call}");
+            assert_eq!(pending(&bob, &group).len(), 1, "{call}: at its sender too");
+
+            let made = make(&alice, &group, &dave).expect(call);
+            process(&bob, &group, &made)
+                .unwrap_or_else(|e| panic!("{call}: bob cannot follow: {e}"));
+            assert_eq!(shared(&alice, &group), shared(&bob, &group), "{call}");
+        }
+    }
+
+    /// A database can hold one twice already, written by an earlier release.
+    #[test]
+    fn a_proposal_listed_twice_by_an_earlier_release_is_taken_up_once() {
+        let [alice, bob] = ["alice", "bob"].map(|name| block_on(Party::new(name)));
+        let group = group_of(&alice, &[&bob]);
+        store(&alice, &[7; 32]);
+        store(&bob, &[7; 32]);
+        let list_twice = |party: &Party| {
+            block_on(async {
+                let provider = party.engine.load_for_group(&group).await.expect("group loads");
+                provider.storage().list_proposals_twice(&GroupId::from_slice(&group));
+                party.engine.commit(provider, Some(&group)).await.expect("saved");
+            })
+        };
+
+        // Withdrawn, no copy of it may stay.
+        let own = block_on(alice.engine.propose_external_psk(
+            group.clone(),
+            alice.signer.clone(),
+            ID.to_vec(),
+        ))
+        .expect("proposed");
+        list_twice(&alice);
+        block_on(alice.engine.remove_pending_proposal(group.clone(), own.proposal_ref))
+            .expect("withdrawn");
+        assert!(pending(&alice, &group).is_empty());
+
+        let proposal = propose(&bob, &group).expect("proposed");
+        process(&alice, &group, &proposal).expect("alice takes it");
+        list_twice(&alice);
+        assert_eq!(pending(&alice, &group).len(), 1);
+        let made = commit(&alice, &group).expect("alice commits it").commit;
+        process(&bob, &group, &made).expect("bob follows");
+        assert_eq!(shared(&alice, &group), shared(&bob, &group));
+    }
+
+    /// The same with a key every member has without storing one: MLS derives it.
+    #[test]
+    fn a_resumption_key_proposed_twice_is_taken_up_once() {
+        let [alice, bob] = ["alice", "bob"].map(|name| block_on(Party::new(name)));
+        let group = block_on(alice.create_group(None)).expect("group");
+        let welcome = block_on(alice.invite(&group, &bob));
+        let mut config = MlsGroupConfig::default_config(SUITE);
+        config.number_of_resumption_psks = 1;
+        block_on(bob.engine.join_group_from_welcome(config, welcome, None, bob.signer.clone()))
+            .expect("bob joins, and keeps the key");
+        let twice = propose_others(&bob, &group, |loaded| {
+            let id = PreSharedKeyId::resumption(
+                ResumptionPskUsage::Application,
+                loaded.group_id().clone(),
+                loaded.epoch(),
+                vec![1; 32],
+            );
+            vec![id; 2]
+        });
+        for message in &twice {
+            process(&alice, &group, message).expect("alice takes both");
+        }
+        assert_eq!(pending(&alice, &group).len(), 1);
+        assert_eq!(pending(&alice, &group)[0].external_psk_id, None, "it is no external key");
+        let made = commit(&alice, &group).expect("alice commits it").commit;
+        process(&bob, &group, &made).expect("bob follows");
+        assert_eq!(shared(&alice, &group), shared(&bob, &group));
     }
 
     /// One entry for each ID, for all groups of the engine, until it is deleted.

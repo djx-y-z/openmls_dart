@@ -528,6 +528,59 @@ void proposalCapabilities() {
     );
 
     capability(
+      'a pre-shared key proposal that comes twice is taken up once, and a '
+      'member without the key commits without it',
+      () async {
+        // Where proposals go out in the clear, one message can be read twice.
+        final config = MlsGroupConfig(
+          ciphersuite: defaultSuite,
+          wireFormatPolicy: MlsWireFormatPolicy.plaintext,
+          useRatchetTreeExtension: true,
+          maxPastEpochs: 0,
+          paddingSize: 0,
+          senderRatchetMaxOutOfOrder: 10,
+          senderRatchetMaxForwardDistance: 1000,
+          numberOfResumptionPsks: 0,
+        );
+        final alice = await Party.create('alice');
+        final bob = await Party.create('bob');
+        final group = await groupOf(alice, [bob], config: config);
+        final id = bytesOf('out-of-band');
+        final key = freshKey();
+        await alice.engine.storeExternalPsk(pskId: id, psk: key);
+        Future<void> aliceProposesTwice() async {
+          final proposal = await alice.engine.proposeExternalPsk(
+            groupIdBytes: group,
+            signerBytes: alice.signer,
+            pskId: id,
+          );
+          await bob.receive(group, proposal.proposalMessage);
+          await bob.receive(group, proposal.proposalMessage);
+        }
+
+        await aliceProposesTwice();
+        await expectLater(bob.send(group, 'hello'), throwsA(anything));
+        final without = await bob.engine.flexibleCommit(
+          groupIdBytes: group,
+          signerBytes: bob.signer,
+          options: _selfUpdate(keepPending: false),
+        );
+        await alice.receive(group, without.commit);
+        const names = {0: 'alice', 1: 'bob'};
+        await _expectInSync([alice, bob], group, epoch: 2, names: names);
+
+        await bob.engine.storeExternalPsk(pskId: id, psk: key);
+        await aliceProposesTwice();
+        final taken = await bob.engine.commitToPendingProposals(
+          groupIdBytes: group,
+          signerBytes: bob.signer,
+        );
+        await alice.receive(group, taken.commit);
+        await _expectInSync([alice, bob], group, epoch: 3, names: names);
+      },
+    );
+
+    capability(
       "a custom proposal under a type that is not the application's own is "
       'refused, and nothing is stored',
       () async {
