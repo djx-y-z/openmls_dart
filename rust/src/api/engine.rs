@@ -23,9 +23,10 @@ use openmls::prelude::tls_codec::{
 };
 use openmls::ciphersuite::hash_ref::{make_key_package_ref, KeyPackageRef, ProposalRef};
 use openmls::messages::group_info::VerifiableGroupInfo;
-use openmls::schedule::PreSharedKeyId;
+use openmls::schedule::{ExternalPsk, PreSharedKeyId, Psk};
 use openmls_traits::OpenMlsProvider;
 use openmls_traits::storage::StorageProvider;
+use zeroize::Zeroizing;
 
 use super::config::MlsGroupConfig;
 use super::keys::signer_from_bytes;
@@ -313,6 +314,17 @@ fn proposal_type_of(proposal: &Proposal) -> MlsProposalType {
     }
 }
 
+/// The ID of the external pre-shared key `proposal` asks for, if it asks for one.
+fn external_psk_id(proposal: &Proposal) -> Option<Vec<u8>> {
+    match proposal {
+        Proposal::PreSharedKey(proposal) => match proposal.psk().psk() {
+            Psk::External(psk) => Some(psk.psk_id().to_vec()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The error for a PrivateMessage this client authored itself, which the
 /// encryption-only sender ratchet cannot read back.
 ///
@@ -464,6 +476,7 @@ fn proposal_info(group: &MlsGroup, queued: &QueuedProposal) -> Result<StagedProp
         leaf,
         affected_member,
         extensions,
+        external_psk_id: external_psk_id(queued.proposal()),
     })
 }
 
@@ -1956,21 +1969,15 @@ impl MlsEngine {
         let group = load_group(&group_id_bytes, &provider)?;
         let mut proposals = Vec::new();
         for qp in group.pending_proposals() {
-            let proposal_type = match qp.proposal() {
-                Proposal::Add(_) => MlsProposalType::Add,
-                Proposal::Remove(_) => MlsProposalType::Remove,
-                Proposal::Update(_) => MlsProposalType::Update,
-                Proposal::PreSharedKey(_) => MlsProposalType::PreSharedKey,
-                Proposal::ReInit(_) => MlsProposalType::Reinit,
-                Proposal::ExternalInit(_) => MlsProposalType::ExternalInit,
-                Proposal::GroupContextExtensions(_) => MlsProposalType::GroupContextExtensions,
-                _ => MlsProposalType::Custom,
-            };
             let sender_index = match qp.sender() {
                 Sender::Member(idx) => Some(idx.u32()),
                 _ => None,
             };
-            proposals.push(MlsPendingProposalInfo { proposal_type, sender_index });
+            proposals.push(MlsPendingProposalInfo {
+                proposal_type: proposal_type_of(qp.proposal()),
+                sender_index,
+                external_psk_id: external_psk_id(qp.proposal()),
+            });
         }
         Ok(proposals)
     }
@@ -2588,26 +2595,38 @@ impl MlsEngine {
         })
     }
 
-    /// Proposes an external pre-shared key (RFC 9420 §8.4).
+    /// Proposes to mix the external pre-shared key stored under `pskId` into the
+    /// secrets of the next epoch (RFC 9420 §8.4). Only a member that has the key
+    /// can follow the commit that takes the proposal up.
     ///
-    /// ⚠ **No member on this package can commit it.** The package has no call
-    /// that stores a pre-shared key, so a commit that takes the proposal up
-    /// fails, and so does processing one that another member made. While the
-    /// proposal is pending, every call that makes a commit fails, `flexibleCommit`
-    /// without `consumePendingProposals` included, for this member and for each
-    /// one that has processed the proposal. `clearPendingProposals` ends that.
+    /// Refused when this engine stores no key under that ID: see
+    /// `storeExternalPsk`.
+    ///
+    /// ⚠ **Every other member needs the key too, and before it processes this
+    /// proposal.** While the proposal is pending at one that does not have it,
+    /// each of its calls that make a commit fails, `flexibleCommit` without
+    /// `consumePendingProposals` included, and it cannot process the commit that
+    /// takes the proposal up. Storing the key there ends that.
     pub async fn propose_external_psk(
         &self,
         group_id_bytes: Vec<u8>,
         signer_bytes: Vec<u8>,
         psk_id: Vec<u8>,
-        psk_nonce: Vec<u8>,
     ) -> Result<ProposalResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
         let provider = self.load_for_group(&group_id_bytes).await?;
         let mut group = load_group_to_send(&group_id_bytes, &provider)?;
 
-        let psk = PreSharedKeyId::external(psk_id, psk_nonce);
+        // OpenMLS looks for the key only when it makes the commit, and then fails
+        // every commit for as long as the proposal is pending.
+        let psk = Psk::External(ExternalPsk::new(psk_id));
+        if !provider.storage().holds_psk(&psk) {
+            return Err("No external pre-shared key is stored under this ID, so no commit could \
+                        take the proposal up: store it with storeExternalPsk first"
+                .to_string());
+        }
+        let psk = PreSharedKeyId::new(group.ciphersuite(), provider.rand(), psk)
+            .map_err(|e| format!("Failed to make a nonce: {}", e))?;
         let (proposal_out, proposal_ref) = group.propose_pre_shared_key(&provider, &signer, psk)
             .map_err(|e| format!("Failed to propose external PSK: {}", e))?;
         let msg_bytes = proposal_out.tls_serialize_detached().map_err(|e| format!("Failed to serialize proposal: {}", e))?;
@@ -3287,6 +3306,57 @@ impl MlsEngine {
             .storage()
             .delete_key_package(&hash_ref)
             .map_err(|e| format!("Failed to delete key package: {}", e))?;
+
+        self.commit_deletion(session).await
+    }
+
+    // ═══════════════════════════════════════════════════════════
+    // EXTERNAL PRE-SHARED KEYS
+    // ═══════════════════════════════════════════════════════════
+
+    /// Stores an external pre-shared key (RFC 9420 §8.4) under `pskId`, for all
+    /// groups of this engine. A key already stored under that ID is replaced.
+    ///
+    /// A member needs the key to commit a proposal that names it
+    /// (`proposeExternalPsk`) and to process such a commit, and whoever such a
+    /// commit adds needs it to join from the Welcome, or to inspect that. MLS
+    /// never sends the key: how the members come by it, and by its ID, is the
+    /// application's.
+    ///
+    /// `psk` goes into the group's secrets as it is, with nothing that makes
+    /// guessing it slow. Use random bytes, 32 of them or more, and no password.
+    ///
+    /// No call returns the key, and it stays until `deleteExternalPsk`. Delete it
+    /// once every commit that names it has been applied.
+    pub async fn store_external_psk(
+        &self,
+        psk_id: Vec<u8>,
+        psk: Vec<u8>,
+    ) -> Result<(), String> {
+        let psk = Zeroizing::new(psk);
+        if psk.is_empty() {
+            return Err("An external pre-shared key must not be empty".to_string());
+        }
+        let session = self.load_global().await?;
+        // The nonce is a proposal's, and no part of what the key is stored under.
+        PreSharedKeyId::external(psk_id, Vec::new())
+            .store(&session, &psk)
+            .map_err(|e| format!("Failed to store the external pre-shared key: {}", e))?;
+
+        self.commit(session, None).await
+    }
+
+    /// Deletes the external pre-shared key stored under `pskId`, and returns
+    /// whether there was one.
+    ///
+    /// Without it, this client can no longer commit a proposal that names it,
+    /// process such a commit or join from the Welcome of one.
+    pub async fn delete_external_psk(&self, psk_id: Vec<u8>) -> Result<bool, String> {
+        let session = self.load_global().await?;
+        session
+            .storage()
+            .delete_psk(&Psk::External(ExternalPsk::new(psk_id)))
+            .map_err(|e| format!("Failed to delete the external pre-shared key: {}", e))?;
 
         self.commit_deletion(session).await
     }
@@ -5925,6 +5995,232 @@ mod leaf_capabilities_tests {
                 .commit;
         block_on(alice.engine.process_message(wide.clone(), commit)).expect("alice applies it");
         assert_eq!(own_lists(&alice, &wide), least());
+    }
+}
+
+/// External pre-shared keys: what the members need the key for, and what
+/// happens to one that does not have it.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod external_psk_tests {
+    use super::group_scope_tests::{Party, SUITE};
+    use super::*;
+    use futures::executor::block_on;
+
+    const ID: &[u8] = b"psk-1";
+
+    fn store(party: &Party, key: &[u8]) {
+        block_on(party.engine.store_external_psk(ID.to_vec(), key.to_vec())).expect("stored");
+    }
+
+    fn propose(party: &Party, group: &[u8]) -> Result<Vec<u8>, String> {
+        block_on(party.engine.propose_external_psk(
+            group.to_vec(),
+            party.signer.clone(),
+            ID.to_vec(),
+        ))
+        .map(|proposed| proposed.proposal_message)
+    }
+
+    fn pending(party: &Party, group: &[u8]) -> Vec<MlsPendingProposalInfo> {
+        block_on(party.engine.group_pending_proposals(group.to_vec())).expect("group loads")
+    }
+
+    fn commit(party: &Party, group: &[u8]) -> Result<CommitResult, String> {
+        block_on(party.engine.commit_to_pending_proposals(group.to_vec(), party.signer.clone()))
+    }
+
+    fn process(party: &Party, group: &[u8], message: &[u8]) -> Result<(), String> {
+        block_on(party.engine.process_message(group.to_vec(), message.to_vec())).map(drop)
+    }
+
+    fn epoch(party: &Party, group: &[u8]) -> u64 {
+        block_on(party.engine.group_epoch(group.to_vec())).expect("group loads")
+    }
+
+    /// A secret both can only make if they are in the same epoch.
+    fn shared(party: &Party, group: &[u8]) -> Vec<u8> {
+        block_on(party.engine.export_secret(group.to_vec(), "psk test".to_string(), vec![], 32))
+            .expect("exported")
+    }
+
+    /// Alice's group with each of `others` in it.
+    fn group_of(alice: &Party, others: &[&Party]) -> Vec<u8> {
+        let group = block_on(alice.create_group(None)).expect("group");
+        for (at, other) in others.iter().enumerate() {
+            let added = {
+                let key_package = block_on(other.key_package());
+                block_on(alice.engine.add_members(
+                    group.clone(),
+                    alice.signer.clone(),
+                    vec![key_package],
+                ))
+                .expect("added")
+            };
+            block_on(alice.engine.merge_pending_commit(group.clone())).expect("merged");
+            for earlier in &others[..at] {
+                process(earlier, &group, &added.commit).expect("an earlier member follows");
+            }
+            block_on(other.join(&added.welcome)).expect("joined");
+        }
+        group
+    }
+
+    /// The members that have the key move on together. One that has another key
+    /// under the same ID does not, which is what the key is for.
+    #[test]
+    fn a_commit_with_the_key_is_for_those_who_have_it() {
+        let [alice, bob, carol] = ["alice", "bob", "carol"].map(|name| block_on(Party::new(name)));
+        let group = group_of(&alice, &[&bob, &carol]);
+        store(&alice, &[7; 32]);
+        store(&bob, &[7; 32]);
+        store(&carol, &[8; 32]);
+
+        let proposal = propose(&alice, &group).expect("proposed");
+        let inspected =
+            block_on(bob.engine.inspect_message(group.clone(), proposal.clone())).expect("read");
+        let info = inspected.proposal_info.expect("a proposal");
+        assert!(matches!(info.proposal_type, MlsProposalType::PreSharedKey));
+        assert_eq!(info.external_psk_id.as_deref(), Some(ID));
+
+        process(&bob, &group, &proposal).expect("bob takes the proposal");
+        process(&carol, &group, &proposal).expect("so does carol");
+        assert_eq!(pending(&bob, &group)[0].external_psk_id.as_deref(), Some(ID));
+        let before = epoch(&alice, &group);
+        let made = commit(&alice, &group).expect("alice commits it").commit;
+        process(&bob, &group, &made).expect("bob follows");
+        assert_eq!((epoch(&alice, &group), epoch(&bob, &group)), (before + 1, before + 1));
+        assert_eq!(shared(&alice, &group), shared(&bob, &group));
+
+        process(&carol, &group, &made).expect_err("carol's key is another one");
+        assert_eq!(epoch(&carol, &group), before);
+        // The right key puts that straight: nothing of the attempt was kept.
+        store(&carol, &[7; 32]);
+        process(&carol, &group, &made).expect("carol follows with the right key");
+        assert_eq!(shared(&alice, &group), shared(&carol, &group));
+    }
+
+    /// Without the key a member cannot propose it. One that is sent such a
+    /// proposal cannot commit or follow until it stores the key.
+    #[test]
+    fn without_the_key_a_member_waits_for_it() {
+        let [alice, bob] = ["alice", "bob"].map(|name| block_on(Party::new(name)));
+        let group = group_of(&alice, &[&bob]);
+        let error = propose(&alice, &group).expect_err("no key is stored");
+        assert!(error.contains("storeExternalPsk"), "{error}");
+        let pending = block_on(alice.engine.group_has_pending_proposals(group.clone()));
+        assert_eq!(pending, Ok(false), "nothing was queued");
+
+        store(&alice, &[7; 32]);
+        let proposal = propose(&alice, &group).expect("proposed");
+        process(&bob, &group, &proposal).expect("bob takes the proposal");
+        let before = epoch(&bob, &group);
+        let own = |party: &Party| {
+            block_on(party.engine.self_update(group.clone(), party.signer.clone())).map(drop)
+        };
+        own(&bob).expect_err("no commit of bob's");
+        let made = commit(&alice, &group).expect("alice commits it").commit;
+        process(&bob, &group, &made).expect_err("bob cannot follow");
+        assert_eq!(epoch(&bob, &group), before);
+
+        store(&bob, &[7; 32]);
+        process(&bob, &group, &made).expect("now he can, with the same message");
+        assert_eq!(shared(&alice, &group), shared(&bob, &group));
+        own(&bob).expect("and commit");
+    }
+
+    /// Whoever is added in such a commit needs the key to join, and a try
+    /// without it does not use the key package up.
+    #[test]
+    fn a_welcome_of_such_a_commit_needs_the_key() {
+        let [alice, bob] = ["alice", "bob"].map(|name| block_on(Party::new(name)));
+        let group = group_of(&alice, &[]);
+        store(&alice, &[7; 32]);
+        propose(&alice, &group).expect("proposed");
+        let key_package = block_on(bob.key_package());
+        block_on(alice.engine.propose_add(group.clone(), alice.signer.clone(), key_package))
+            .expect("proposed");
+        let welcome = commit(&alice, &group).expect("both are committed").welcome;
+        let welcome = welcome.expect("a Welcome for bob");
+        let inspect = || {
+            let config = MlsGroupConfig::default_config(SUITE);
+            block_on(bob.engine.inspect_welcome(config, welcome.clone()))
+        };
+
+        inspect().map(drop).expect_err("bob has no key");
+        block_on(bob.join(&welcome)).expect_err("nor can he join");
+        store(&bob, &[7; 32]);
+        assert_eq!(inspect().expect("with the key").psk_count, 1);
+        block_on(bob.join(&welcome)).expect("the same Welcome, with the key");
+        assert_eq!(shared(&alice, &group), shared(&bob, &group));
+    }
+
+    /// The nonce is as long as the hash of the group's ciphersuite, or no commit
+    /// could take the proposal up.
+    #[test]
+    fn the_nonce_fits_the_hash_of_every_length() {
+        let alice = block_on(Party::new("alice"));
+        store(&alice, &[7; 32]);
+        for suite in [
+            || SUITE,
+            || MlsCiphersuite::Mls256Mlkem1024Aes256gcmSha384Mldsa87,
+            || MlsCiphersuite::Mls256Mlkem1024Aes256gcmSha512Mldsa87,
+        ] {
+            let keys = crate::api::keys::MlsSignatureKeyPair::generate(suite()).expect("keys");
+            let signer = crate::api::keys::serialize_signer(
+                suite(),
+                keys.private_key(),
+                keys.public_key(),
+            )
+            .expect("signer");
+            let group = block_on(alice.engine.create_group(
+                MlsGroupConfig::default_config(suite()),
+                signer.clone(),
+                b"alice".to_vec(),
+                keys.public_key(),
+                None,
+                None,
+            ))
+            .expect("group")
+            .group_id;
+            block_on(alice.engine.propose_external_psk(
+                group.clone(),
+                signer.clone(),
+                ID.to_vec(),
+            ))
+            .expect("proposed");
+            block_on(alice.engine.commit_to_pending_proposals(group, signer)).expect("it fits");
+        }
+    }
+
+    /// One entry for each ID, for all groups of the engine, until it is deleted.
+    #[test]
+    fn a_key_is_replaced_and_deleted_by_its_id() {
+        let alice = block_on(Party::new("alice"));
+        let stored = || {
+            let rows = block_on(alice.engine.db().expect("open").load_global()).expect("rows");
+            rows.iter().filter(|(key, _)| key.starts_with(b"Psk")).count()
+        };
+        let delete = |id: &[u8]| block_on(alice.engine.delete_external_psk(id.to_vec()));
+
+        let empty = block_on(alice.engine.store_external_psk(ID.to_vec(), vec![]));
+        assert_eq!(empty, Err("An external pre-shared key must not be empty".to_string()));
+        assert_eq!(delete(ID), Ok(false), "nothing is stored yet");
+
+        store(&alice, &[7; 32]);
+        store(&alice, &[8; 32]);
+        assert_eq!(stored(), 1, "the second one took the first one's place");
+        block_on(alice.engine.store_external_psk(b"psk-2".to_vec(), vec![9; 32])).expect("stored");
+        assert_eq!(stored(), 2);
+
+        let group = group_of(&alice, &[]);
+        block_on(alice.engine.delete_group(group)).expect("deleted");
+        assert_eq!(stored(), 2, "they are no group's");
+
+        assert_eq!(delete(ID), Ok(true));
+        assert_eq!(delete(ID), Ok(false));
+        assert_eq!(stored(), 1, "the other one stays");
+        let group = group_of(&alice, &[]);
+        propose(&alice, &group).expect_err("the key is gone");
     }
 }
 

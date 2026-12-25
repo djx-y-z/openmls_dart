@@ -69,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1064030350;
+  int get rustContentHash => 778271597;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -204,6 +204,11 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiEngineMlsEngineDeleteAllPastEpochSecrets({
     required MlsEngine that,
     required List<int> groupIdBytes,
+  });
+
+  Future<bool> crateApiEngineMlsEngineDeleteExternalPsk({
+    required MlsEngine that,
+    required List<int> pskId,
   });
 
   Future<void> crateApiEngineMlsEngineDeleteGroup({
@@ -485,7 +490,6 @@ abstract class RustLibApi extends BaseApi {
     required List<int> groupIdBytes,
     required List<int> signerBytes,
     required List<int> pskId,
-    required List<int> pskNonce,
   });
 
   Future<ProposalResult> crateApiEngineMlsEngineProposeGroupContextExtensions({
@@ -576,6 +580,12 @@ abstract class RustLibApi extends BaseApi {
     required MlsEngine that,
     required List<int> groupIdBytes,
     required int maxEpochs,
+  });
+
+  Future<void> crateApiEngineMlsEngineStoreExternalPsk({
+    required MlsEngine that,
+    required List<int> pskId,
+    required List<int> psk,
   });
 
   Future<AddMembersResult> crateApiEngineMlsEngineSwapMembers({
@@ -1581,6 +1591,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "MlsEngine_delete_all_past_epoch_secrets",
         argNames: ["that", "groupIdBytes"],
+      );
+
+  @override
+  Future<bool> crateApiEngineMlsEngineDeleteExternalPsk({
+    required MlsEngine that,
+    required List<int> pskId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          var arg0 =
+              cst_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMlsEngine(
+                that,
+              );
+          var arg1 = cst_encode_list_prim_u_8_loose(pskId);
+          return wire.wire__crate__api__engine__MlsEngine_delete_external_psk(
+            port_,
+            arg0,
+            arg1,
+          );
+        },
+        codec: DcoCodec(
+          decodeSuccessData: dco_decode_bool,
+          decodeErrorData: dco_decode_String,
+        ),
+        constMeta: kCrateApiEngineMlsEngineDeleteExternalPskConstMeta,
+        argValues: [that, pskId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineMlsEngineDeleteExternalPskConstMeta =>
+      const TaskConstMeta(
+        debugName: "MlsEngine_delete_external_psk",
+        argNames: ["that", "pskId"],
       );
 
   @override
@@ -3434,7 +3480,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required List<int> groupIdBytes,
     required List<int> signerBytes,
     required List<int> pskId,
-    required List<int> pskNonce,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -3446,14 +3491,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           var arg1 = cst_encode_list_prim_u_8_loose(groupIdBytes);
           var arg2 = cst_encode_list_prim_u_8_loose(signerBytes);
           var arg3 = cst_encode_list_prim_u_8_loose(pskId);
-          var arg4 = cst_encode_list_prim_u_8_loose(pskNonce);
           return wire.wire__crate__api__engine__MlsEngine_propose_external_psk(
             port_,
             arg0,
             arg1,
             arg2,
             arg3,
-            arg4,
           );
         },
         codec: DcoCodec(
@@ -3461,7 +3504,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: dco_decode_String,
         ),
         constMeta: kCrateApiEngineMlsEngineProposeExternalPskConstMeta,
-        argValues: [that, groupIdBytes, signerBytes, pskId, pskNonce],
+        argValues: [that, groupIdBytes, signerBytes, pskId],
         apiImpl: this,
       ),
     );
@@ -3470,7 +3513,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiEngineMlsEngineProposeExternalPskConstMeta =>
       const TaskConstMeta(
         debugName: "MlsEngine_propose_external_psk",
-        argNames: ["that", "groupIdBytes", "signerBytes", "pskId", "pskNonce"],
+        argNames: ["that", "groupIdBytes", "signerBytes", "pskId"],
       );
 
   @override
@@ -4082,6 +4125,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(
         debugName: "MlsEngine_set_past_epoch_deletion_policy_max_epochs",
         argNames: ["that", "groupIdBytes", "maxEpochs"],
+      );
+
+  @override
+  Future<void> crateApiEngineMlsEngineStoreExternalPsk({
+    required MlsEngine that,
+    required List<int> pskId,
+    required List<int> psk,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          var arg0 =
+              cst_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerMlsEngine(
+                that,
+              );
+          var arg1 = cst_encode_list_prim_u_8_loose(pskId);
+          var arg2 = cst_encode_list_prim_u_8_loose(psk);
+          return wire.wire__crate__api__engine__MlsEngine_store_external_psk(
+            port_,
+            arg0,
+            arg1,
+            arg2,
+          );
+        },
+        codec: DcoCodec(
+          decodeSuccessData: dco_decode_unit,
+          decodeErrorData: dco_decode_String,
+        ),
+        constMeta: kCrateApiEngineMlsEngineStoreExternalPskConstMeta,
+        argValues: [that, pskId, psk],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiEngineMlsEngineStoreExternalPskConstMeta =>
+      const TaskConstMeta(
+        debugName: "MlsEngine_store_external_psk",
+        argNames: ["that", "pskId", "psk"],
       );
 
   @override
@@ -5339,11 +5421,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   MlsPendingProposalInfo dco_decode_mls_pending_proposal_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 2)
-      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    if (arr.length != 3)
+      throw Exception('unexpected arr length: expect 3 but see ${arr.length}');
     return MlsPendingProposalInfo(
       proposalType: dco_decode_mls_proposal_type(arr[0]),
       senderIndex: dco_decode_opt_box_autoadd_u_32(arr[1]),
+      externalPskId: dco_decode_opt_list_prim_u_8_strict(arr[2]),
     );
   }
 
@@ -5556,8 +5639,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StagedProposalInfo dco_decode_staged_proposal_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return StagedProposalInfo(
       proposalType: dco_decode_mls_proposal_type(arr[0]),
       senderIndex: dco_decode_opt_box_autoadd_u_32(arr[1]),
@@ -5567,6 +5650,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       leaf: dco_decode_opt_box_autoadd_mls_leaf_node_info(arr[5]),
       affectedMember: dco_decode_opt_box_autoadd_mls_member_info(arr[6]),
       extensions: dco_decode_list_mls_extension(arr[7]),
+      externalPskId: dco_decode_opt_list_prim_u_8_strict(arr[8]),
     );
   }
 
@@ -6295,9 +6379,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_proposalType = sse_decode_mls_proposal_type(deserializer);
     var var_senderIndex = sse_decode_opt_box_autoadd_u_32(deserializer);
+    var var_externalPskId = sse_decode_opt_list_prim_u_8_strict(deserializer);
     return MlsPendingProposalInfo(
       proposalType: var_proposalType,
       senderIndex: var_senderIndex,
+      externalPskId: var_externalPskId,
     );
   }
 
@@ -6648,6 +6734,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_extensions = sse_decode_list_mls_extension(deserializer);
+    var var_externalPskId = sse_decode_opt_list_prim_u_8_strict(deserializer);
     return StagedProposalInfo(
       proposalType: var_proposalType,
       senderIndex: var_senderIndex,
@@ -6657,6 +6744,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       leaf: var_leaf,
       affectedMember: var_affectedMember,
       extensions: var_extensions,
+      externalPskId: var_externalPskId,
     );
   }
 
@@ -7502,6 +7590,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_mls_proposal_type(self.proposalType, serializer);
     sse_encode_opt_box_autoadd_u_32(self.senderIndex, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.externalPskId, serializer);
   }
 
   @protected
@@ -7800,6 +7889,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_mls_leaf_node_info(self.leaf, serializer);
     sse_encode_opt_box_autoadd_mls_member_info(self.affectedMember, serializer);
     sse_encode_list_mls_extension(self.extensions, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.externalPskId, serializer);
   }
 
   @protected
@@ -8145,6 +8235,16 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
         that: this,
         groupIdBytes: groupIdBytes,
       );
+
+  /// Deletes the external pre-shared key stored under `pskId`, and returns
+  /// whether there was one.
+  ///
+  /// Without it, this client can no longer commit a proposal that names it,
+  /// process such a commit or join from the Welcome of one.
+  Future<bool> deleteExternalPsk({required List<int> pskId}) => RustLib
+      .instance
+      .api
+      .crateApiEngineMlsEngineDeleteExternalPsk(that: this, pskId: pskId);
 
   /// Deletes everything this engine stores for the group. The other members do
   /// not learn of it, and to them this client is still one.
@@ -8795,25 +8895,27 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
     payload: payload,
   );
 
-  /// Proposes an external pre-shared key (RFC 9420 §8.4).
+  /// Proposes to mix the external pre-shared key stored under `pskId` into the
+  /// secrets of the next epoch (RFC 9420 §8.4). Only a member that has the key
+  /// can follow the commit that takes the proposal up.
   ///
-  /// ⚠ **No member on this package can commit it.** The package has no call
-  /// that stores a pre-shared key, so a commit that takes the proposal up
-  /// fails, and so does processing one that another member made. While the
-  /// proposal is pending, every call that makes a commit fails, `flexibleCommit`
-  /// without `consumePendingProposals` included, for this member and for each
-  /// one that has processed the proposal. `clearPendingProposals` ends that.
+  /// Refused when this engine stores no key under that ID: see
+  /// `storeExternalPsk`.
+  ///
+  /// ⚠ **Every other member needs the key too, and before it processes this
+  /// proposal.** While the proposal is pending at one that does not have it,
+  /// each of its calls that make a commit fails, `flexibleCommit` without
+  /// `consumePendingProposals` included, and it cannot process the commit that
+  /// takes the proposal up. Storing the key there ends that.
   Future<ProposalResult> proposeExternalPsk({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
     required List<int> pskId,
-    required List<int> pskNonce,
   }) => RustLib.instance.api.crateApiEngineMlsEngineProposeExternalPsk(
     that: this,
     groupIdBytes: groupIdBytes,
     signerBytes: signerBytes,
     pskId: pskId,
-    pskNonce: pskNonce,
   );
 
   Future<ProposalResult> proposeGroupContextExtensions({
@@ -9087,6 +9189,29 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
         groupIdBytes: groupIdBytes,
         maxEpochs: maxEpochs,
       );
+
+  /// Stores an external pre-shared key (RFC 9420 §8.4) under `pskId`, for all
+  /// groups of this engine. A key already stored under that ID is replaced.
+  ///
+  /// A member needs the key to commit a proposal that names it
+  /// (`proposeExternalPsk`) and to process such a commit, and whoever such a
+  /// commit adds needs it to join from the Welcome, or to inspect that. MLS
+  /// never sends the key: how the members come by it, and by its ID, is the
+  /// application's.
+  ///
+  /// `psk` goes into the group's secrets as it is, with nothing that makes
+  /// guessing it slow. Use random bytes, 32 of them or more, and no password.
+  ///
+  /// No call returns the key, and it stays until `deleteExternalPsk`. Delete it
+  /// once every commit that names it has been applied.
+  Future<void> storeExternalPsk({
+    required List<int> pskId,
+    required List<int> psk,
+  }) => RustLib.instance.api.crateApiEngineMlsEngineStoreExternalPsk(
+    that: this,
+    pskId: pskId,
+    psk: psk,
+  );
 
   /// Removes members and adds others, in one commit. See `removeMembers` and
   /// `addMembers`.

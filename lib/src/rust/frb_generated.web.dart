@@ -1104,6 +1104,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     return [
       cst_encode_mls_proposal_type(raw.proposalType),
       cst_encode_opt_box_autoadd_u_32(raw.senderIndex),
+      cst_encode_opt_list_prim_u_8_strict(raw.externalPskId),
     ].jsify()!;
   }
 
@@ -1282,6 +1283,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_opt_box_autoadd_mls_leaf_node_info(raw.leaf),
       cst_encode_opt_box_autoadd_mls_member_info(raw.affectedMember),
       cst_encode_list_mls_extension(raw.extensions),
+      cst_encode_opt_list_prim_u_8_strict(raw.externalPskId),
     ].jsify()!;
   }
 
@@ -2130,6 +2132,16 @@ class RustLibWire implements BaseWire {
         group_id_bytes,
       );
 
+  void wire__crate__api__engine__MlsEngine_delete_external_psk(
+    NativePortType port_,
+    int that,
+    JSAny psk_id,
+  ) => wasmModule.wire__crate__api__engine__MlsEngine_delete_external_psk(
+    port_,
+    that,
+    psk_id,
+  );
+
   void wire__crate__api__engine__MlsEngine_delete_group(
     NativePortType port_,
     int that,
@@ -2684,14 +2696,12 @@ class RustLibWire implements BaseWire {
     JSAny group_id_bytes,
     JSAny signer_bytes,
     JSAny psk_id,
-    JSAny psk_nonce,
   ) => wasmModule.wire__crate__api__engine__MlsEngine_propose_external_psk(
     port_,
     that,
     group_id_bytes,
     signer_bytes,
     psk_id,
-    psk_nonce,
   );
 
   void wire__crate__api__engine__MlsEngine_propose_group_context_extensions(
@@ -2879,6 +2889,18 @@ class RustLibWire implements BaseWire {
         group_id_bytes,
         max_epochs,
       );
+
+  void wire__crate__api__engine__MlsEngine_store_external_psk(
+    NativePortType port_,
+    int that,
+    JSAny psk_id,
+    JSAny psk,
+  ) => wasmModule.wire__crate__api__engine__MlsEngine_store_external_psk(
+    port_,
+    that,
+    psk_id,
+    psk,
+  );
 
   void wire__crate__api__engine__MlsEngine_swap_members(
     NativePortType port_,
@@ -3228,6 +3250,12 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     JSAny group_id_bytes,
   );
 
+  external void wire__crate__api__engine__MlsEngine_delete_external_psk(
+    NativePortType port_,
+    int that,
+    JSAny psk_id,
+  );
+
   external void wire__crate__api__engine__MlsEngine_delete_group(
     NativePortType port_,
     int that,
@@ -3554,7 +3582,6 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     JSAny group_id_bytes,
     JSAny signer_bytes,
     JSAny psk_id,
-    JSAny psk_nonce,
   );
 
   external void
@@ -3662,6 +3689,13 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     int that,
     JSAny group_id_bytes,
     int max_epochs,
+  );
+
+  external void wire__crate__api__engine__MlsEngine_store_external_psk(
+    NativePortType port_,
+    int that,
+    JSAny psk_id,
+    JSAny psk,
   );
 
   external void wire__crate__api__engine__MlsEngine_swap_members(

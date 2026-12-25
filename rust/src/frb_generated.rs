@@ -42,7 +42,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueNom,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1064030350;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 778271597;
 
 // Section: executor
 
@@ -977,6 +977,55 @@ fn wire__crate__api__engine__MlsEngine_delete_all_past_epoch_secrets_impl(
                                 api_group_id_bytes,
                             )
                             .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__engine__MlsEngine_delete_external_psk_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    that: impl CstDecode<
+        RustOpaqueNom<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MlsEngine>>,
+    >,
+    psk_id: impl CstDecode<Vec<u8>>,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "MlsEngine_delete_external_psk",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let api_that = that.cst_decode();
+            let api_psk_id = psk_id.cst_decode();
+            move |context| async move {
+                transform_result_dco::<_, _, String>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::engine::MlsEngine::delete_external_psk(
+                            &*api_that_guard,
+                            api_psk_id,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -3268,7 +3317,6 @@ fn wire__crate__api__engine__MlsEngine_propose_external_psk_impl(
     group_id_bytes: impl CstDecode<Vec<u8>>,
     signer_bytes: impl CstDecode<Vec<u8>>,
     psk_id: impl CstDecode<Vec<u8>>,
-    psk_nonce: impl CstDecode<Vec<u8>>,
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
@@ -3281,7 +3329,6 @@ fn wire__crate__api__engine__MlsEngine_propose_external_psk_impl(
             let api_group_id_bytes = group_id_bytes.cst_decode();
             let api_signer_bytes = signer_bytes.cst_decode();
             let api_psk_id = psk_id.cst_decode();
-            let api_psk_nonce = psk_nonce.cst_decode();
             move |context| async move {
                 transform_result_dco::<_, _, String>(
                     (move || async move {
@@ -3307,7 +3354,6 @@ fn wire__crate__api__engine__MlsEngine_propose_external_psk_impl(
                             api_group_id_bytes,
                             api_signer_bytes,
                             api_psk_id,
-                            api_psk_nonce,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -3997,6 +4043,58 @@ let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decod
  let output_ok = crate::api::engine::MlsEngine::set_past_epoch_deletion_policy_max_epochs(&*api_that_guard, api_group_id_bytes, api_max_epochs).await?;   std::result::Result::Ok(output_ok)
                     })().await)
                 } })
+}
+fn wire__crate__api__engine__MlsEngine_store_external_psk_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    that: impl CstDecode<
+        RustOpaqueNom<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MlsEngine>>,
+    >,
+    psk_id: impl CstDecode<Vec<u8>>,
+    psk: impl CstDecode<Vec<u8>>,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "MlsEngine_store_external_psk",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let api_that = that.cst_decode();
+            let api_psk_id = psk_id.cst_decode();
+            let api_psk = psk.cst_decode();
+            move |context| async move {
+                transform_result_dco::<_, _, String>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::engine::MlsEngine::store_external_psk(
+                            &*api_that_guard,
+                            api_psk_id,
+                            api_psk,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
 }
 fn wire__crate__api__engine__MlsEngine_swap_members_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
@@ -5268,9 +5366,11 @@ impl SseDecode for crate::api::types::MlsPendingProposalInfo {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_proposalType = <crate::api::types::MlsProposalType>::sse_decode(deserializer);
         let mut var_senderIndex = <Option<u32>>::sse_decode(deserializer);
+        let mut var_externalPskId = <Option<Vec<u8>>>::sse_decode(deserializer);
         return crate::api::types::MlsPendingProposalInfo {
             proposal_type: var_proposalType,
             sender_index: var_senderIndex,
+            external_psk_id: var_externalPskId,
         };
     }
 }
@@ -5627,6 +5727,7 @@ impl SseDecode for crate::api::types::StagedProposalInfo {
         let mut var_affectedMember =
             <Option<crate::api::types::MlsMemberInfo>>::sse_decode(deserializer);
         let mut var_extensions = <Vec<crate::api::types::MlsExtension>>::sse_decode(deserializer);
+        let mut var_externalPskId = <Option<Vec<u8>>>::sse_decode(deserializer);
         return crate::api::types::StagedProposalInfo {
             proposal_type: var_proposalType,
             sender_index: var_senderIndex,
@@ -5636,6 +5737,7 @@ impl SseDecode for crate::api::types::StagedProposalInfo {
             leaf: var_leaf,
             affected_member: var_affectedMember,
             extensions: var_extensions,
+            external_psk_id: var_externalPskId,
         };
     }
 }
@@ -6264,6 +6366,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::MlsPendingProposalInfo
         [
             self.proposal_type.into_into_dart().into_dart(),
             self.sender_index.into_into_dart().into_dart(),
+            self.external_psk_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6533,6 +6636,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::StagedProposalInfo {
             self.leaf.into_into_dart().into_dart(),
             self.affected_member.into_into_dart().into_dart(),
             self.extensions.into_into_dart().into_dart(),
+            self.external_psk_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6995,6 +7099,7 @@ impl SseEncode for crate::api::types::MlsPendingProposalInfo {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::types::MlsProposalType>::sse_encode(self.proposal_type, serializer);
         <Option<u32>>::sse_encode(self.sender_index, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.external_psk_id, serializer);
     }
 }
 
@@ -7292,6 +7397,7 @@ impl SseEncode for crate::api::types::StagedProposalInfo {
         <Option<crate::api::types::MlsLeafNodeInfo>>::sse_encode(self.leaf, serializer);
         <Option<crate::api::types::MlsMemberInfo>>::sse_encode(self.affected_member, serializer);
         <Vec<crate::api::types::MlsExtension>>::sse_encode(self.extensions, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.external_psk_id, serializer);
     }
 }
 
@@ -7891,6 +7997,7 @@ mod io {
             crate::api::types::MlsPendingProposalInfo {
                 proposal_type: self.proposal_type.cst_decode(),
                 sender_index: self.sender_index.cst_decode(),
+                external_psk_id: self.external_psk_id.cst_decode(),
             }
         }
     }
@@ -7987,6 +8094,7 @@ mod io {
                 leaf: self.leaf.cst_decode(),
                 affected_member: self.affected_member.cst_decode(),
                 extensions: self.extensions.cst_decode(),
+                external_psk_id: self.external_psk_id.cst_decode(),
             }
         }
     }
@@ -8306,6 +8414,7 @@ mod io {
             Self {
                 proposal_type: Default::default(),
                 sender_index: core::ptr::null_mut(),
+                external_psk_id: core::ptr::null_mut(),
             }
         }
     }
@@ -8426,6 +8535,7 @@ mod io {
                 leaf: core::ptr::null_mut(),
                 affected_member: core::ptr::null_mut(),
                 extensions: core::ptr::null_mut(),
+                external_psk_id: core::ptr::null_mut(),
             }
         }
     }
@@ -8735,6 +8845,15 @@ mod io {
             that,
             group_id_bytes,
         )
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__engine__MlsEngine_delete_external_psk(
+        port_: i64,
+        that: usize,
+        psk_id: *mut wire_cst_list_prim_u_8_loose,
+    ) {
+        wire__crate__api__engine__MlsEngine_delete_external_psk_impl(port_, that, psk_id)
     }
 
     #[unsafe(no_mangle)]
@@ -9348,7 +9467,6 @@ mod io {
         group_id_bytes: *mut wire_cst_list_prim_u_8_loose,
         signer_bytes: *mut wire_cst_list_prim_u_8_loose,
         psk_id: *mut wire_cst_list_prim_u_8_loose,
-        psk_nonce: *mut wire_cst_list_prim_u_8_loose,
     ) {
         wire__crate__api__engine__MlsEngine_propose_external_psk_impl(
             port_,
@@ -9356,7 +9474,6 @@ mod io {
             group_id_bytes,
             signer_bytes,
             psk_id,
-            psk_nonce,
         )
     }
 
@@ -9575,6 +9692,16 @@ mod io {
             group_id_bytes,
             max_epochs,
         )
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__engine__MlsEngine_store_external_psk(
+        port_: i64,
+        that: usize,
+        psk_id: *mut wire_cst_list_prim_u_8_loose,
+        psk: *mut wire_cst_list_prim_u_8_loose,
+    ) {
+        wire__crate__api__engine__MlsEngine_store_external_psk_impl(port_, that, psk_id, psk)
     }
 
     #[unsafe(no_mangle)]
@@ -10293,6 +10420,7 @@ mod io {
     pub struct wire_cst_mls_pending_proposal_info {
         proposal_type: i32,
         sender_index: *mut u32,
+        external_psk_id: *mut wire_cst_list_prim_u_8_strict,
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -10364,6 +10492,7 @@ mod io {
         leaf: *mut wire_cst_mls_leaf_node_info,
         affected_member: *mut wire_cst_mls_member_info,
         extensions: *mut wire_cst_list_mls_extension,
+        external_psk_id: *mut wire_cst_list_prim_u_8_strict,
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -10954,13 +11083,14 @@ mod web {
                 .unwrap();
             assert_eq!(
                 self_.length(),
-                2,
-                "Expected 2 elements, got {}",
+                3,
+                "Expected 3 elements, got {}",
                 self_.length()
             );
             crate::api::types::MlsPendingProposalInfo {
                 proposal_type: self_.get(0).cst_decode(),
                 sender_index: self_.get(1).cst_decode(),
+                external_psk_id: self_.get(2).cst_decode(),
             }
         }
     }
@@ -11129,8 +11259,8 @@ mod web {
                 .unwrap();
             assert_eq!(
                 self_.length(),
-                8,
-                "Expected 8 elements, got {}",
+                9,
+                "Expected 9 elements, got {}",
                 self_.length()
             );
             crate::api::types::StagedProposalInfo {
@@ -11142,6 +11272,7 @@ mod web {
                 leaf: self_.get(5).cst_decode(),
                 affected_member: self_.get(6).cst_decode(),
                 extensions: self_.get(7).cst_decode(),
+                external_psk_id: self_.get(8).cst_decode(),
             }
         }
     }
@@ -11659,6 +11790,15 @@ mod web {
             that,
             group_id_bytes,
         )
+    }
+
+    #[wasm_bindgen]
+    pub fn wire__crate__api__engine__MlsEngine_delete_external_psk(
+        port_: flutter_rust_bridge::for_generated::MessagePort,
+        that: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
+        psk_id: Box<[u8]>,
+    ) {
+        wire__crate__api__engine__MlsEngine_delete_external_psk_impl(port_, that, psk_id)
     }
 
     #[wasm_bindgen]
@@ -12272,7 +12412,6 @@ mod web {
         group_id_bytes: Box<[u8]>,
         signer_bytes: Box<[u8]>,
         psk_id: Box<[u8]>,
-        psk_nonce: Box<[u8]>,
     ) {
         wire__crate__api__engine__MlsEngine_propose_external_psk_impl(
             port_,
@@ -12280,7 +12419,6 @@ mod web {
             group_id_bytes,
             signer_bytes,
             psk_id,
-            psk_nonce,
         )
     }
 
@@ -12499,6 +12637,16 @@ mod web {
             group_id_bytes,
             max_epochs,
         )
+    }
+
+    #[wasm_bindgen]
+    pub fn wire__crate__api__engine__MlsEngine_store_external_psk(
+        port_: flutter_rust_bridge::for_generated::MessagePort,
+        that: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
+        psk_id: Box<[u8]>,
+        psk: Box<[u8]>,
+    ) {
+        wire__crate__api__engine__MlsEngine_store_external_psk_impl(port_, that, psk_id, psk)
     }
 
     #[wasm_bindgen]

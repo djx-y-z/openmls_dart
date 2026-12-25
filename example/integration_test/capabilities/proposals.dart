@@ -2,7 +2,6 @@
 // waits in each member's store. Then the commits an application assembles from
 // options with flexibleCommit, one of them kept pending until the delivery
 // service has accepted it.
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -345,13 +344,15 @@ void proposalCapabilities() {
           isFalse,
         );
 
-        // Neither is committed here: no pre-shared key is stored for the
-        // first, and no member advertises the type of the second.
+        // The second could not be committed: no member advertises its type.
+        await alice.engine.storeExternalPsk(
+          pskId: bytesOf('psk-id'),
+          psk: freshKey(),
+        );
         await alice.engine.proposeExternalPsk(
           groupIdBytes: group,
           signerBytes: alice.signer,
           pskId: bytesOf('psk-id'),
-          pskNonce: _nonce(),
         );
         await alice.engine.proposeCustomProposal(
           groupIdBytes: group,
@@ -360,23 +361,27 @@ void proposalCapabilities() {
           payload: bytesOf('custom-data'),
         );
         const pending = [
-          MlsPendingProposalInfo(
-            proposalType: MlsProposalType.preSharedKey,
-            senderIndex: 0,
-          ),
-          MlsPendingProposalInfo(
-            proposalType: MlsProposalType.custom,
-            senderIndex: 0,
-          ),
+          (MlsProposalType.preSharedKey, 0, 'psk-id'),
+          (MlsProposalType.custom, 0, null),
+        ];
+        Future<List<(MlsProposalType, int?, String?)>> stored() async => [
+          for (final MlsPendingProposalInfo(
+                :proposalType,
+                :senderIndex,
+                :externalPskId,
+              )
+              in await alice.engine.groupPendingProposals(groupIdBytes: group))
+            (
+              proposalType,
+              senderIndex,
+              externalPskId == null ? null : textOf(externalPskId),
+            ),
         ];
         expect(
           await alice.engine.groupHasPendingProposals(groupIdBytes: group),
           isTrue,
         );
-        expect(
-          await alice.engine.groupPendingProposals(groupIdBytes: group),
-          unorderedEquals(pending),
-        );
+        expect(await stored(), unorderedEquals(pending));
 
         // Bytes that are no proposal reference are refused before anything
         // in the store is touched.
@@ -387,10 +392,7 @@ void proposalCapabilities() {
           ),
           throwsA(isA<Object>()),
         );
-        expect(
-          await alice.engine.groupPendingProposals(groupIdBytes: group),
-          unorderedEquals(pending),
-        );
+        expect(await stored(), unorderedEquals(pending));
 
         await alice.engine.clearPendingProposals(groupIdBytes: group);
         expect(
@@ -423,11 +425,14 @@ void proposalCapabilities() {
         );
         final alice = await Party.create('alice');
         final group = await alice.createGroup(config: config);
+        await alice.engine.storeExternalPsk(
+          pskId: bytesOf('psk-id'),
+          psk: freshKey(),
+        );
         final psk = await alice.engine.proposeExternalPsk(
           groupIdBytes: group,
           signerBytes: alice.signer,
           pskId: bytesOf('psk-id'),
-          pskNonce: _nonce(),
         );
         await alice.engine.proposeCustomProposal(
           groupIdBytes: group,
@@ -459,6 +464,66 @@ void proposalCapabilities() {
           throwsA(anything),
         );
         expect(await alice.epochOf(group), BigInt.zero);
+      },
+    );
+
+    capability(
+      'a pre-shared key the members stored goes into the next epoch, and a '
+      'member without it stays behind until it has it',
+      () async {
+        final alice = await Party.create('alice');
+        final bob = await Party.create('bob');
+        final group = await groupOf(alice, [bob]);
+        final id = bytesOf('out-of-band');
+        final key = freshKey();
+
+        Future<ProposalResult> propose() => alice.engine.proposeExternalPsk(
+          groupIdBytes: group,
+          signerBytes: alice.signer,
+          pskId: id,
+        );
+        await expectLater(
+          propose(),
+          throwsA(predicate((e) => '$e'.contains('storeExternalPsk'))),
+          reason: 'no key is stored under the ID',
+        );
+        await alice.engine.storeExternalPsk(pskId: id, psk: key);
+        final proposal = (await propose()).proposalMessage;
+
+        // Bob can read which key he is asked for before he takes the proposal.
+        final inspected = await bob.engine.inspectMessage(
+          groupIdBytes: group,
+          messageBytes: proposal,
+        );
+        expect(inspected.proposalInfo!.externalPskId, id);
+        await bob.receive(group, proposal);
+
+        final commit = await alice.engine.commitToPendingProposals(
+          groupIdBytes: group,
+          signerBytes: alice.signer,
+        );
+        await expectLater(bob.receive(group, commit.commit), throwsA(anything));
+        expect(await bob.epochOf(group), BigInt.one);
+        await bob.engine.storeExternalPsk(pskId: id, psk: key);
+        await bob.receive(group, commit.commit);
+        await _expectInSync(
+          [alice, bob],
+          group,
+          epoch: 2,
+          names: {0: 'alice', 1: 'bob'},
+        );
+
+        // The epoch holds what the key gave it, so the key can go.
+        for (final party in [alice, bob]) {
+          Future<bool> delete() => party.engine.deleteExternalPsk(pskId: id);
+          expect(await delete(), isTrue);
+          expect(await delete(), isFalse);
+        }
+        final hello = await bob.send(group, 'still here');
+        expect(
+          textOf((await alice.receive(group, hello)).applicationMessage!),
+          'still here',
+        );
       },
     );
 
@@ -769,10 +834,3 @@ FlexibleCommitOptions _selfUpdate({required bool keepPending}) =>
       useRatchetTreeExtension: false,
       keepPending: keepPending,
     );
-
-/// A nonce for a pre-shared key: random, as long as the suite's hash output
-/// (RFC 9420, 8.4).
-Uint8List _nonce() {
-  final random = Random.secure();
-  return Uint8List.fromList(List.generate(32, (_) => random.nextInt(256)));
-}

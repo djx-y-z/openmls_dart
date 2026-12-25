@@ -157,6 +157,12 @@ impl SnapshotStorageProvider {
         Self { initial, current }
     }
 
+    /// Whether the snapshot holds the pre-shared key `psk_id`.
+    pub(crate) fn holds_psk(&self, psk_id: &openmls::schedule::Psk) -> bool {
+        build_key_serde::<CURRENT_VERSION>(PSK_LABEL, psk_id)
+            .is_ok_and(|key| self.current.lock().contains_key(&key))
+    }
+
     /// Whether the snapshot holds any entry of the group `group_id`.
     pub(crate) fn holds_group(&self, group_id: &[u8]) -> bool {
         self.current.lock().keys().any(|key| key_belongs_to_group(key, group_id))

@@ -9,6 +9,9 @@
 - **Secrets that outlived their use are deleted** — copies of signature keys,
   keys of update proposals, past epochs, and what the journal file next to the
   database kept; see *Security*.
+- **External pre-shared keys work** — a member can store the key a proposal
+  names, and then commit it; see *Added*. `proposeExternalPsk` now asks for that
+  first **(breaking)**.
 - **A call on the web fails when the browser could not save its result** — it
   used to report success; see *Fixed*.
 - **The post-quantum suites follow the current drafts** **(breaking)** — groups
@@ -31,6 +34,14 @@
   AES-256-GCM, SHA-384 and ECDSA P-384, which RFC 9420 registers as 0x0007.
   `supportedCiphersuites()` returns it: fourteen suites, four of them
   registered with IANA.
+- **`storeExternalPsk` and `deleteExternalPsk`** — an external pre-shared key
+  (RFC 9420 §8.4) is one the members agreed on outside MLS; a commit mixes it
+  into the group's secrets, and only members that have it can follow.
+  `proposeExternalPsk` has been there since 1.0.0, but no call stored the key, so
+  no member could commit its proposal, process such a commit or join from its
+  Welcome. Which key a proposal wants is in `externalPskId`: of
+  `StagedProposalInfo` when it comes in, of `MlsPendingProposalInfo` while it is
+  pending.
 - **`leafNodeCapabilities` on `joinGroupExternalCommit` and
   `joinGroupExternalCommitV2`** — what the leaf of the new member lists. Only
   with it can a client join from outside a group that has both Basic and X.509
@@ -109,6 +120,12 @@
   required:** list the types of the application's own extensions in
   `capabilities.extensions`, and what a RequiredCapabilities extension asks for
   in the list it concerns.
+- **`proposeExternalPsk` asks for the key first, and makes the nonce itself** —
+  a proposal for a key this member has not stored is refused. It used to be made,
+  and every commit of the group then failed until the proposal was dropped. A
+  nonce has to be random and as long as the hash of the group's ciphersuite, so
+  `pskNonce` is gone. **Action required:** call `storeExternalPsk` before it, and
+  drop the argument.
 - **`MlsCiphersuite` has a new value** — see *Added*. **Action required:** an
   exhaustive `switch` over it needs one more case.
 
@@ -126,9 +143,8 @@
   `ExternalSenders`. A member whose client is not built on this package may
   commit such a ReInit, which closes the group. While a proposal of an external
   pre-shared key is pending, from an external sender or from a member as before,
-  every call that makes a commit fails, since the package has no call that
-  stores such a key; `clearPendingProposals` ends that. `SECURITY.md` (known
-  limitation 8) has the details.
+  a member that has not stored the key cannot commit. `SECURITY.md` (known
+  limitation 8) says what ends that.
 - **SQLCipher 4.21.0 with SQLite 3.54.1 and OpenSSL 4.1.0 in the native
   libraries** — up from 4.6.1, 3.46.1 and 3.6.3. OpenSSL no longer supports its
   3.6 series. Databases of earlier releases open as they are. If a page of the
@@ -227,8 +243,7 @@
 
 - **The API reference describes the calls that make or drop a commit** — which
   of them apply it at once and what that means when another member's commit
-  wins, that `clearPendingProposals` drops proposals here only, and that
-  `proposeExternalPsk` makes a proposal no member on this package can commit.
+  wins, and that `clearPendingProposals` drops proposals here only.
 - **`":memory:"` is not in memory on the web** — it is an ordinary IndexedDB
   database under a random name, which stays in the browser. The README, the API
   reference and `SECURITY.md` say so now.

@@ -563,10 +563,20 @@ class MlsPendingProposalInfo {
   /// Sender's leaf index (if sender is a group member).
   final int? senderIndex;
 
-  const MlsPendingProposalInfo({required this.proposalType, this.senderIndex});
+  /// For a pre-shared key proposal, the ID of the external key it asks for,
+  /// which `storeExternalPsk` takes. `None` for any other proposal, and for a
+  /// key that MLS derives itself.
+  final Uint8List? externalPskId;
+
+  const MlsPendingProposalInfo({
+    required this.proposalType,
+    this.senderIndex,
+    this.externalPskId,
+  });
 
   @override
-  int get hashCode => proposalType.hashCode ^ senderIndex.hashCode;
+  int get hashCode =>
+      proposalType.hashCode ^ senderIndex.hashCode ^ externalPskId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -574,7 +584,8 @@ class MlsPendingProposalInfo {
       other is MlsPendingProposalInfo &&
           runtimeType == other.runtimeType &&
           proposalType == other.proposalType &&
-          senderIndex == other.senderIndex;
+          senderIndex == other.senderIndex &&
+          externalPskId == other.externalPskId;
 }
 
 /// MLS proposal types.
@@ -788,6 +799,10 @@ class StagedProposalInfo {
   /// included, in wire form.
   final List<MlsExtension> extensions;
 
+  /// The ID of the external pre-shared key a PreSharedKey proposal names: the
+  /// one `storeExternalPsk` has to have stored before the commit.
+  final Uint8List? externalPskId;
+
   const StagedProposalInfo({
     required this.proposalType,
     this.senderIndex,
@@ -797,6 +812,7 @@ class StagedProposalInfo {
     this.leaf,
     this.affectedMember,
     required this.extensions,
+    this.externalPskId,
   });
 
   @override
@@ -808,7 +824,8 @@ class StagedProposalInfo {
       byReference.hashCode ^
       leaf.hashCode ^
       affectedMember.hashCode ^
-      extensions.hashCode;
+      extensions.hashCode ^
+      externalPskId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -822,7 +839,8 @@ class StagedProposalInfo {
           byReference == other.byReference &&
           leaf == other.leaf &&
           affectedMember == other.affectedMember &&
-          extensions == other.extensions;
+          extensions == other.extensions &&
+          externalPskId == other.externalPskId;
 }
 
 /// What `welcomeGroupInfoExtensions` read from a Welcome.
@@ -869,7 +887,8 @@ class WelcomeInspectResult {
   /// The ciphersuite used by the group.
   final MlsCiphersuite ciphersuite;
 
-  /// Number of PSKs required to join.
+  /// Number of PSKs required to join. This engine has all of them: a Welcome
+  /// that needs one it has not cannot be inspected either.
   final int pskCount;
 
   /// The group epoch at time of Welcome.

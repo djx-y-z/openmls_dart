@@ -199,11 +199,11 @@ of its own, replace them as well.
 | Group Lifecycle | Done | Create, join (Welcome, external commit), leave, inspect |
 | Member Management | Done | Add, remove, swap members |
 | Messaging | Done | Encrypt/decrypt application messages with AAD |
-| Proposals | Done | Add, remove, self-update, custom, group context extensions. An external PSK can be proposed but not committed: no call stores one yet |
+| Proposals | Done | Add, remove, self-update, custom, group context extensions, external pre-shared keys |
 | Commits | Done | Pending proposals, flexible commit, merge/clear |
 | Key Packages | Done | Create with options (lifetime, last-resort), read and check the validity window, delete by reference |
 | Credentials | Done | Basic and X.509 credential types |
-| State Queries | Done | Members, epoch, extensions, ratchet tree, group info, PSK export |
+| State Queries | Done | Members, epoch, extensions, ratchet tree, group info, resumption PSK export |
 | Past Epoch Secrets | Done | Retention policy for past epochs' message secrets, and deletion on demand |
 | Storage | Done | Encrypted at rest via `MlsEngine` (SQLCipher / Web Crypto) |
 
@@ -225,6 +225,8 @@ of its own, replace them as well.
 **Messages**: `createMessage`, `inspectMessage`, `processMessage`, `processMessageWithInspect`, `mlsMessageExtractGroupId`, `mlsMessageExtractEpoch`, `mlsMessageContentType`
 
 **Past Epoch Secrets**: `pastEpochDeletionPolicy`, `setPastEpochDeletionPolicyMaxEpochs`, `setPastEpochDeletionPolicyKeepAll`, `deleteAllPastEpochSecrets`, `deletePastEpochSecretsOlderThan`, `deletePastEpochSecretsBefore`, `deletePastEpochSecretsWithoutTimestamps`
+
+**External Pre-Shared Keys**: `storeExternalPsk`, `deleteExternalPsk`
 
 **Engine & Storage**: `close`, `isClosed`, `schemaVersion`, `groupIds`, `deleteGroup`
 

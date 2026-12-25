@@ -188,6 +188,10 @@ pub struct MlsPendingProposalInfo {
     pub proposal_type: MlsProposalType,
     /// Sender's leaf index (if sender is a group member).
     pub sender_index: Option<u32>,
+    /// For a pre-shared key proposal, the ID of the external key it asks for,
+    /// which `storeExternalPsk` takes. `None` for any other proposal, and for a
+    /// key that MLS derives itself.
+    pub external_psk_id: Option<Vec<u8>>,
 }
 
 /// Capabilities advertised by a leaf node.
@@ -258,7 +262,8 @@ pub struct WelcomeInspectResult {
     pub group_id: Vec<u8>,
     /// The ciphersuite used by the group.
     pub ciphersuite: MlsCiphersuite,
-    /// Number of PSKs required to join.
+    /// Number of PSKs required to join. This engine has all of them: a Welcome
+    /// that needs one it has not cannot be inspected either.
     pub psk_count: u32,
     /// The group epoch at time of Welcome.
     pub epoch: u64,
@@ -394,6 +399,9 @@ pub struct StagedProposalInfo {
     /// The extensions a GroupContextExtensions proposal sets, every type
     /// included, in wire form.
     pub extensions: Vec<MlsExtension>,
+    /// The ID of the external pre-shared key a PreSharedKey proposal names: the
+    /// one `storeExternalPsk` has to have stored before the commit.
+    pub external_psk_id: Option<Vec<u8>>,
 }
 
 /// Who sent a message or a proposal.

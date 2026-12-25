@@ -8,7 +8,7 @@ import 'config.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `acquire_locks`, `apply_past_epoch_deletion`, `apply_past_epoch_policy`, `build_credential_with_key`, `commit_deletion`, `commit`, `db`, `extension_types`, `external_joiner_capabilities`, `forget_group`, `hex`, `is_reinit`, `key_package_capabilities`, `leaf_node_info`, `load_for_external_join`, `load_for_group`, `load_for_welcome`, `load_global`, `load_group_to_commit`, `load_group_to_send`, `load_group`, `max_epochs_to_native`, `member_info`, `message_origin`, `native_to_past_epoch_policy`, `new_group_error`, `own_private_message_error`, `process_inspected`, `proposal_info`, `proposal_type_of`, `sender_info`, `serialize_proposal_ref`, `staged_commit_info`, `unix_seconds_to_system_time`, `update_leaf_parameters`, `welcome_error`, `with_cap`
+// These functions are ignored because they are not marked as `pub`: `acquire_locks`, `apply_past_epoch_deletion`, `apply_past_epoch_policy`, `build_credential_with_key`, `commit_deletion`, `commit`, `db`, `extension_types`, `external_joiner_capabilities`, `external_psk_id`, `forget_group`, `hex`, `is_reinit`, `key_package_capabilities`, `leaf_node_info`, `load_for_external_join`, `load_for_group`, `load_for_welcome`, `load_global`, `load_group_to_commit`, `load_group_to_send`, `load_group`, `max_epochs_to_native`, `member_info`, `message_origin`, `native_to_past_epoch_policy`, `new_group_error`, `own_private_message_error`, `process_inspected`, `proposal_info`, `proposal_type_of`, `sender_info`, `serialize_proposal_ref`, `staged_commit_info`, `unix_seconds_to_system_time`, `update_leaf_parameters`, `welcome_error`, `with_cap`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OpLocks`, `OpSession`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `crypto`, `rand`, `storage`
 
@@ -316,6 +316,13 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// past epochs again, so this is a sweep to be repeated rather than a
   /// switch. To stop it, set a `maxEpochs` policy.
   Future<void> deleteAllPastEpochSecrets({required List<int> groupIdBytes});
+
+  /// Deletes the external pre-shared key stored under `pskId`, and returns
+  /// whether there was one.
+  ///
+  /// Without it, this client can no longer commit a proposal that names it,
+  /// process such a commit or join from the Welcome of one.
+  Future<bool> deleteExternalPsk({required List<int> pskId});
 
   /// Deletes everything this engine stores for the group. The other members do
   /// not learn of it, and to them this client is still one.
@@ -764,19 +771,22 @@ abstract class MlsEngine implements RustOpaqueInterface {
     required List<int> payload,
   });
 
-  /// Proposes an external pre-shared key (RFC 9420 §8.4).
+  /// Proposes to mix the external pre-shared key stored under `pskId` into the
+  /// secrets of the next epoch (RFC 9420 §8.4). Only a member that has the key
+  /// can follow the commit that takes the proposal up.
   ///
-  /// ⚠ **No member on this package can commit it.** The package has no call
-  /// that stores a pre-shared key, so a commit that takes the proposal up
-  /// fails, and so does processing one that another member made. While the
-  /// proposal is pending, every call that makes a commit fails, `flexibleCommit`
-  /// without `consumePendingProposals` included, for this member and for each
-  /// one that has processed the proposal. `clearPendingProposals` ends that.
+  /// Refused when this engine stores no key under that ID: see
+  /// `storeExternalPsk`.
+  ///
+  /// ⚠ **Every other member needs the key too, and before it processes this
+  /// proposal.** While the proposal is pending at one that does not have it,
+  /// each of its calls that make a commit fails, `flexibleCommit` without
+  /// `consumePendingProposals` included, and it cannot process the commit that
+  /// takes the proposal up. Storing the key there ends that.
   Future<ProposalResult> proposeExternalPsk({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
     required List<int> pskId,
-    required List<int> pskNonce,
   });
 
   Future<ProposalResult> proposeGroupContextExtensions({
@@ -980,6 +990,25 @@ abstract class MlsEngine implements RustOpaqueInterface {
   Future<void> setPastEpochDeletionPolicyMaxEpochs({
     required List<int> groupIdBytes,
     required int maxEpochs,
+  });
+
+  /// Stores an external pre-shared key (RFC 9420 §8.4) under `pskId`, for all
+  /// groups of this engine. A key already stored under that ID is replaced.
+  ///
+  /// A member needs the key to commit a proposal that names it
+  /// (`proposeExternalPsk`) and to process such a commit, and whoever such a
+  /// commit adds needs it to join from the Welcome, or to inspect that. MLS
+  /// never sends the key: how the members come by it, and by its ID, is the
+  /// application's.
+  ///
+  /// `psk` goes into the group's secrets as it is, with nothing that makes
+  /// guessing it slow. Use random bytes, 32 of them or more, and no password.
+  ///
+  /// No call returns the key, and it stays until `deleteExternalPsk`. Delete it
+  /// once every commit that names it has been applied.
+  Future<void> storeExternalPsk({
+    required List<int> pskId,
+    required List<int> psk,
   });
 
   /// Removes members and adds others, in one commit. See `removeMembers` and

@@ -116,12 +116,14 @@ class _AdvancedProposalsDemoTabState extends State<AdvancedProposalsDemoTab> {
       r.writeln('2. clearPendingProposals: pending=$hasP');
       r.writeln();
 
-      // 3. proposeExternalPsk
+      // 3. proposeExternalPsk: the key is stored first, here and at every
+      // other member. How they agree on it is up to the application.
+      final pskId = utf8.encode('shared-psk-id');
+      await aliceClient.storeExternalPsk(pskId: pskId, psk: _testKey());
       final pskP = await aliceClient.proposeExternalPsk(
         groupIdBytes: gid,
         signerBytes: aliceSigner,
-        pskId: utf8.encode('shared-psk-id'),
-        pskNonce: utf8.encode('psk-nonce-value'),
+        pskId: pskId,
       );
       r.writeln('3. proposeExternalPsk: ${pskP.proposalMessage.length} bytes');
       await aliceClient.clearPendingProposals(groupIdBytes: gid);

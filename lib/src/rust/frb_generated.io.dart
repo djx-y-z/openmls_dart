@@ -1440,6 +1440,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ) {
     wireObj.proposal_type = cst_encode_mls_proposal_type(apiObj.proposalType);
     wireObj.sender_index = cst_encode_opt_box_autoadd_u_32(apiObj.senderIndex);
+    wireObj.external_psk_id = cst_encode_opt_list_prim_u_8_strict(
+      apiObj.externalPskId,
+    );
   }
 
   @protected
@@ -1574,6 +1577,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       apiObj.affectedMember,
     );
     wireObj.extensions = cst_encode_list_mls_extension(apiObj.extensions);
+    wireObj.external_psk_id = cst_encode_opt_list_prim_u_8_strict(
+      apiObj.externalPskId,
+    );
   }
 
   @protected
@@ -2868,6 +2874,36 @@ class RustLibWire implements BaseWire {
       );
   late final _wire__crate__api__engine__MlsEngine_delete_all_past_epoch_secrets =
       _wire__crate__api__engine__MlsEngine_delete_all_past_epoch_secretsPtr
+          .asFunction<
+            void Function(int, int, ffi.Pointer<wire_cst_list_prim_u_8_loose>)
+          >();
+
+  void wire__crate__api__engine__MlsEngine_delete_external_psk(
+    int port_,
+    int that,
+    ffi.Pointer<wire_cst_list_prim_u_8_loose> psk_id,
+  ) {
+    return _wire__crate__api__engine__MlsEngine_delete_external_psk(
+      port_,
+      that,
+      psk_id,
+    );
+  }
+
+  late final _wire__crate__api__engine__MlsEngine_delete_external_pskPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Void Function(
+            ffi.Int64,
+            ffi.UintPtr,
+            ffi.Pointer<wire_cst_list_prim_u_8_loose>,
+          )
+        >
+      >(
+        'frbgen_openmls_wire__crate__api__engine__MlsEngine_delete_external_psk',
+      );
+  late final _wire__crate__api__engine__MlsEngine_delete_external_psk =
+      _wire__crate__api__engine__MlsEngine_delete_external_pskPtr
           .asFunction<
             void Function(int, int, ffi.Pointer<wire_cst_list_prim_u_8_loose>)
           >();
@@ -4431,7 +4467,6 @@ class RustLibWire implements BaseWire {
     ffi.Pointer<wire_cst_list_prim_u_8_loose> group_id_bytes,
     ffi.Pointer<wire_cst_list_prim_u_8_loose> signer_bytes,
     ffi.Pointer<wire_cst_list_prim_u_8_loose> psk_id,
-    ffi.Pointer<wire_cst_list_prim_u_8_loose> psk_nonce,
   ) {
     return _wire__crate__api__engine__MlsEngine_propose_external_psk(
       port_,
@@ -4439,7 +4474,6 @@ class RustLibWire implements BaseWire {
       group_id_bytes,
       signer_bytes,
       psk_id,
-      psk_nonce,
     );
   }
 
@@ -4449,7 +4483,6 @@ class RustLibWire implements BaseWire {
           ffi.Void Function(
             ffi.Int64,
             ffi.UintPtr,
-            ffi.Pointer<wire_cst_list_prim_u_8_loose>,
             ffi.Pointer<wire_cst_list_prim_u_8_loose>,
             ffi.Pointer<wire_cst_list_prim_u_8_loose>,
             ffi.Pointer<wire_cst_list_prim_u_8_loose>,
@@ -4464,7 +4497,6 @@ class RustLibWire implements BaseWire {
             void Function(
               int,
               int,
-              ffi.Pointer<wire_cst_list_prim_u_8_loose>,
               ffi.Pointer<wire_cst_list_prim_u_8_loose>,
               ffi.Pointer<wire_cst_list_prim_u_8_loose>,
               ffi.Pointer<wire_cst_list_prim_u_8_loose>,
@@ -4988,6 +5020,44 @@ class RustLibWire implements BaseWire {
               int,
               ffi.Pointer<wire_cst_list_prim_u_8_loose>,
               int,
+            )
+          >();
+
+  void wire__crate__api__engine__MlsEngine_store_external_psk(
+    int port_,
+    int that,
+    ffi.Pointer<wire_cst_list_prim_u_8_loose> psk_id,
+    ffi.Pointer<wire_cst_list_prim_u_8_loose> psk,
+  ) {
+    return _wire__crate__api__engine__MlsEngine_store_external_psk(
+      port_,
+      that,
+      psk_id,
+      psk,
+    );
+  }
+
+  late final _wire__crate__api__engine__MlsEngine_store_external_pskPtr =
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Void Function(
+            ffi.Int64,
+            ffi.UintPtr,
+            ffi.Pointer<wire_cst_list_prim_u_8_loose>,
+            ffi.Pointer<wire_cst_list_prim_u_8_loose>,
+          )
+        >
+      >(
+        'frbgen_openmls_wire__crate__api__engine__MlsEngine_store_external_psk',
+      );
+  late final _wire__crate__api__engine__MlsEngine_store_external_psk =
+      _wire__crate__api__engine__MlsEngine_store_external_pskPtr
+          .asFunction<
+            void Function(
+              int,
+              int,
+              ffi.Pointer<wire_cst_list_prim_u_8_loose>,
+              ffi.Pointer<wire_cst_list_prim_u_8_loose>,
             )
           >();
 
@@ -6157,6 +6227,8 @@ final class wire_cst_staged_proposal_info extends ffi.Struct {
   external ffi.Pointer<wire_cst_mls_member_info> affected_member;
 
   external ffi.Pointer<wire_cst_list_mls_extension> extensions;
+
+  external ffi.Pointer<wire_cst_list_prim_u_8_strict> external_psk_id;
 }
 
 final class wire_cst_list_staged_proposal_info extends ffi.Struct {
@@ -6223,6 +6295,8 @@ final class wire_cst_mls_pending_proposal_info extends ffi.Struct {
   external int proposal_type;
 
   external ffi.Pointer<ffi.Uint32> sender_index;
+
+  external ffi.Pointer<wire_cst_list_prim_u_8_strict> external_psk_id;
 }
 
 final class wire_cst_list_mls_pending_proposal_info extends ffi.Struct {
