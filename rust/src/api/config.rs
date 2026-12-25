@@ -26,7 +26,10 @@ pub struct MlsGroupConfig {
     pub padding_size: u32,
     pub sender_ratchet_max_out_of_order: u32,
     pub sender_ratchet_max_forward_distance: u32,
-    /// How many past resumption PSKs to keep (0 = none).
+    /// How many past resumption PSKs a group joined from a Welcome keeps
+    /// (0 = none). `setConfiguration` does not change it. A group this client
+    /// creates, or joins by external commit, keeps up to 32, whatever is given
+    /// here: OpenMLS sets that itself.
     pub number_of_resumption_psks: u32,
 }
 

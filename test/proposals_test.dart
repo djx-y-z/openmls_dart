@@ -89,7 +89,6 @@ void main() {
       await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
       );
     });
 
@@ -420,20 +419,147 @@ void main() {
       groupIdBytes = result.groupId;
     });
 
-    test('propose external PSK', () async {
-      final proposal = await alice.proposeExternalPsk(
+    Future<ProposalResult> propose() => alice.proposeExternalPsk(
+      groupIdBytes: groupIdBytes,
+      signerBytes: aliceId.signerBytes,
+      pskId: utf8.encode('my-psk-id'),
+    );
+
+    Matcher failsSaying(String text) =>
+        throwsA(isA<Object>().having((e) => '$e', 'message', contains(text)));
+
+    Future<void> addBob() async {
+      final bobKeyPackage = await bob.createKeyPackage(
+        ciphersuite: ciphersuite,
+        signerBytes: bobId.signerBytes,
+        credentialIdentity: bobId.credentialIdentity,
+        signerPublicKey: bobId.publicKey,
+      );
+      final added = await alice.addMembers(
         groupIdBytes: groupIdBytes,
         signerBytes: aliceId.signerBytes,
-        pskId: utf8.encode('my-psk-id'),
-        pskNonce: utf8.encode('my-psk-nonce'),
+        keyPackagesBytes: [bobKeyPackage.keyPackageBytes],
       );
-      expect(proposal.proposalMessage, isNotEmpty);
+      await alice.mergePendingCommit(groupIdBytes: groupIdBytes);
+      await bob.joinGroupFromWelcome(
+        config: defaultConfig(),
+        welcomeBytes: added.welcome,
+      );
+    }
 
+    Future<Uint8List> secret(MlsEngine engine) => engine.exportSecret(
+      groupIdBytes: groupIdBytes,
+      label: 'psk',
+      context: Uint8List(0),
+      keyLength: 32,
+    );
+
+    test('an external PSK both members stored takes them into the next '
+        'epoch', () async {
+      await addBob();
+      final id = utf8.encode('my-psk-id');
+      final key = testEncryptionKey();
+      await alice.storeExternalPsk(pskId: id, psk: key);
+      final proposal = await propose();
+      final inspected = await bob.inspectMessage(
+        groupIdBytes: groupIdBytes,
+        messageBytes: proposal.proposalMessage,
+      );
+      expect(inspected.proposalInfo!.externalPskId, id);
+
+      await bob.processMessage(
+        groupIdBytes: groupIdBytes,
+        messageBytes: proposal.proposalMessage,
+      );
+      final commit = await alice.commitToPendingProposals(
+        groupIdBytes: groupIdBytes,
+        signerBytes: aliceId.signerBytes,
+      );
+      Future<void> follow() => bob.processMessage(
+        groupIdBytes: groupIdBytes,
+        messageBytes: commit.commit,
+      );
+      await expectLater(follow(), throwsA(isA<Object>()));
+      await bob.storeExternalPsk(pskId: id, psk: key);
+      await follow();
+
+      expect(await secret(bob), await secret(alice));
+
+      expect(await bob.deleteExternalPsk(pskId: id), isTrue);
+      expect(await bob.deleteExternalPsk(pskId: id), isFalse);
+    });
+
+    test('an external PSK is proposed only if a commit could take it '
+        'up', () async {
+      await expectLater(propose(), failsSaying('storeExternalPsk'));
+
+      final id = utf8.encode('my-psk-id');
+      await expectLater(
+        alice.storeExternalPsk(pskId: id, psk: Uint8List(0)),
+        failsSaying('must not be empty'),
+      );
+      expect(
+        await alice.groupHasPendingProposals(groupIdBytes: groupIdBytes),
+        isFalse,
+      );
+
+      await alice.storeExternalPsk(pskId: id, psk: testEncryptionKey());
+      await propose();
       final proposals = await alice.groupPendingProposals(
         groupIdBytes: groupIdBytes,
       );
-      expect(proposals, hasLength(1));
-      expect(proposals.first.proposalType, MlsProposalType.preSharedKey);
+      expect(proposals.single.proposalType, MlsProposalType.preSharedKey);
+      expect(proposals.single.externalPskId, id);
+      await alice.commitToPendingProposals(
+        groupIdBytes: groupIdBytes,
+        signerBytes: aliceId.signerBytes,
+      );
+    });
+
+    test('a member without the key can commit without the proposal, and in '
+        'no other way', () async {
+      await addBob();
+      await alice.storeExternalPsk(
+        pskId: utf8.encode('my-psk-id'),
+        psk: testEncryptionKey(),
+      );
+      await bob.processMessage(
+        groupIdBytes: groupIdBytes,
+        messageBytes: (await propose()).proposalMessage,
+      );
+
+      await expectLater(
+        bob.createMessage(
+          groupIdBytes: groupIdBytes,
+          signerBytes: bobId.signerBytes,
+          message: utf8.encode('hello'),
+        ),
+        throwsA(isA<Object>()),
+      );
+      await expectLater(
+        bob.selfUpdate(
+          groupIdBytes: groupIdBytes,
+          signerBytes: bobId.signerBytes,
+        ),
+        throwsA(isA<Object>()),
+      );
+      final commit = await bob.flexibleCommit(
+        groupIdBytes: groupIdBytes,
+        signerBytes: bobId.signerBytes,
+        options: FlexibleCommitOptions(
+          addKeyPackages: const [],
+          removeIndices: Uint32List(0),
+          forceSelfUpdate: true,
+          consumePendingProposals: false,
+          createGroupInfo: false,
+          useRatchetTreeExtension: false,
+        ),
+      );
+      await alice.processMessage(
+        groupIdBytes: groupIdBytes,
+        messageBytes: commit.commit,
+      );
+      expect(await secret(alice), await secret(bob));
     });
 
     test('get past resumption PSK at epoch 0', () async {

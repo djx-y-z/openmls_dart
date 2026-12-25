@@ -82,12 +82,14 @@ void messageCapabilities() {
       // ...which as sent still reads: the refusal used nothing up.
       final received = await bob.receive(group, message);
       expect(textOf(received.applicationMessage!), 'the content');
+      expect(received.aad, aad);
 
       // The AAD went with that message alone.
       final next = await alice.send(group, 'no AAD this time');
       expect(_indexOf(next, aad), -1);
       final plain = await bob.receive(group, next);
       expect(textOf(plain.applicationMessage!), 'no AAD this time');
+      expect(plain.aad, isEmpty);
     });
 
     capability('a message names its group, epoch and content type to '

@@ -51,7 +51,6 @@ void main() {
       await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
       );
     });
 
@@ -116,7 +115,6 @@ void main() {
         await bob.joinGroupFromWelcome(
           config: defaultConfig(),
           welcomeBytes: addResult.welcome,
-          signerBytes: bobId.signerBytes,
         );
 
         // Send message with AAD
@@ -169,7 +167,6 @@ void main() {
       await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
       );
     });
 
@@ -251,7 +248,6 @@ void main() {
       await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addBob.welcome,
-        signerBytes: bobId.signerBytes,
       );
 
       // Add Charlie
@@ -280,7 +276,6 @@ void main() {
       await charlie.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addCharlie.welcome,
-        signerBytes: charlieId.signerBytes,
       );
 
       // All three see 3 members

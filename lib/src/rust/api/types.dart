@@ -6,14 +6,68 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `capabilities_to_native`, `ciphersuite_to_native`, `extension_from_mls`, `extension_to_mls`, `extensions_from_mls`, `external_senders_to_mls`, `is_default_extension_type`, `native_to_ciphersuite`, `was_renumbered`, `wire_format_to_native`
+// These functions are ignored because they are not marked as `pub`: `capabilities_to_native`, `ciphersuite_to_native`, `extension_from_mls`, `extension_to_mls`, `extensions_from_mls`, `external_senders_to_mls`, `is_default_extension_type`, `native_to_ciphersuite`, `suite_of_former_code_point`, `was_renumbered`, `wire_format_to_native`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `LeafUses`
 
-/// Decodes the data of an `ExternalSenders` extension (type 0x0005) — as
-/// `groupContextExtensions` or `exportGroupContext` report it — into its
-/// entries.
+/// Takes apart the list of extensions that `groupExtensions` and
+/// `exportGroupContext` return: each with its type and data, in the order of
+/// the list.
+///
+/// `updateGroupContextExtensions` and `proposeGroupContextExtensions` replace
+/// the whole list. To change one extension and keep the others, give them this
+/// one with that extension changed, read in the epoch the change is made in: an
+/// older one undoes what another member has changed since.
+List<MlsExtension> decodeGroupContextExtensions({required List<int> data}) =>
+    RustLib.instance.api.crateApiTypesDecodeGroupContextExtensions(data: data);
+
+/// Decodes the data of an `ExternalSenders` extension (type 0x0005), as
+/// `StagedCommitInfo.groupContextExtensions` and
+/// `decodeGroupContextExtensions` report it, into its entries.
+///
+/// It takes the data of that one extension. `groupExtensions` and
+/// `exportGroupContext` return all extensions encoded as one list: given that
+/// list, this call fails, or returns an entry the group does not have.
 List<MlsExternalSenderInfo> decodeExternalSenders({required List<int> data}) =>
     RustLib.instance.api.crateApiTypesDecodeExternalSenders(data: data);
+
+/// Makes a `RequiredCapabilities` extension (type 0x0003) for the list that
+/// `createGroupWithBuilder` and `updateGroupContextExtensions` take: what
+/// every member of the group has to support, by the numbers the MLS registry
+/// or the application gives them. An empty list asks for nothing of its kind.
+///
+/// Extensions of the application's own need their types here. The extension and
+/// proposal types that RFC 9420 defines need not be named, since every client
+/// supports them.
+///
+/// Before it sets this in a group that has members already, the application has
+/// to make sure that the leaf of each of them lists everything named here. The
+/// `capabilities` a leaf is made with say what it lists.
+MlsExtension requiredCapabilitiesExtension({
+  required List<int> extensionTypes,
+  required List<int> proposalTypes,
+  required List<int> credentialTypes,
+}) => RustLib.instance.api.crateApiTypesRequiredCapabilitiesExtension(
+  extensionTypes: extensionTypes,
+  proposalTypes: proposalTypes,
+  credentialTypes: credentialTypes,
+);
+
+/// Makes an `ExternalSenders` extension (type 0x0005) for the list that
+/// `createGroupWithBuilder` and `updateGroupContextExtensions` take: who
+/// may send proposals to the group without being a member. The reverse of
+/// `decodeExternalSenders`.
+///
+/// A proposal names its sender by the position in this list, counted from zero
+/// (`MlsSenderInfo.index`).
+///
+/// Fails for an entry without a signature key and for a credential that cannot
+/// be read. Whether a key belongs to the name in its credential, only the
+/// application can tell.
+MlsExtension externalSendersExtension({
+  required List<MlsExternalSenderInfo> senders,
+}) => RustLib.instance.api.crateApiTypesExternalSendersExtension(
+  senders: senders,
+);
 
 /// Returns every ciphersuite this build can execute.
 ///
@@ -36,13 +90,17 @@ class FlexibleCommitOptions {
   /// Force a self-update even if no other proposals.
   final bool forceSelfUpdate;
 
-  /// Whether to consume pending proposals from the store (default: true).
+  /// Whether the commit takes up the pending proposals, whoever sent them,
+  /// except a ReInit. Those it leaves out are gone once it is applied, at every
+  /// member: a proposal is for one epoch.
   final bool consumePendingProposals;
 
-  /// Group context extensions to propose.
+  /// The new extensions of the group context: the whole list, as
+  /// `updateGroupContextExtensions` takes it. Null proposes no change.
   final List<MlsExtension>? groupContextExtensions;
 
-  /// Additional authenticated data.
+  /// Additional authenticated data of the commit, signed but not encrypted:
+  /// the members that process it find it in `ProcessedMessageResult.aad`.
   final Uint8List? aad;
 
   /// Whether to create a GroupInfo message (default: true).
@@ -205,7 +263,8 @@ class KeyPackageOptions {
 /// leaf that leaves some of it out would be refused by every other member, so
 /// the call that would create it fails instead.
 class MlsCapabilities {
-  /// Supported protocol versions (1 = MLS 1.0). Empty: MLS 1.0.
+  /// Supported protocol versions (1 = MLS 1.0). Empty: MLS 1.0. A list that
+  /// leaves MLS 1.0 out gets it added, since there is no other version yet.
   final Uint16List versions;
 
   /// Supported ciphersuites, as raw MLS code points. Empty: the one
@@ -326,7 +385,9 @@ enum MlsCiphersuite {
   ///   side-channel-resistance verification).
   ///
   /// This is the only suite whose HPKE operations are delegated to the
-  /// libcrux provider; every other suite runs on RustCrypto.
+  /// libcrux provider; every other suite runs on RustCrypto. The SHAKE256
+  /// that derives the key pairs of a commit is libcrux's on every
+  /// post-quantum suite.
   mls256XwingChacha20Poly1305Sha256Ed25519,
 
   /// **Experimental** ML-KEM-1024 | AES-GCM 256 | SHA2-384 | ECDSA P-384
@@ -454,6 +515,9 @@ class MlsGroupContextInfo {
   final MlsCiphersuite ciphersuite;
   final Uint8List treeHash;
   final Uint8List confirmedTranscriptHash;
+
+  /// All extensions of the group context, encoded as one list:
+  /// `decodeGroupContextExtensions` takes it apart.
   final Uint8List extensions;
 
   const MlsGroupContextInfo({
@@ -560,10 +624,20 @@ class MlsPendingProposalInfo {
   /// Sender's leaf index (if sender is a group member).
   final int? senderIndex;
 
-  const MlsPendingProposalInfo({required this.proposalType, this.senderIndex});
+  /// For a pre-shared key proposal, the ID of the external key it asks for,
+  /// which `storeExternalPsk` takes. `None` for any other proposal, and for a
+  /// key that MLS derives itself.
+  final Uint8List? externalPskId;
+
+  const MlsPendingProposalInfo({
+    required this.proposalType,
+    this.senderIndex,
+    this.externalPskId,
+  });
 
   @override
-  int get hashCode => proposalType.hashCode ^ senderIndex.hashCode;
+  int get hashCode =>
+      proposalType.hashCode ^ senderIndex.hashCode ^ externalPskId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -571,7 +645,8 @@ class MlsPendingProposalInfo {
       other is MlsPendingProposalInfo &&
           runtimeType == other.runtimeType &&
           proposalType == other.proposalType &&
-          senderIndex == other.senderIndex;
+          senderIndex == other.senderIndex &&
+          externalPskId == other.externalPskId;
 }
 
 /// MLS proposal types.
@@ -679,6 +754,12 @@ class StagedCommitInfo {
   /// which an application binding credentials to identities must check.
   final Uint8List? committerCredential;
 
+  /// The signature key in that leaf, which the credential has to be checked
+  /// with: anyone can put another's name in a credential, and only the
+  /// application can tell whose key it is. For a commit from outside the
+  /// group, nothing else shows the joiner's key before the commit is applied.
+  final Uint8List? committerSignatureKey;
+
   /// The extensions of the group context the commit leads to — whether or
   /// not it carries a GroupContextExtensions proposal — so an application
   /// can check what it binds there (the head of an access-control list,
@@ -706,6 +787,7 @@ class StagedCommitInfo {
     this.removeCredentials = const [],
     this.proposals = const [],
     this.committerCredential,
+    this.committerSignatureKey,
     this.groupContextExtensions = const [],
     this.externalSenders = const [],
   });
@@ -720,6 +802,7 @@ class StagedCommitInfo {
       removeCredentials.hashCode ^
       proposals.hashCode ^
       committerCredential.hashCode ^
+      committerSignatureKey.hashCode ^
       groupContextExtensions.hashCode ^
       externalSenders.hashCode;
 
@@ -736,6 +819,7 @@ class StagedCommitInfo {
           removeCredentials == other.removeCredentials &&
           proposals == other.proposals &&
           committerCredential == other.committerCredential &&
+          committerSignatureKey == other.committerSignatureKey &&
           groupContextExtensions == other.groupContextExtensions &&
           externalSenders == other.externalSenders;
 }
@@ -785,6 +869,10 @@ class StagedProposalInfo {
   /// included, in wire form.
   final List<MlsExtension> extensions;
 
+  /// The ID of the external pre-shared key a PreSharedKey proposal names: the
+  /// one `storeExternalPsk` has to have stored before the commit.
+  final Uint8List? externalPskId;
+
   const StagedProposalInfo({
     required this.proposalType,
     this.senderIndex,
@@ -794,6 +882,7 @@ class StagedProposalInfo {
     this.leaf,
     this.affectedMember,
     required this.extensions,
+    this.externalPskId,
   });
 
   @override
@@ -805,7 +894,8 @@ class StagedProposalInfo {
       byReference.hashCode ^
       leaf.hashCode ^
       affectedMember.hashCode ^
-      extensions.hashCode;
+      extensions.hashCode ^
+      externalPskId.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -819,7 +909,8 @@ class StagedProposalInfo {
           byReference == other.byReference &&
           leaf == other.leaf &&
           affectedMember == other.affectedMember &&
-          extensions == other.extensions;
+          extensions == other.extensions &&
+          externalPskId == other.externalPskId;
 }
 
 /// What `welcomeGroupInfoExtensions` read from a Welcome.
@@ -866,7 +957,8 @@ class WelcomeInspectResult {
   /// The ciphersuite used by the group.
   final MlsCiphersuite ciphersuite;
 
-  /// Number of PSKs required to join.
+  /// Number of PSKs required to join. This engine has all of them: a Welcome
+  /// that needs one it has not cannot be inspected either.
   final int pskCount;
 
   /// The group epoch at time of Welcome.

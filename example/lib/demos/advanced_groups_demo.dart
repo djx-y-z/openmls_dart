@@ -106,7 +106,6 @@ class _AdvancedGroupsDemoTabState extends State<AdvancedGroupsDemoTab> {
       final joinR = await bob.client.joinGroupFromWelcomeWithOptions(
         config: cfg,
         welcomeBytes: addBob.welcome,
-        signerBytes: bob.signer,
         skipLifetimeValidation: true,
       );
       r.writeln('3. joinGroupFromWelcomeWithOptions');
@@ -314,7 +313,6 @@ class _AdvancedGroupsDemoTabState extends State<AdvancedGroupsDemoTab> {
       await ptB.client.joinGroupFromWelcome(
         config: ptCfg,
         welcomeBytes: ptAdd.welcome,
-        signerBytes: ptB.signer,
       );
       final sr = await ptB.client.leaveGroupViaSelfRemove(
         groupIdBytes: ptG.groupId,

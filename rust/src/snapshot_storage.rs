@@ -9,7 +9,7 @@
 use openmls_traits::OpenMlsProvider;
 use openmls_traits::storage::{CURRENT_VERSION, StorageProvider, traits};
 use parking_lot::Mutex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::encrypted_db::StorageUpdates;
@@ -155,6 +155,17 @@ impl SnapshotStorageProvider {
         let initial: HashMap<Vec<u8>, Vec<u8>> = entries.into_iter().collect();
         let current = Mutex::new(initial.clone());
         Self { initial, current }
+    }
+
+    /// Whether the snapshot holds the pre-shared key `psk_id`.
+    pub(crate) fn holds_psk(&self, psk_id: &openmls::schedule::Psk) -> bool {
+        build_key_serde::<CURRENT_VERSION>(PSK_LABEL, psk_id)
+            .is_ok_and(|key| self.current.lock().contains_key(&key))
+    }
+
+    /// Whether the snapshot holds any entry of the group `group_id`.
+    pub(crate) fn holds_group(&self, group_id: &[u8]) -> bool {
+        self.current.lock().keys().any(|key| key_belongs_to_group(key, group_id))
     }
 
     /// Takes every entry of the group `group_id` out of the snapshot, wiping
@@ -381,6 +392,41 @@ impl SnapshotStorageProvider {
         }
     }
 
+    /// The references of the group's pending proposals as they are stored, each
+    /// of them once.
+    ///
+    /// The same proposal can come in twice under one reference: its sender sends
+    /// it again, or a delivery service delivers a public message again. OpenMLS's
+    /// own SQL providers keep one row for each reference, and so does this one.
+    /// Earlier releases listed it twice, hence the check here too and not only in
+    /// `queue_proposal`.
+    fn listed_proposals(
+        &self,
+        group_id: &impl serde::Serialize,
+    ) -> Result<Zeroizing<Vec<Vec<u8>>>, SnapshotStorageError> {
+        let key = build_key_serde::<CURRENT_VERSION>(PROPOSAL_QUEUE_REFS_LABEL, group_id)?;
+        let mut references: Zeroizing<Vec<Vec<u8>>> = Zeroizing::new(match self.kv_read(&key) {
+            Some(bytes) => serde_json::from_slice(&bytes)
+                .map_err(|e| SnapshotStorageError::Serialization(e.to_string()))?,
+            None => Vec::new(),
+        });
+        // Copies nothing wipes: a reference is a hash, and no secret.
+        let mut seen = HashSet::new();
+        references.retain(|reference| seen.insert(reference.clone()));
+        Ok(references)
+    }
+
+    /// Lists every pending proposal of the group twice, as releases up to 2.6.1
+    /// did with one that came in twice.
+    #[cfg(test)]
+    pub(crate) fn list_proposals_twice(&self, group_id: &openmls::prelude::GroupId) {
+        let key = build_key_serde::<CURRENT_VERSION>(PROPOSAL_QUEUE_REFS_LABEL, group_id).unwrap();
+        let listed = self.kv_read(&key).expect("a pending proposal");
+        let mut references: Vec<serde_json::Value> = serde_json::from_slice(&listed).unwrap();
+        references.extend(references.clone());
+        self.kv_write(key, serde_json::to_vec(&references).unwrap());
+    }
+
     fn remove_from_list<const V: u16>(
         &self,
         label: &[u8],
@@ -463,6 +509,9 @@ impl StorageProvider<{ CURRENT_VERSION }> for SnapshotStorageProvider {
 
         let ref_bytes = serde_json::to_vec(proposal_ref)
             .map_err(|e| SnapshotStorageError::Serialization(e.to_string()))?;
+        if self.listed_proposals(group_id)?.contains(&ref_bytes) {
+            return Ok(());
+        }
         self.append_to_list::<{ CURRENT_VERSION }>(PROPOSAL_QUEUE_REFS_LABEL, group_id, ref_bytes)
     }
 
@@ -674,7 +723,13 @@ impl StorageProvider<{ CURRENT_VERSION }> for SnapshotStorageProvider {
         &self,
         group_id: &GroupId,
     ) -> Result<Vec<ProposalRef>, Self::Error> {
-        self.read_list::<{ CURRENT_VERSION }, _>(PROPOSAL_QUEUE_REFS_LABEL, group_id)
+        self.listed_proposals(group_id)?
+            .iter()
+            .map(|reference| {
+                serde_json::from_slice(reference)
+                    .map_err(|e| SnapshotStorageError::Serialization(e.to_string()))
+            })
+            .collect()
     }
 
     fn queued_proposals<
@@ -685,8 +740,7 @@ impl StorageProvider<{ CURRENT_VERSION }> for SnapshotStorageProvider {
         &self,
         group_id: &GroupId,
     ) -> Result<Vec<(ProposalRef, QueuedProposal)>, Self::Error> {
-        let refs: Vec<ProposalRef> =
-            self.read_list::<{ CURRENT_VERSION }, _>(PROPOSAL_QUEUE_REFS_LABEL, group_id)?;
+        let refs: Vec<ProposalRef> = self.queued_proposal_refs(group_id)?;
         let mut result = Vec::with_capacity(refs.len());
         for prop_ref in refs {
             let composite_key = (
@@ -1116,6 +1170,32 @@ mod tests {
         }
     }
 
+    /// However often one proposal comes in, it is listed once: whoever delivers a
+    /// group's messages could make the list grow otherwise.
+    #[test]
+    fn a_proposal_queued_again_is_not_listed_again() {
+        #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct Named(String);
+        impl openmls_traits::storage::Key<CURRENT_VERSION> for Named {}
+        impl openmls_traits::storage::Entity<CURRENT_VERSION> for Named {}
+        impl traits::GroupId<CURRENT_VERSION> for Named {}
+        impl traits::ProposalRef<CURRENT_VERSION> for Named {}
+        impl traits::QueuedProposal<CURRENT_VERSION> for Named {}
+        let named = |name: &str| Named(name.to_string());
+
+        let storage = SnapshotStorageProvider::from_entries(Vec::new());
+        let group = named("group");
+        for name in ["first", "second", "first", "second", "first"] {
+            storage.queue_proposal(&group, &named(name), &named(name)).unwrap();
+        }
+        let key = build_key_serde::<CURRENT_VERSION>(PROPOSAL_QUEUE_REFS_LABEL, &group).unwrap();
+        let listed: Vec<serde_json::Value> =
+            serde_json::from_slice(&storage.kv_read(&key).unwrap()).unwrap();
+        assert_eq!(listed.len(), 2);
+        let queued: Vec<(Named, Named)> = storage.queued_proposals(&group).unwrap();
+        assert_eq!(queued, ["first", "second"].map(|name| (named(name), named(name))));
+    }
+
     /// `forget_group` takes every entry of the group out, wipes nothing
     /// else, and the snapshot written back deletes exactly what it took.
     #[test]
@@ -1239,10 +1319,10 @@ mod tests {
     /// 1. `kv_read` returns the wrapper. Widen it back to a bare `Vec<u8>` and
     ///    all five call sites go back to dropping a plaintext copy unwiped.
     /// 2. Every decoded item list in this file sits inside `Zeroizing<…>`.
-    ///    Those are the elements in `append_to_list`, `read_list` and
-    ///    `remove_from_list`. The wrapper around the *value* does not reach
-    ///    them: deserializing allocates fresh buffers, and those are what
-    ///    hold the plaintext once the value is decoded.
+    ///    Those are the elements in `append_to_list`, `read_list`,
+    ///    `listed_proposals` and `remove_from_list`. The wrapper around the
+    ///    *value* does not reach them: deserializing allocates fresh buffers,
+    ///    and those are what hold the plaintext once the value is decoded.
     ///
     /// Both needles are assembled at run time on purpose. Written as literals
     /// they would appear in this file, and the test would match its own source
@@ -1278,12 +1358,13 @@ mod tests {
         }
 
         // A count, because every other assertion here is vacuously true on a
-        // file where the three lists have been renamed out of existence.
+        // file where the lists have been renamed out of existence.
         assert_eq!(
-            seen, 3,
-            "expected the three decoded item lists (`append_to_list`, \
-             `read_list`, `remove_from_list`), found {seen}. A new one needs \
-             the same wrapper; a removed one needs this count moved.",
+            seen, 5,
+            "expected five decoded item lists (`append_to_list`, `read_list`, \
+             `remove_from_list`, and `listed_proposals` with what it returns), \
+             found {seen}. A new one needs the same wrapper; a removed one \
+             needs this count moved.",
         );
     }
 }

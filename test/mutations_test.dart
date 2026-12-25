@@ -57,7 +57,6 @@ void main() {
       final joinResult = await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
       );
       expect(joinResult.groupId, equals(groupIdBytes));
 
@@ -88,7 +87,6 @@ void main() {
       final joinResult = await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
       );
       final bobGroupId = joinResult.groupId;
 
@@ -155,7 +153,6 @@ void main() {
       await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
       );
     });
 
@@ -291,7 +288,6 @@ void main() {
       await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
       );
 
       // Create Charlie
@@ -360,7 +356,6 @@ void main() {
       await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: addResult.welcome,
-        signerBytes: bobId.signerBytes,
       );
     });
 
@@ -414,7 +409,6 @@ void main() {
       await ptBob.joinGroupFromWelcome(
         config: plaintextConfig,
         welcomeBytes: addResult.welcome,
-        signerBytes: ptBobId.signerBytes,
       );
 
       // Bob leaves via self-remove

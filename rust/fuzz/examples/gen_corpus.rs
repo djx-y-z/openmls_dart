@@ -149,7 +149,6 @@ fn group_objects(
         config(suite, plaintext),
         added.welcome.clone(),
         None,
-        bob.signer.clone(),
     ))?;
     let tree = block_on(alice.engine.export_ratchet_tree(group.clone()))?;
     let group_info = block_on(alice.engine.export_group_info(group.clone(), alice.signer.clone()))?;

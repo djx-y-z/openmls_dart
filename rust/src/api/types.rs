@@ -58,7 +58,9 @@ pub enum MlsCiphersuite {
     ///   side-channel-resistance verification).
     ///
     /// This is the only suite whose HPKE operations are delegated to the
-    /// libcrux provider; every other suite runs on RustCrypto.
+    /// libcrux provider; every other suite runs on RustCrypto. The SHAKE256
+    /// that derives the key pairs of a commit is libcrux's on every
+    /// post-quantum suite.
     Mls256XwingChacha20poly1305Sha256Ed25519,
 
     // ---------------------------------------------------------------------
@@ -186,6 +188,10 @@ pub struct MlsPendingProposalInfo {
     pub proposal_type: MlsProposalType,
     /// Sender's leaf index (if sender is a group member).
     pub sender_index: Option<u32>,
+    /// For a pre-shared key proposal, the ID of the external key it asks for,
+    /// which `storeExternalPsk` takes. `None` for any other proposal, and for a
+    /// key that MLS derives itself.
+    pub external_psk_id: Option<Vec<u8>>,
 }
 
 /// Capabilities advertised by a leaf node.
@@ -198,7 +204,8 @@ pub struct MlsPendingProposalInfo {
 /// leaf that leaves some of it out would be refused by every other member, so
 /// the call that would create it fails instead.
 pub struct MlsCapabilities {
-    /// Supported protocol versions (1 = MLS 1.0). Empty: MLS 1.0.
+    /// Supported protocol versions (1 = MLS 1.0). Empty: MLS 1.0. A list that
+    /// leaves MLS 1.0 out gets it added, since there is no other version yet.
     pub versions: Vec<u16>,
     /// Supported ciphersuites, as raw MLS code points. Empty: the one
     /// ciphersuite the leaf is for.
@@ -255,7 +262,8 @@ pub struct WelcomeInspectResult {
     pub group_id: Vec<u8>,
     /// The ciphersuite used by the group.
     pub ciphersuite: MlsCiphersuite,
-    /// Number of PSKs required to join.
+    /// Number of PSKs required to join. This engine has all of them: a Welcome
+    /// that needs one it has not cannot be inspected either.
     pub psk_count: u32,
     /// The group epoch at time of Welcome.
     pub epoch: u64,
@@ -297,6 +305,8 @@ pub struct MlsGroupContextInfo {
     pub ciphersuite: MlsCiphersuite,
     pub tree_hash: Vec<u8>,
     pub confirmed_transcript_hash: Vec<u8>,
+    /// All extensions of the group context, encoded as one list:
+    /// `decodeGroupContextExtensions` takes it apart.
     pub extensions: Vec<u8>,
 }
 
@@ -334,6 +344,11 @@ pub struct StagedCommitInfo {
     /// path, TLS-serialized. A path can replace the committer's credential,
     /// which an application binding credentials to identities must check.
     pub committer_credential: Option<Vec<u8>>,
+    /// The signature key in that leaf, which the credential has to be checked
+    /// with: anyone can put another's name in a credential, and only the
+    /// application can tell whose key it is. For a commit from outside the
+    /// group, nothing else shows the joiner's key before the commit is applied.
+    pub committer_signature_key: Option<Vec<u8>>,
     /// The extensions of the group context the commit leads to — whether or
     /// not it carries a GroupContextExtensions proposal — so an application
     /// can check what it binds there (the head of an access-control list,
@@ -391,6 +406,9 @@ pub struct StagedProposalInfo {
     /// The extensions a GroupContextExtensions proposal sets, every type
     /// included, in wire form.
     pub extensions: Vec<MlsExtension>,
+    /// The ID of the external pre-shared key a PreSharedKey proposal names: the
+    /// one `storeExternalPsk` has to have stored before the commit.
+    pub external_psk_id: Option<Vec<u8>>,
 }
 
 /// Who sent a message or a proposal.
@@ -438,11 +456,15 @@ pub struct FlexibleCommitOptions {
     pub remove_indices: Vec<u32>,
     /// Force a self-update even if no other proposals.
     pub force_self_update: bool,
-    /// Whether to consume pending proposals from the store (default: true).
+    /// Whether the commit takes up the pending proposals, whoever sent them,
+    /// except a ReInit. Those it leaves out are gone once it is applied, at every
+    /// member: a proposal is for one epoch.
     pub consume_pending_proposals: bool,
-    /// Group context extensions to propose.
+    /// The new extensions of the group context: the whole list, as
+    /// `updateGroupContextExtensions` takes it. Null proposes no change.
     pub group_context_extensions: Option<Vec<MlsExtension>>,
-    /// Additional authenticated data.
+    /// Additional authenticated data of the commit, signed but not encrypted:
+    /// the members that process it find it in `ProcessedMessageResult.aad`.
     pub aad: Option<Vec<u8>>,
     /// Whether to create a GroupInfo message (default: true).
     ///
@@ -598,19 +620,29 @@ pub(crate) fn native_to_ciphersuite(cs: Ciphersuite) -> Result<MlsCiphersuite, S
     }
 }
 
+/// The ciphersuites openmls 0.10 gave another code point, each with the one it
+/// had before.
+const FORMER_CODE_POINTS: [(u16, Ciphersuite); 8] = [
+    (0x004F, Ciphersuite::MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519),
+    (0x004E, Ciphersuite::MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519),
+    (0x0052, Ciphersuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44),
+    (0xF042, Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_Ed25519),
+    (0x0050, Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_P256),
+    (0x0051, Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65),
+    (0x0042, Ciphersuite::MLS_192_MLKEM1024_AES256GCM_SHA384_P384),
+    (0x0907, Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87),
+];
+
 /// Whether openmls 0.10 gave `cs` another code point than it had before.
 pub(crate) fn was_renumbered(cs: Ciphersuite) -> bool {
-    matches!(
-        cs,
-        Ciphersuite::MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519
-            | Ciphersuite::MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519
-            | Ciphersuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44
-            | Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_Ed25519
-            | Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_P256
-            | Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65
-            | Ciphersuite::MLS_192_MLKEM1024_AES256GCM_SHA384_P384
-            | Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87
-    )
+    FORMER_CODE_POINTS.iter().any(|(_, suite)| *suite == cs)
+}
+
+/// The ciphersuite that had this code point, as it is on the wire, before
+/// openmls 0.10 gave it another one.
+pub(crate) fn suite_of_former_code_point(on_the_wire: [u8; 2]) -> Option<Ciphersuite> {
+    let former = u16::from_be_bytes(on_the_wire);
+    FORMER_CODE_POINTS.iter().find(|(code_point, _)| *code_point == former).map(|(_, suite)| *suite)
 }
 
 pub(crate) fn wire_format_to_native(wf: &MlsWireFormatPolicy) -> WireFormatPolicy {
@@ -684,6 +716,20 @@ pub(crate) fn capabilities_to_native(
         }
     } else {
         extensions.extend(caps.extensions.iter().map(|&e| ExtensionType::from(e)));
+        // OpenMLS checks the leaf's own extensions against the list, but not
+        // those of the key package around it: that one is made, and whoever adds
+        // it refuses it.
+        let missing = leaf
+            .extensions
+            .iter()
+            .find(|&&used| !is_default_extension_type(used) && !extensions.contains(&used));
+        if let Some(&missing) = missing {
+            return Err(format!(
+                "Extension type 0x{:04x} is used by the leaf or its key package but not listed in \
+                 the extensions of the capabilities",
+                u16::from(missing)
+            ));
+        }
     }
     if leaf.last_resort && !extensions.contains(&ExtensionType::LastResort) {
         extensions.push(ExtensionType::LastResort);
@@ -763,6 +809,24 @@ pub(crate) fn extension_to_mls(ext: &Extension) -> Result<MlsExtension, String> 
     Ok(MlsExtension { extension_type, data: data.as_slice().to_vec() })
 }
 
+/// Takes apart the list of extensions that `groupExtensions` and
+/// `exportGroupContext` return: each with its type and data, in the order of
+/// the list.
+///
+/// `updateGroupContextExtensions` and `proposeGroupContextExtensions` replace
+/// the whole list. To change one extension and keep the others, give them this
+/// one with that extension changed, read in the epoch the change is made in: an
+/// older one undoes what another member has changed since.
+#[flutter_rust_bridge::frb(sync)]
+pub fn decode_group_context_extensions(data: Vec<u8>) -> Result<Vec<MlsExtension>, String> {
+    use openmls::prelude::tls_codec::DeserializeBytes;
+    Extensions::<openmls::group::GroupContext>::tls_deserialize_exact_bytes(&data)
+        .map_err(|e| format!("Invalid group context extensions: {}", e))?
+        .iter()
+        .map(extension_to_mls)
+        .collect()
+}
+
 /// The entries of an `ExternalSenders` extension. OpenMLS keeps their fields
 /// to itself, so each is read back from its wire form: the signature key,
 /// then the credential.
@@ -786,15 +850,78 @@ pub(crate) fn external_senders_to_mls(
         .collect()
 }
 
-/// Decodes the data of an `ExternalSenders` extension (type 0x0005) — as
-/// `groupContextExtensions` or `exportGroupContext` report it — into its
-/// entries.
+/// Decodes the data of an `ExternalSenders` extension (type 0x0005), as
+/// `StagedCommitInfo.groupContextExtensions` and
+/// `decodeGroupContextExtensions` report it, into its entries.
+///
+/// It takes the data of that one extension. `groupExtensions` and
+/// `exportGroupContext` return all extensions encoded as one list: given that
+/// list, this call fails, or returns an entry the group does not have.
 #[flutter_rust_bridge::frb(sync)]
 pub fn decode_external_senders(data: Vec<u8>) -> Result<Vec<MlsExternalSenderInfo>, String> {
     match extension_from_mls(&MlsExtension { extension_type: 0x0005, data })? {
         Extension::ExternalSenders(senders) => external_senders_to_mls(&senders),
         _ => Err("Not an ExternalSenders extension".to_string()),
     }
+}
+
+/// Makes a `RequiredCapabilities` extension (type 0x0003) for the list that
+/// `createGroupWithBuilder` and `updateGroupContextExtensions` take: what
+/// every member of the group has to support, by the numbers the MLS registry
+/// or the application gives them. An empty list asks for nothing of its kind.
+///
+/// Extensions of the application's own need their types here. The extension and
+/// proposal types that RFC 9420 defines need not be named, since every client
+/// supports them.
+///
+/// Before it sets this in a group that has members already, the application has
+/// to make sure that the leaf of each of them lists everything named here. The
+/// `capabilities` a leaf is made with say what it lists.
+#[flutter_rust_bridge::frb(sync)]
+pub fn required_capabilities_extension(
+    extension_types: Vec<u16>,
+    proposal_types: Vec<u16>,
+    credential_types: Vec<u16>,
+) -> Result<MlsExtension, String> {
+    let extensions: Vec<_> = extension_types.into_iter().map(ExtensionType::from).collect();
+    let proposals: Vec<_> = proposal_types.into_iter().map(ProposalType::from).collect();
+    let credentials: Vec<_> = credential_types.into_iter().map(CredentialType::from).collect();
+    extension_to_mls(&Extension::RequiredCapabilities(RequiredCapabilitiesExtension::new(
+        &extensions,
+        &proposals,
+        &credentials,
+    )))
+}
+
+/// Makes an `ExternalSenders` extension (type 0x0005) for the list that
+/// `createGroupWithBuilder` and `updateGroupContextExtensions` take: who
+/// may send proposals to the group without being a member. The reverse of
+/// `decodeExternalSenders`.
+///
+/// A proposal names its sender by the position in this list, counted from zero
+/// (`MlsSenderInfo.index`).
+///
+/// Fails for an entry without a signature key and for a credential that cannot
+/// be read. Whether a key belongs to the name in its credential, only the
+/// application can tell.
+#[flutter_rust_bridge::frb(sync)]
+pub fn external_senders_extension(
+    senders: Vec<MlsExternalSenderInfo>,
+) -> Result<MlsExtension, String> {
+    use openmls::prelude::tls_codec::DeserializeBytes;
+    let senders = senders
+        .into_iter()
+        .enumerate()
+        .map(|(i, sender)| {
+            if sender.signature_key.is_empty() {
+                return Err(format!("External sender {} has no signature key", i));
+            }
+            let credential = Credential::tls_deserialize_exact_bytes(&sender.credential)
+                .map_err(|e| format!("Invalid credential of external sender {}: {}", i, e))?;
+            Ok(ExternalSender::new(sender.signature_key.into(), credential))
+        })
+        .collect::<Result<ExternalSendersExtension, String>>()?;
+    extension_to_mls(&Extension::ExternalSenders(senders))
 }
 
 /// Returns every ciphersuite this build can execute.

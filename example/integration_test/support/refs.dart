@@ -4,9 +4,10 @@ import 'package:crypto/crypto.dart';
 
 import 'party.dart';
 
-/// The reference to [keyPackage], as the engine's storage keys it:
-/// `MakeKeyPackageRef` (RFC 9420 §5.2), on a SHA-256 suite.
-Uint8List keyPackageRef(List<int> keyPackage) =>
+/// The reference to [keyPackage]: `MakeKeyPackageRef` (RFC 9420 §5.2), on a
+/// SHA-256 suite. Made independently of the package's own `keyPackageRef`, to
+/// check that one against.
+Uint8List expectedKeyPackageRef(List<int> keyPackage) =>
     _ref('MLS 1.0 KeyPackage Reference', keyPackage);
 
 /// The reference to the proposal [message] carries: `MakeProposalRef` over

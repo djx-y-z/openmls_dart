@@ -112,7 +112,6 @@ void main() {
       await bob.joinGroupFromWelcome(
         config: defaultConfig(),
         welcomeBytes: added.welcome,
-        signerBytes: bobId.signerBytes,
       );
       return (await bob.groupOwnLeafNode(
         groupIdBytes: group,

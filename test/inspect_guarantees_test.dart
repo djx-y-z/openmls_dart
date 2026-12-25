@@ -56,7 +56,6 @@ void main() {
     await bob.joinGroupFromWelcome(
       config: defaultConfig(),
       welcomeBytes: added.welcome,
-      signerBytes: bobId.signerBytes,
     );
   });
 

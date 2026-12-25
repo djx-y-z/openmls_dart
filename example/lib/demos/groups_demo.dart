@@ -92,7 +92,6 @@ class _GroupsDemoTabState extends State<GroupsDemoTab> {
       final join = await bobClient.joinGroupFromWelcome(
         config: cfg,
         welcomeBytes: add.welcome,
-        signerBytes: bobSigner,
       );
       r.writeln('4. Bob joined');
       r.writeln('   Match: ${hex(gid) == hex(join.groupId)}');
@@ -136,6 +135,7 @@ class _GroupsDemoTabState extends State<GroupsDemoTab> {
         messageBytes: aadMsg.ciphertext,
       );
       r.writeln('7. Message with AAD');
+      r.writeln('   AAD: "${utf8.decode(aadDec.aad!)}"');
       r.writeln('   Decrypted: "${utf8.decode(aadDec.applicationMessage!)}"');
       r.writeln();
 

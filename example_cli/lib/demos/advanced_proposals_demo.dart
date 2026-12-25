@@ -67,7 +67,6 @@ Future<void> runAdvancedProposalsDemo() async {
   await bobClient.joinGroupFromWelcome(
     config: config,
     welcomeBytes: addBob.welcome,
-    signerBytes: bobSigner,
   );
 
   printStep(0, 'Setup complete: Alice + Bob in group');
@@ -110,12 +109,14 @@ Future<void> runAdvancedProposalsDemo() async {
   ]);
   print('');
 
-  // 3. proposeExternalPsk
+  // 3. proposeExternalPsk: the key is stored first, here and at every other
+  // member. How they agree on it is up to the application.
+  final pskId = utf8.encode('shared-psk-id');
+  await aliceClient.storeExternalPsk(pskId: pskId, psk: _testKey());
   final pskProposal = await aliceClient.proposeExternalPsk(
     groupIdBytes: groupId,
     signerBytes: aliceSigner,
-    pskId: utf8.encode('shared-psk-id'),
-    pskNonce: utf8.encode('psk-nonce-value'),
+    pskId: pskId,
   );
   printStep(3, 'proposeExternalPsk', [
     'PSK ID: "shared-psk-id"',

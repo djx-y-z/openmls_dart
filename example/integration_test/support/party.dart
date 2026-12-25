@@ -93,7 +93,6 @@ class Party {
     config: config ?? this.config,
     welcomeBytes: welcome,
     ratchetTreeBytes: ratchetTree,
-    signerBytes: signer,
   )).groupId;
 
   Future<BigInt> epochOf(List<int> group) =>

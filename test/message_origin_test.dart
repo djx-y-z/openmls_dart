@@ -77,7 +77,6 @@ void main() {
     await engine.joinGroupFromWelcome(
       config: config,
       welcomeBytes: added.welcome,
-      signerBytes: id.signerBytes,
     );
     return added.commit;
   }
@@ -411,6 +410,62 @@ void main() {
         inspected.senderCredential,
         equals(inspected.stagedCommitInfo!.committerCredential),
       );
+      expect(
+        inspected.stagedCommitInfo!.committerSignatureKey,
+        equals(daveId.publicKey),
+      );
+    });
+
+    test('comes from the member it removes only if both the signature key and '
+        "the credential are that member's", () async {
+      final config = defaultConfig();
+      final gid = await createGroup(config);
+      await add(gid, config, bob, bobId);
+      final bobIndex = await bob.groupOwnIndex(groupIdBytes: gid);
+
+      /// What Alice sees of the commit with which [id] joins from outside.
+      Future<StagedCommitInfo> joining(TestIdentity id, {String? as}) async {
+        final joined = await (await createTestEngine())
+            .joinGroupExternalCommitV2(
+              config: config,
+              groupInfoBytes: await alice.exportGroupInfo(
+                groupIdBytes: gid,
+                signerBytes: aliceId.signerBytes,
+              ),
+              signerBytes: id.signerBytes,
+              credentialIdentity: as == null
+                  ? id.credentialIdentity
+                  : utf8.encode(as),
+              signerPublicKey: id.publicKey,
+              skipLifetimeValidation: false,
+            );
+        final inspected = await alice.inspectMessage(
+          groupIdBytes: gid,
+          messageBytes: joined.commit,
+        );
+        return inspected.stagedCommitInfo!;
+      }
+
+      // Bob has lost his state and joins again, on the key he had: the commit
+      // takes his earlier leaf out.
+      final rejoin = await joining(bobId);
+      final removed = rejoin.proposals
+          .singleWhere((p) => p.proposalType == MlsProposalType.remove)
+          .affectedMember!;
+      expect(removed.index, equals(bobIndex));
+      expect(rejoin.committerCredential, equals(removed.credential));
+      expect(rejoin.committerSignatureKey, equals(removed.signatureKey));
+
+      // Someone else takes his name. The credential is the same.
+      final namesake = await joining(TestIdentity.create('bob'));
+      expect(namesake.committerCredential, equals(removed.credential));
+      expect(namesake.committerSignatureKey, isNot(removed.signatureKey));
+
+      // Bob comes back on his key under another name. The key is the same.
+      final renamed = await joining(bobId, as: 'alice');
+      expect(renamed.removeIndices, [bobIndex]);
+      expect(renamed.committerSignatureKey, equals(removed.signatureKey));
+      expect(renamed.committerCredential, isNot(removed.credential));
     });
   });
 
@@ -479,6 +534,10 @@ void main() {
       expect(
         identityOf(inspected.stagedCommitInfo!.committerCredential!),
         equals('alice-renamed'),
+      );
+      expect(
+        inspected.stagedCommitInfo!.committerSignatureKey,
+        equals(renamed.publicKey),
       );
     });
   });

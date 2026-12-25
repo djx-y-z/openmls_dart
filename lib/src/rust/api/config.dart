@@ -33,7 +33,10 @@ class MlsGroupConfig {
   final int senderRatchetMaxOutOfOrder;
   final int senderRatchetMaxForwardDistance;
 
-  /// How many past resumption PSKs to keep (0 = none).
+  /// How many past resumption PSKs a group joined from a Welcome keeps
+  /// (0 = none). `setConfiguration` does not change it. A group this client
+  /// creates, or joins by external commit, keeps up to 32, whatever is given
+  /// here: OpenMLS sets that itself.
   final int numberOfResumptionPsks;
 
   const MlsGroupConfig({

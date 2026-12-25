@@ -33,6 +33,10 @@ runs:
         # FVM-pinned SDK — so the matcher buys nothing here even when it works.
         # Quoted: the action compares the input against the literal 'false'.
         problem-matcher: 'false'
+        # Since 1.9.0 the action restores the SDK from the Actions cache unless
+        # told not to. publish.yml runs it in the job that holds the pub.dev
+        # token, and entries of that cache are written by any job on main.
+        cache: 'false'
 
     - name: Install FVM (Unix)
       if: runner.os != 'Windows'

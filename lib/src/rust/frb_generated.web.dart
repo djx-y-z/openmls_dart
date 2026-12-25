@@ -203,6 +203,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<int> dco_decode_list_prim_u_16_loose(dynamic raw);
+
+  @protected
   Uint16List dco_decode_list_prim_u_16_strict(dynamic raw);
 
   @protected
@@ -555,6 +558,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<MlsPendingProposalInfo> sse_decode_list_mls_pending_proposal_info(
     SseDeserializer deserializer,
   );
+
+  @protected
+  List<int> sse_decode_list_prim_u_16_loose(SseDeserializer deserializer);
 
   @protected
   Uint16List sse_decode_list_prim_u_16_strict(SseDeserializer deserializer);
@@ -983,6 +989,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   }
 
   @protected
+  JSAny cst_encode_list_prim_u_16_loose(List<int> raw) {
+    // Codec=Cst (C-struct based), see doc to use other codecs
+    return raw.jsify()!;
+  }
+
+  @protected
   JSAny cst_encode_list_prim_u_16_strict(Uint16List raw) {
     // Codec=Cst (C-struct based), see doc to use other codecs
     return raw.jsify()!;
@@ -1104,6 +1116,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     return [
       cst_encode_mls_proposal_type(raw.proposalType),
       cst_encode_opt_box_autoadd_u_32(raw.senderIndex),
+      cst_encode_opt_list_prim_u_8_strict(raw.externalPskId),
     ].jsify()!;
   }
 
@@ -1225,6 +1238,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_opt_box_autoadd_staged_proposal_info(raw.proposalInfo),
       cst_encode_opt_box_autoadd_u_64(raw.messageEpoch),
       cst_encode_opt_list_prim_u_8_strict(raw.senderCredential),
+      cst_encode_opt_list_prim_u_8_strict(raw.aad),
     ].jsify()!;
   }
 
@@ -1241,6 +1255,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_opt_box_autoadd_mls_proposal_type(raw.proposalType),
       cst_encode_opt_box_autoadd_u_64(raw.messageEpoch),
       cst_encode_opt_list_prim_u_8_strict(raw.senderCredential),
+      cst_encode_opt_list_prim_u_8_strict(raw.aad),
     ].jsify()!;
   }
 
@@ -1265,6 +1280,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_list_list_prim_u_8_strict(raw.removeCredentials),
       cst_encode_list_staged_proposal_info(raw.proposals),
       cst_encode_opt_list_prim_u_8_strict(raw.committerCredential),
+      cst_encode_opt_list_prim_u_8_strict(raw.committerSignatureKey),
       cst_encode_list_mls_extension(raw.groupContextExtensions),
       cst_encode_list_mls_external_sender_info(raw.externalSenders),
     ].jsify()!;
@@ -1282,6 +1298,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_opt_box_autoadd_mls_leaf_node_info(raw.leaf),
       cst_encode_opt_box_autoadd_mls_member_info(raw.affectedMember),
       cst_encode_list_mls_extension(raw.extensions),
+      cst_encode_opt_list_prim_u_8_strict(raw.externalPskId),
     ].jsify()!;
   }
 
@@ -1655,6 +1672,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_mls_pending_proposal_info(
     List<MlsPendingProposalInfo> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_prim_u_16_loose(
+    List<int> self,
     SseSerializer serializer,
   );
 
@@ -2130,6 +2153,16 @@ class RustLibWire implements BaseWire {
         group_id_bytes,
       );
 
+  void wire__crate__api__engine__MlsEngine_delete_external_psk(
+    NativePortType port_,
+    int that,
+    JSAny psk_id,
+  ) => wasmModule.wire__crate__api__engine__MlsEngine_delete_external_psk(
+    port_,
+    that,
+    psk_id,
+  );
+
   void wire__crate__api__engine__MlsEngine_delete_group(
     NativePortType port_,
     int that,
@@ -2495,6 +2528,7 @@ class RustLibWire implements BaseWire {
     JSAny signer_public_key,
     JSAny? credential_bytes,
     bool? replace_stored_group,
+    JSAny? leaf_node_capabilities,
   ) =>
       wasmModule.wire__crate__api__engine__MlsEngine_join_group_external_commit(
         port_,
@@ -2507,6 +2541,7 @@ class RustLibWire implements BaseWire {
         signer_public_key,
         credential_bytes,
         replace_stored_group,
+        leaf_node_capabilities,
       );
 
   void wire__crate__api__engine__MlsEngine_join_group_external_commit_v2(
@@ -2522,6 +2557,7 @@ class RustLibWire implements BaseWire {
     bool skip_lifetime_validation,
     JSAny? credential_bytes,
     bool? replace_stored_group,
+    JSAny? leaf_node_capabilities,
   ) => wasmModule
       .wire__crate__api__engine__MlsEngine_join_group_external_commit_v2(
         port_,
@@ -2536,6 +2572,7 @@ class RustLibWire implements BaseWire {
         skip_lifetime_validation,
         credential_bytes,
         replace_stored_group,
+        leaf_node_capabilities,
       );
 
   void wire__crate__api__engine__MlsEngine_join_group_from_welcome(
@@ -2544,14 +2581,12 @@ class RustLibWire implements BaseWire {
     JSAny config,
     JSAny welcome_bytes,
     JSAny? ratchet_tree_bytes,
-    JSAny signer_bytes,
   ) => wasmModule.wire__crate__api__engine__MlsEngine_join_group_from_welcome(
     port_,
     that,
     config,
     welcome_bytes,
     ratchet_tree_bytes,
-    signer_bytes,
   );
 
   void wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options(
@@ -2560,7 +2595,6 @@ class RustLibWire implements BaseWire {
     JSAny config,
     JSAny welcome_bytes,
     JSAny? ratchet_tree_bytes,
-    JSAny signer_bytes,
     bool skip_lifetime_validation,
   ) => wasmModule
       .wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options(
@@ -2569,7 +2603,6 @@ class RustLibWire implements BaseWire {
         config,
         welcome_bytes,
         ratchet_tree_bytes,
-        signer_bytes,
         skip_lifetime_validation,
       );
 
@@ -2680,14 +2713,12 @@ class RustLibWire implements BaseWire {
     JSAny group_id_bytes,
     JSAny signer_bytes,
     JSAny psk_id,
-    JSAny psk_nonce,
   ) => wasmModule.wire__crate__api__engine__MlsEngine_propose_external_psk(
     port_,
     that,
     group_id_bytes,
     signer_bytes,
     psk_id,
-    psk_nonce,
   );
 
   void wire__crate__api__engine__MlsEngine_propose_group_context_extensions(
@@ -2876,6 +2907,18 @@ class RustLibWire implements BaseWire {
         max_epochs,
       );
 
+  void wire__crate__api__engine__MlsEngine_store_external_psk(
+    NativePortType port_,
+    int that,
+    JSAny psk_id,
+    JSAny psk,
+  ) => wasmModule.wire__crate__api__engine__MlsEngine_store_external_psk(
+    port_,
+    that,
+    psk_id,
+    psk,
+  );
+
   void wire__crate__api__engine__MlsEngine_swap_members(
     NativePortType port_,
     int that,
@@ -2979,6 +3022,14 @@ class RustLibWire implements BaseWire {
       wasmModule.wire__crate__api__types__decode_external_senders(data);
 
   JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__decode_group_context_extensions(JSAny data) =>
+      wasmModule.wire__crate__api__types__decode_group_context_extensions(data);
+
+  JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__external_senders_extension(JSAny senders) =>
+      wasmModule.wire__crate__api__types__external_senders_extension(senders);
+
+  JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__init__init_openmls(String _library_path) =>
       wasmModule.wire__crate__api__init__init_openmls(_library_path);
 
@@ -2991,6 +3042,10 @@ class RustLibWire implements BaseWire {
       wasmModule.wire__crate__api__engine__key_package_lifetime(
         key_package_bytes,
       );
+
+  JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__engine__key_package_ref(JSAny key_package_bytes) =>
+      wasmModule.wire__crate__api__engine__key_package_ref(key_package_bytes);
 
   JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__config__mls_group_config_default_config(int ciphersuite) =>
@@ -3015,6 +3070,17 @@ class RustLibWire implements BaseWire {
       wasmModule.wire__crate__api__engine__mls_message_extract_group_id(
         message_bytes,
       );
+
+  JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__required_capabilities_extension(
+    JSAny extension_types,
+    JSAny proposal_types,
+    JSAny credential_types,
+  ) => wasmModule.wire__crate__api__types__required_capabilities_extension(
+    extension_types,
+    proposal_types,
+    credential_types,
+  );
 
   JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__keys__serialize_signer(
@@ -3218,6 +3284,12 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     NativePortType port_,
     int that,
     JSAny group_id_bytes,
+  );
+
+  external void wire__crate__api__engine__MlsEngine_delete_external_psk(
+    NativePortType port_,
+    int that,
+    JSAny psk_id,
   );
 
   external void wire__crate__api__engine__MlsEngine_delete_group(
@@ -3442,6 +3514,7 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     JSAny signer_public_key,
     JSAny? credential_bytes,
     bool? replace_stored_group,
+    JSAny? leaf_node_capabilities,
   );
 
   external void
@@ -3458,6 +3531,7 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     bool skip_lifetime_validation,
     JSAny? credential_bytes,
     bool? replace_stored_group,
+    JSAny? leaf_node_capabilities,
   );
 
   external void wire__crate__api__engine__MlsEngine_join_group_from_welcome(
@@ -3466,7 +3540,6 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     JSAny config,
     JSAny welcome_bytes,
     JSAny? ratchet_tree_bytes,
-    JSAny signer_bytes,
   );
 
   external void
@@ -3476,7 +3549,6 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     JSAny config,
     JSAny welcome_bytes,
     JSAny? ratchet_tree_bytes,
-    JSAny signer_bytes,
     bool skip_lifetime_validation,
   );
 
@@ -3544,7 +3616,6 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     JSAny group_id_bytes,
     JSAny signer_bytes,
     JSAny psk_id,
-    JSAny psk_nonce,
   );
 
   external void
@@ -3654,6 +3725,13 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
     int max_epochs,
   );
 
+  external void wire__crate__api__engine__MlsEngine_store_external_psk(
+    NativePortType port_,
+    int that,
+    JSAny psk_id,
+    JSAny psk,
+  );
+
   external void wire__crate__api__engine__MlsEngine_swap_members(
     NativePortType port_,
     int that,
@@ -3717,6 +3795,12 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
   wire__crate__api__types__decode_external_senders(JSAny data);
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__decode_group_context_extensions(JSAny data);
+
+  external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__external_senders_extension(JSAny senders);
+
+  external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__init__init_openmls(String _library_path);
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
@@ -3724,6 +3808,9 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__engine__key_package_lifetime(JSAny key_package_bytes);
+
+  external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__engine__key_package_ref(JSAny key_package_bytes);
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__config__mls_group_config_default_config(int ciphersuite);
@@ -3736,6 +3823,13 @@ extension type RustLibWasmModule._(JSObject _) implements JSObject {
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__engine__mls_message_extract_group_id(JSAny message_bytes);
+
+  external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
+  wire__crate__api__types__required_capabilities_extension(
+    JSAny extension_types,
+    JSAny proposal_types,
+    JSAny credential_types,
+  );
 
   external JSAny? /* flutter_rust_bridge::for_generated::WireSyncRust2DartDco */
   wire__crate__api__keys__serialize_signer(

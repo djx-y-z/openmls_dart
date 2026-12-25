@@ -42,7 +42,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueNom,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1609538643;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -2006351314;
 
 // Section: executor
 
@@ -977,6 +977,55 @@ fn wire__crate__api__engine__MlsEngine_delete_all_past_epoch_secrets_impl(
                                 api_group_id_bytes,
                             )
                             .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
+fn wire__crate__api__engine__MlsEngine_delete_external_psk_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    that: impl CstDecode<
+        RustOpaqueNom<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MlsEngine>>,
+    >,
+    psk_id: impl CstDecode<Vec<u8>>,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "MlsEngine_delete_external_psk",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let api_that = that.cst_decode();
+            let api_psk_id = psk_id.cst_decode();
+            move |context| async move {
+                transform_result_dco::<_, _, String>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::engine::MlsEngine::delete_external_psk(
+                            &*api_that_guard,
+                            api_psk_id,
+                        )
+                        .await?;
                         std::result::Result::Ok(output_ok)
                     })()
                     .await,
@@ -2580,6 +2629,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_impl(
     signer_public_key: impl CstDecode<Vec<u8>>,
     credential_bytes: impl CstDecode<Option<Vec<u8>>>,
     replace_stored_group: impl CstDecode<Option<bool>>,
+    leaf_node_capabilities: impl CstDecode<Option<crate::api::types::MlsCapabilities>>,
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
@@ -2597,6 +2647,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_impl(
             let api_signer_public_key = signer_public_key.cst_decode();
             let api_credential_bytes = credential_bytes.cst_decode();
             let api_replace_stored_group = replace_stored_group.cst_decode();
+            let api_leaf_node_capabilities = leaf_node_capabilities.cst_decode();
             move |context| async move {
                 transform_result_dco::<_, _, String>(
                     (move || async move {
@@ -2627,6 +2678,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_impl(
                             api_signer_public_key,
                             api_credential_bytes,
                             api_replace_stored_group,
+                            api_leaf_node_capabilities,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -2652,6 +2704,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_v2_impl(
     skip_lifetime_validation: impl CstDecode<bool>,
     credential_bytes: impl CstDecode<Option<Vec<u8>>>,
     replace_stored_group: impl CstDecode<Option<bool>>,
+    leaf_node_capabilities: impl CstDecode<Option<crate::api::types::MlsCapabilities>>,
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
@@ -2671,6 +2724,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_v2_impl(
             let api_skip_lifetime_validation = skip_lifetime_validation.cst_decode();
             let api_credential_bytes = credential_bytes.cst_decode();
             let api_replace_stored_group = replace_stored_group.cst_decode();
+            let api_leaf_node_capabilities = leaf_node_capabilities.cst_decode();
             move |context| async move {
                 transform_result_dco::<_, _, String>(
                     (move || async move {
@@ -2704,6 +2758,7 @@ fn wire__crate__api__engine__MlsEngine_join_group_external_commit_v2_impl(
                                 api_skip_lifetime_validation,
                                 api_credential_bytes,
                                 api_replace_stored_group,
+                                api_leaf_node_capabilities,
                             )
                             .await?;
                         std::result::Result::Ok(output_ok)
@@ -2722,7 +2777,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_impl(
     config: impl CstDecode<crate::api::config::MlsGroupConfig>,
     welcome_bytes: impl CstDecode<Vec<u8>>,
     ratchet_tree_bytes: impl CstDecode<Option<Vec<u8>>>,
-    signer_bytes: impl CstDecode<Vec<u8>>,
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
@@ -2735,7 +2789,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_impl(
             let api_config = config.cst_decode();
             let api_welcome_bytes = welcome_bytes.cst_decode();
             let api_ratchet_tree_bytes = ratchet_tree_bytes.cst_decode();
-            let api_signer_bytes = signer_bytes.cst_decode();
             move |context| async move {
                 transform_result_dco::<_, _, String>(
                     (move || async move {
@@ -2761,7 +2814,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_impl(
                             api_config,
                             api_welcome_bytes,
                             api_ratchet_tree_bytes,
-                            api_signer_bytes,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -2780,7 +2832,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options_impl
     config: impl CstDecode<crate::api::config::MlsGroupConfig>,
     welcome_bytes: impl CstDecode<Vec<u8>>,
     ratchet_tree_bytes: impl CstDecode<Option<Vec<u8>>>,
-    signer_bytes: impl CstDecode<Vec<u8>>,
     skip_lifetime_validation: impl CstDecode<bool>,
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
@@ -2794,7 +2845,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options_impl
             let api_config = config.cst_decode();
             let api_welcome_bytes = welcome_bytes.cst_decode();
             let api_ratchet_tree_bytes = ratchet_tree_bytes.cst_decode();
-            let api_signer_bytes = signer_bytes.cst_decode();
             let api_skip_lifetime_validation = skip_lifetime_validation.cst_decode();
             move |context| async move {
                 transform_result_dco::<_, _, String>(
@@ -2822,7 +2872,6 @@ fn wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options_impl
                                 api_config,
                                 api_welcome_bytes,
                                 api_ratchet_tree_bytes,
-                                api_signer_bytes,
                                 api_skip_lifetime_validation,
                             )
                             .await?;
@@ -3262,7 +3311,6 @@ fn wire__crate__api__engine__MlsEngine_propose_external_psk_impl(
     group_id_bytes: impl CstDecode<Vec<u8>>,
     signer_bytes: impl CstDecode<Vec<u8>>,
     psk_id: impl CstDecode<Vec<u8>>,
-    psk_nonce: impl CstDecode<Vec<u8>>,
 ) {
     FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
         flutter_rust_bridge::for_generated::TaskInfo {
@@ -3275,7 +3323,6 @@ fn wire__crate__api__engine__MlsEngine_propose_external_psk_impl(
             let api_group_id_bytes = group_id_bytes.cst_decode();
             let api_signer_bytes = signer_bytes.cst_decode();
             let api_psk_id = psk_id.cst_decode();
-            let api_psk_nonce = psk_nonce.cst_decode();
             move |context| async move {
                 transform_result_dco::<_, _, String>(
                     (move || async move {
@@ -3301,7 +3348,6 @@ fn wire__crate__api__engine__MlsEngine_propose_external_psk_impl(
                             api_group_id_bytes,
                             api_signer_bytes,
                             api_psk_id,
-                            api_psk_nonce,
                         )
                         .await?;
                         std::result::Result::Ok(output_ok)
@@ -3992,6 +4038,58 @@ let decode_indices_ = flutter_rust_bridge::for_generated::lockable_compute_decod
                     })().await)
                 } })
 }
+fn wire__crate__api__engine__MlsEngine_store_external_psk_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    that: impl CstDecode<
+        RustOpaqueNom<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<MlsEngine>>,
+    >,
+    psk_id: impl CstDecode<Vec<u8>>,
+    psk: impl CstDecode<Vec<u8>>,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_async::<flutter_rust_bridge::for_generated::DcoCodec, _, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "MlsEngine_store_external_psk",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let api_that = that.cst_decode();
+            let api_psk_id = psk_id.cst_decode();
+            let api_psk = psk.cst_decode();
+            move |context| async move {
+                transform_result_dco::<_, _, String>(
+                    (move || async move {
+                        let mut api_that_guard = None;
+                        let decode_indices_ =
+                            flutter_rust_bridge::for_generated::lockable_compute_decode_order(
+                                vec![flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                    &api_that, 0, false,
+                                )],
+                            );
+                        for i in decode_indices_ {
+                            match i {
+                                0 => {
+                                    api_that_guard =
+                                        Some(api_that.lockable_decode_async_ref().await)
+                                }
+                                _ => unreachable!(),
+                            }
+                        }
+                        let api_that_guard = api_that_guard.unwrap();
+                        let output_ok = crate::api::engine::MlsEngine::store_external_psk(
+                            &*api_that_guard,
+                            api_psk_id,
+                            api_psk,
+                        )
+                        .await?;
+                        std::result::Result::Ok(output_ok)
+                    })()
+                    .await,
+                )
+            }
+        },
+    )
+}
 fn wire__crate__api__engine__MlsEngine_swap_members_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     that: impl CstDecode<
@@ -4411,6 +4509,42 @@ fn wire__crate__api__types__decode_external_senders_impl(
         },
     )
 }
+fn wire__crate__api__types__decode_group_context_extensions_impl(
+    data: impl CstDecode<Vec<u8>>,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::DcoCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "decode_group_context_extensions",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let api_data = data.cst_decode();
+            transform_result_dco::<_, _, String>((move || {
+                let output_ok = crate::api::types::decode_group_context_extensions(api_data)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__types__external_senders_extension_impl(
+    senders: impl CstDecode<Vec<crate::api::types::MlsExternalSenderInfo>>,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::DcoCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "external_senders_extension",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let api_senders = senders.cst_decode();
+            transform_result_dco::<_, _, String>((move || {
+                let output_ok = crate::api::types::external_senders_extension(api_senders)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__init__init_openmls_impl(
     _library_path: impl CstDecode<String>,
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
@@ -4458,6 +4592,24 @@ fn wire__crate__api__engine__key_package_lifetime_impl(
             let api_key_package_bytes = key_package_bytes.cst_decode();
             transform_result_dco::<_, _, String>((move || {
                 let output_ok = crate::api::engine::key_package_lifetime(api_key_package_bytes)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__engine__key_package_ref_impl(
+    key_package_bytes: impl CstDecode<Vec<u8>>,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::DcoCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "key_package_ref",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let api_key_package_bytes = key_package_bytes.cst_decode();
+            transform_result_dco::<_, _, String>((move || {
+                let output_ok = crate::api::engine::key_package_ref(api_key_package_bytes)?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -4533,6 +4685,32 @@ fn wire__crate__api__engine__mls_message_extract_group_id_impl(
             transform_result_dco::<_, _, String>((move || {
                 let output_ok =
                     crate::api::engine::mls_message_extract_group_id(api_message_bytes)?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__api__types__required_capabilities_extension_impl(
+    extension_types: impl CstDecode<Vec<u16>>,
+    proposal_types: impl CstDecode<Vec<u16>>,
+    credential_types: impl CstDecode<Vec<u16>>,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::DcoCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "required_capabilities_extension",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let api_extension_types = extension_types.cst_decode();
+            let api_proposal_types = proposal_types.cst_decode();
+            let api_credential_types = credential_types.cst_decode();
+            transform_result_dco::<_, _, String>((move || {
+                let output_ok = crate::api::types::required_capabilities_extension(
+                    api_extension_types,
+                    api_proposal_types,
+                    api_credential_types,
+                )?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -5244,9 +5422,11 @@ impl SseDecode for crate::api::types::MlsPendingProposalInfo {
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         let mut var_proposalType = <crate::api::types::MlsProposalType>::sse_decode(deserializer);
         let mut var_senderIndex = <Option<u32>>::sse_decode(deserializer);
+        let mut var_externalPskId = <Option<Vec<u8>>>::sse_decode(deserializer);
         return crate::api::types::MlsPendingProposalInfo {
             proposal_type: var_proposalType,
             sender_index: var_senderIndex,
+            external_psk_id: var_externalPskId,
         };
     }
 }
@@ -5491,6 +5671,7 @@ impl SseDecode for crate::api::engine::ProcessedMessageInspectResult {
             <Option<crate::api::types::StagedProposalInfo>>::sse_decode(deserializer);
         let mut var_messageEpoch = <Option<u64>>::sse_decode(deserializer);
         let mut var_senderCredential = <Option<Vec<u8>>>::sse_decode(deserializer);
+        let mut var_aad = <Option<Vec<u8>>>::sse_decode(deserializer);
         return crate::api::engine::ProcessedMessageInspectResult {
             message_type: var_messageType,
             sender_index: var_senderIndex,
@@ -5502,6 +5683,7 @@ impl SseDecode for crate::api::engine::ProcessedMessageInspectResult {
             proposal_info: var_proposalInfo,
             message_epoch: var_messageEpoch,
             sender_credential: var_senderCredential,
+            aad: var_aad,
         };
     }
 }
@@ -5520,6 +5702,7 @@ impl SseDecode for crate::api::engine::ProcessedMessageResult {
             <Option<crate::api::types::MlsProposalType>>::sse_decode(deserializer);
         let mut var_messageEpoch = <Option<u64>>::sse_decode(deserializer);
         let mut var_senderCredential = <Option<Vec<u8>>>::sse_decode(deserializer);
+        let mut var_aad = <Option<Vec<u8>>>::sse_decode(deserializer);
         return crate::api::engine::ProcessedMessageResult {
             message_type: var_messageType,
             sender_index: var_senderIndex,
@@ -5530,6 +5713,7 @@ impl SseDecode for crate::api::engine::ProcessedMessageResult {
             proposal_type: var_proposalType,
             message_epoch: var_messageEpoch,
             sender_credential: var_senderCredential,
+            aad: var_aad,
         };
     }
 }
@@ -5571,6 +5755,7 @@ impl SseDecode for crate::api::types::StagedCommitInfo {
         let mut var_proposals =
             <Vec<crate::api::types::StagedProposalInfo>>::sse_decode(deserializer);
         let mut var_committerCredential = <Option<Vec<u8>>>::sse_decode(deserializer);
+        let mut var_committerSignatureKey = <Option<Vec<u8>>>::sse_decode(deserializer);
         let mut var_groupContextExtensions =
             <Vec<crate::api::types::MlsExtension>>::sse_decode(deserializer);
         let mut var_externalSenders =
@@ -5584,6 +5769,7 @@ impl SseDecode for crate::api::types::StagedCommitInfo {
             remove_credentials: var_removeCredentials,
             proposals: var_proposals,
             committer_credential: var_committerCredential,
+            committer_signature_key: var_committerSignatureKey,
             group_context_extensions: var_groupContextExtensions,
             external_senders: var_externalSenders,
         };
@@ -5603,6 +5789,7 @@ impl SseDecode for crate::api::types::StagedProposalInfo {
         let mut var_affectedMember =
             <Option<crate::api::types::MlsMemberInfo>>::sse_decode(deserializer);
         let mut var_extensions = <Vec<crate::api::types::MlsExtension>>::sse_decode(deserializer);
+        let mut var_externalPskId = <Option<Vec<u8>>>::sse_decode(deserializer);
         return crate::api::types::StagedProposalInfo {
             proposal_type: var_proposalType,
             sender_index: var_senderIndex,
@@ -5612,6 +5799,7 @@ impl SseDecode for crate::api::types::StagedProposalInfo {
             leaf: var_leaf,
             affected_member: var_affectedMember,
             extensions: var_extensions,
+            external_psk_id: var_externalPskId,
         };
     }
 }
@@ -6240,6 +6428,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::MlsPendingProposalInfo
         [
             self.proposal_type.into_into_dart().into_dart(),
             self.sender_index.into_into_dart().into_dart(),
+            self.external_psk_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6382,6 +6571,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::engine::ProcessedMessageInspe
             self.proposal_info.into_into_dart().into_dart(),
             self.message_epoch.into_into_dart().into_dart(),
             self.sender_credential.into_into_dart().into_dart(),
+            self.aad.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6410,6 +6600,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::engine::ProcessedMessageResul
             self.proposal_type.into_into_dart().into_dart(),
             self.message_epoch.into_into_dart().into_dart(),
             self.sender_credential.into_into_dart().into_dart(),
+            self.aad.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6480,6 +6671,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::StagedCommitInfo {
             self.remove_credentials.into_into_dart().into_dart(),
             self.proposals.into_into_dart().into_dart(),
             self.committer_credential.into_into_dart().into_dart(),
+            self.committer_signature_key.into_into_dart().into_dart(),
             self.group_context_extensions.into_into_dart().into_dart(),
             self.external_senders.into_into_dart().into_dart(),
         ]
@@ -6509,6 +6701,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::StagedProposalInfo {
             self.leaf.into_into_dart().into_dart(),
             self.affected_member.into_into_dart().into_dart(),
             self.extensions.into_into_dart().into_dart(),
+            self.external_psk_id.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -6971,6 +7164,7 @@ impl SseEncode for crate::api::types::MlsPendingProposalInfo {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <crate::api::types::MlsProposalType>::sse_encode(self.proposal_type, serializer);
         <Option<u32>>::sse_encode(self.sender_index, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.external_psk_id, serializer);
     }
 }
 
@@ -7192,6 +7386,7 @@ impl SseEncode for crate::api::engine::ProcessedMessageInspectResult {
         <Option<crate::api::types::StagedProposalInfo>>::sse_encode(self.proposal_info, serializer);
         <Option<u64>>::sse_encode(self.message_epoch, serializer);
         <Option<Vec<u8>>>::sse_encode(self.sender_credential, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.aad, serializer);
     }
 }
 
@@ -7207,6 +7402,7 @@ impl SseEncode for crate::api::engine::ProcessedMessageResult {
         <Option<crate::api::types::MlsProposalType>>::sse_encode(self.proposal_type, serializer);
         <Option<u64>>::sse_encode(self.message_epoch, serializer);
         <Option<Vec<u8>>>::sse_encode(self.sender_credential, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.aad, serializer);
     }
 }
 
@@ -7246,6 +7442,7 @@ impl SseEncode for crate::api::types::StagedCommitInfo {
         <Vec<Vec<u8>>>::sse_encode(self.remove_credentials, serializer);
         <Vec<crate::api::types::StagedProposalInfo>>::sse_encode(self.proposals, serializer);
         <Option<Vec<u8>>>::sse_encode(self.committer_credential, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.committer_signature_key, serializer);
         <Vec<crate::api::types::MlsExtension>>::sse_encode(
             self.group_context_extensions,
             serializer,
@@ -7268,6 +7465,7 @@ impl SseEncode for crate::api::types::StagedProposalInfo {
         <Option<crate::api::types::MlsLeafNodeInfo>>::sse_encode(self.leaf, serializer);
         <Option<crate::api::types::MlsMemberInfo>>::sse_encode(self.affected_member, serializer);
         <Vec<crate::api::types::MlsExtension>>::sse_encode(self.extensions, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.external_psk_id, serializer);
     }
 }
 
@@ -7722,6 +7920,15 @@ mod io {
             vec.into_iter().map(CstDecode::cst_decode).collect()
         }
     }
+    impl CstDecode<Vec<u16>> for *mut wire_cst_list_prim_u_16_loose {
+        // Codec=Cst (C-struct based), see doc to use other codecs
+        fn cst_decode(self) -> Vec<u16> {
+            unsafe {
+                let wrap = flutter_rust_bridge::for_generated::box_from_leak_ptr(self);
+                flutter_rust_bridge::for_generated::vec_from_leak_ptr(wrap.ptr, wrap.len)
+            }
+        }
+    }
     impl CstDecode<Vec<u16>> for *mut wire_cst_list_prim_u_16_strict {
         // Codec=Cst (C-struct based), see doc to use other codecs
         fn cst_decode(self) -> Vec<u16> {
@@ -7867,6 +8074,7 @@ mod io {
             crate::api::types::MlsPendingProposalInfo {
                 proposal_type: self.proposal_type.cst_decode(),
                 sender_index: self.sender_index.cst_decode(),
+                external_psk_id: self.external_psk_id.cst_decode(),
             }
         }
     }
@@ -7906,6 +8114,7 @@ mod io {
                 proposal_info: self.proposal_info.cst_decode(),
                 message_epoch: self.message_epoch.cst_decode(),
                 sender_credential: self.sender_credential.cst_decode(),
+                aad: self.aad.cst_decode(),
             }
         }
     }
@@ -7922,6 +8131,7 @@ mod io {
                 proposal_type: self.proposal_type.cst_decode(),
                 message_epoch: self.message_epoch.cst_decode(),
                 sender_credential: self.sender_credential.cst_decode(),
+                aad: self.aad.cst_decode(),
             }
         }
     }
@@ -7946,6 +8156,7 @@ mod io {
                 remove_credentials: self.remove_credentials.cst_decode(),
                 proposals: self.proposals.cst_decode(),
                 committer_credential: self.committer_credential.cst_decode(),
+                committer_signature_key: self.committer_signature_key.cst_decode(),
                 group_context_extensions: self.group_context_extensions.cst_decode(),
                 external_senders: self.external_senders.cst_decode(),
             }
@@ -7963,6 +8174,7 @@ mod io {
                 leaf: self.leaf.cst_decode(),
                 affected_member: self.affected_member.cst_decode(),
                 extensions: self.extensions.cst_decode(),
+                external_psk_id: self.external_psk_id.cst_decode(),
             }
         }
     }
@@ -8282,6 +8494,7 @@ mod io {
             Self {
                 proposal_type: Default::default(),
                 sender_index: core::ptr::null_mut(),
+                external_psk_id: core::ptr::null_mut(),
             }
         }
     }
@@ -8329,6 +8542,7 @@ mod io {
                 proposal_info: core::ptr::null_mut(),
                 message_epoch: core::ptr::null_mut(),
                 sender_credential: core::ptr::null_mut(),
+                aad: core::ptr::null_mut(),
             }
         }
     }
@@ -8349,6 +8563,7 @@ mod io {
                 proposal_type: core::ptr::null_mut(),
                 message_epoch: core::ptr::null_mut(),
                 sender_credential: core::ptr::null_mut(),
+                aad: core::ptr::null_mut(),
             }
         }
     }
@@ -8381,6 +8596,7 @@ mod io {
                 remove_credentials: core::ptr::null_mut(),
                 proposals: core::ptr::null_mut(),
                 committer_credential: core::ptr::null_mut(),
+                committer_signature_key: core::ptr::null_mut(),
                 group_context_extensions: core::ptr::null_mut(),
                 external_senders: core::ptr::null_mut(),
             }
@@ -8402,6 +8618,7 @@ mod io {
                 leaf: core::ptr::null_mut(),
                 affected_member: core::ptr::null_mut(),
                 extensions: core::ptr::null_mut(),
+                external_psk_id: core::ptr::null_mut(),
             }
         }
     }
@@ -8711,6 +8928,15 @@ mod io {
             that,
             group_id_bytes,
         )
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__engine__MlsEngine_delete_external_psk(
+        port_: i64,
+        that: usize,
+        psk_id: *mut wire_cst_list_prim_u_8_loose,
+    ) {
+        wire__crate__api__engine__MlsEngine_delete_external_psk_impl(port_, that, psk_id)
     }
 
     #[unsafe(no_mangle)]
@@ -9109,6 +9335,7 @@ mod io {
         signer_public_key: *mut wire_cst_list_prim_u_8_loose,
         credential_bytes: *mut wire_cst_list_prim_u_8_strict,
         replace_stored_group: *mut bool,
+        leaf_node_capabilities: *mut wire_cst_mls_capabilities,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_external_commit_impl(
             port_,
@@ -9121,6 +9348,7 @@ mod io {
             signer_public_key,
             credential_bytes,
             replace_stored_group,
+            leaf_node_capabilities,
         )
     }
 
@@ -9138,6 +9366,7 @@ mod io {
         skip_lifetime_validation: bool,
         credential_bytes: *mut wire_cst_list_prim_u_8_strict,
         replace_stored_group: *mut bool,
+        leaf_node_capabilities: *mut wire_cst_mls_capabilities,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_external_commit_v2_impl(
             port_,
@@ -9152,6 +9381,7 @@ mod io {
             skip_lifetime_validation,
             credential_bytes,
             replace_stored_group,
+            leaf_node_capabilities,
         )
     }
 
@@ -9162,7 +9392,6 @@ mod io {
         config: *mut wire_cst_mls_group_config,
         welcome_bytes: *mut wire_cst_list_prim_u_8_loose,
         ratchet_tree_bytes: *mut wire_cst_list_prim_u_8_strict,
-        signer_bytes: *mut wire_cst_list_prim_u_8_loose,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_from_welcome_impl(
             port_,
@@ -9170,7 +9399,6 @@ mod io {
             config,
             welcome_bytes,
             ratchet_tree_bytes,
-            signer_bytes,
         )
     }
 
@@ -9181,7 +9409,6 @@ mod io {
         config: *mut wire_cst_mls_group_config,
         welcome_bytes: *mut wire_cst_list_prim_u_8_loose,
         ratchet_tree_bytes: *mut wire_cst_list_prim_u_8_strict,
-        signer_bytes: *mut wire_cst_list_prim_u_8_loose,
         skip_lifetime_validation: bool,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options_impl(
@@ -9190,7 +9417,6 @@ mod io {
             config,
             welcome_bytes,
             ratchet_tree_bytes,
-            signer_bytes,
             skip_lifetime_validation,
         )
     }
@@ -9320,7 +9546,6 @@ mod io {
         group_id_bytes: *mut wire_cst_list_prim_u_8_loose,
         signer_bytes: *mut wire_cst_list_prim_u_8_loose,
         psk_id: *mut wire_cst_list_prim_u_8_loose,
-        psk_nonce: *mut wire_cst_list_prim_u_8_loose,
     ) {
         wire__crate__api__engine__MlsEngine_propose_external_psk_impl(
             port_,
@@ -9328,7 +9553,6 @@ mod io {
             group_id_bytes,
             signer_bytes,
             psk_id,
-            psk_nonce,
         )
     }
 
@@ -9550,6 +9774,16 @@ mod io {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__engine__MlsEngine_store_external_psk(
+        port_: i64,
+        that: usize,
+        psk_id: *mut wire_cst_list_prim_u_8_loose,
+        psk: *mut wire_cst_list_prim_u_8_loose,
+    ) {
+        wire__crate__api__engine__MlsEngine_store_external_psk_impl(port_, that, psk_id, psk)
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_openmls_wire__crate__api__engine__MlsEngine_swap_members(
         port_: i64,
         that: usize,
@@ -9674,6 +9908,20 @@ mod io {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__types__decode_group_context_extensions(
+        data: *mut wire_cst_list_prim_u_8_loose,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__decode_group_context_extensions_impl(data)
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__types__external_senders_extension(
+        senders: *mut wire_cst_list_mls_external_sender_info,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__external_senders_extension_impl(senders)
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_openmls_wire__crate__api__init__init_openmls(
         _library_path: *mut wire_cst_list_prim_u_8_strict,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
@@ -9691,6 +9939,13 @@ mod io {
         key_package_bytes: *mut wire_cst_list_prim_u_8_loose,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
         wire__crate__api__engine__key_package_lifetime_impl(key_package_bytes)
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__engine__key_package_ref(
+        key_package_bytes: *mut wire_cst_list_prim_u_8_loose,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__engine__key_package_ref_impl(key_package_bytes)
     }
 
     #[unsafe(no_mangle)]
@@ -9719,6 +9974,19 @@ mod io {
         message_bytes: *mut wire_cst_list_prim_u_8_loose,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
         wire__crate__api__engine__mls_message_extract_group_id_impl(message_bytes)
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_wire__crate__api__types__required_capabilities_extension(
+        extension_types: *mut wire_cst_list_prim_u_16_loose,
+        proposal_types: *mut wire_cst_list_prim_u_16_loose,
+        credential_types: *mut wire_cst_list_prim_u_16_loose,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__required_capabilities_extension_impl(
+            extension_types,
+            proposal_types,
+            credential_types,
+        )
     }
 
     #[unsafe(no_mangle)]
@@ -9964,6 +10232,17 @@ mod io {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn frbgen_openmls_cst_new_list_prim_u_16_loose(
+        len: i32,
+    ) -> *mut wire_cst_list_prim_u_16_loose {
+        let ans = wire_cst_list_prim_u_16_loose {
+            ptr: flutter_rust_bridge::for_generated::new_leak_vec_ptr(Default::default(), len),
+            len,
+        };
+        flutter_rust_bridge::for_generated::new_leak_box_ptr(ans)
+    }
+
+    #[unsafe(no_mangle)]
     pub extern "C" fn frbgen_openmls_cst_new_list_prim_u_16_strict(
         len: i32,
     ) -> *mut wire_cst_list_prim_u_16_strict {
@@ -10160,6 +10439,12 @@ mod io {
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
+    pub struct wire_cst_list_prim_u_16_loose {
+        ptr: *mut u16,
+        len: i32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
     pub struct wire_cst_list_prim_u_16_strict {
         ptr: *mut u16,
         len: i32,
@@ -10258,6 +10543,7 @@ mod io {
     pub struct wire_cst_mls_pending_proposal_info {
         proposal_type: i32,
         sender_index: *mut u32,
+        external_psk_id: *mut wire_cst_list_prim_u_8_strict,
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -10284,6 +10570,7 @@ mod io {
         proposal_info: *mut wire_cst_staged_proposal_info,
         message_epoch: *mut u64,
         sender_credential: *mut wire_cst_list_prim_u_8_strict,
+        aad: *mut wire_cst_list_prim_u_8_strict,
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -10297,6 +10584,7 @@ mod io {
         proposal_type: *mut i32,
         message_epoch: *mut u64,
         sender_credential: *mut wire_cst_list_prim_u_8_strict,
+        aad: *mut wire_cst_list_prim_u_8_strict,
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -10315,6 +10603,7 @@ mod io {
         remove_credentials: *mut wire_cst_list_list_prim_u_8_strict,
         proposals: *mut wire_cst_list_staged_proposal_info,
         committer_credential: *mut wire_cst_list_prim_u_8_strict,
+        committer_signature_key: *mut wire_cst_list_prim_u_8_strict,
         group_context_extensions: *mut wire_cst_list_mls_extension,
         external_senders: *mut wire_cst_list_mls_external_sender_info,
     }
@@ -10329,6 +10618,7 @@ mod io {
         leaf: *mut wire_cst_mls_leaf_node_info,
         affected_member: *mut wire_cst_mls_member_info,
         extensions: *mut wire_cst_list_mls_extension,
+        external_psk_id: *mut wire_cst_list_prim_u_8_strict,
     }
     #[repr(C)]
     #[derive(Clone, Copy)]
@@ -10919,13 +11209,14 @@ mod web {
                 .unwrap();
             assert_eq!(
                 self_.length(),
-                2,
-                "Expected 2 elements, got {}",
+                3,
+                "Expected 3 elements, got {}",
                 self_.length()
             );
             crate::api::types::MlsPendingProposalInfo {
                 proposal_type: self_.get(0).cst_decode(),
                 sender_index: self_.get(1).cst_decode(),
+                external_psk_id: self_.get(2).cst_decode(),
             }
         }
     }
@@ -10991,8 +11282,8 @@ mod web {
                 .unwrap();
             assert_eq!(
                 self_.length(),
-                10,
-                "Expected 10 elements, got {}",
+                11,
+                "Expected 11 elements, got {}",
                 self_.length()
             );
             crate::api::engine::ProcessedMessageInspectResult {
@@ -11006,6 +11297,7 @@ mod web {
                 proposal_info: self_.get(7).cst_decode(),
                 message_epoch: self_.get(8).cst_decode(),
                 sender_credential: self_.get(9).cst_decode(),
+                aad: self_.get(10).cst_decode(),
             }
         }
     }
@@ -11019,8 +11311,8 @@ mod web {
                 .unwrap();
             assert_eq!(
                 self_.length(),
-                9,
-                "Expected 9 elements, got {}",
+                10,
+                "Expected 10 elements, got {}",
                 self_.length()
             );
             crate::api::engine::ProcessedMessageResult {
@@ -11033,6 +11325,7 @@ mod web {
                 proposal_type: self_.get(6).cst_decode(),
                 message_epoch: self_.get(7).cst_decode(),
                 sender_credential: self_.get(8).cst_decode(),
+                aad: self_.get(9).cst_decode(),
             }
         }
     }
@@ -11066,8 +11359,8 @@ mod web {
                 .unwrap();
             assert_eq!(
                 self_.length(),
-                10,
-                "Expected 10 elements, got {}",
+                11,
+                "Expected 11 elements, got {}",
                 self_.length()
             );
             crate::api::types::StagedCommitInfo {
@@ -11079,8 +11372,9 @@ mod web {
                 remove_credentials: self_.get(5).cst_decode(),
                 proposals: self_.get(6).cst_decode(),
                 committer_credential: self_.get(7).cst_decode(),
-                group_context_extensions: self_.get(8).cst_decode(),
-                external_senders: self_.get(9).cst_decode(),
+                committer_signature_key: self_.get(8).cst_decode(),
+                group_context_extensions: self_.get(9).cst_decode(),
+                external_senders: self_.get(10).cst_decode(),
             }
         }
     }
@@ -11094,8 +11388,8 @@ mod web {
                 .unwrap();
             assert_eq!(
                 self_.length(),
-                8,
-                "Expected 8 elements, got {}",
+                9,
+                "Expected 9 elements, got {}",
                 self_.length()
             );
             crate::api::types::StagedProposalInfo {
@@ -11107,6 +11401,7 @@ mod web {
                 leaf: self_.get(5).cst_decode(),
                 affected_member: self_.get(6).cst_decode(),
                 extensions: self_.get(7).cst_decode(),
+                external_psk_id: self_.get(8).cst_decode(),
             }
         }
     }
@@ -11627,6 +11922,15 @@ mod web {
     }
 
     #[wasm_bindgen]
+    pub fn wire__crate__api__engine__MlsEngine_delete_external_psk(
+        port_: flutter_rust_bridge::for_generated::MessagePort,
+        that: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
+        psk_id: Box<[u8]>,
+    ) {
+        wire__crate__api__engine__MlsEngine_delete_external_psk_impl(port_, that, psk_id)
+    }
+
+    #[wasm_bindgen]
     pub fn wire__crate__api__engine__MlsEngine_delete_group(
         port_: flutter_rust_bridge::for_generated::MessagePort,
         that: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
@@ -12022,6 +12326,7 @@ mod web {
         signer_public_key: Box<[u8]>,
         credential_bytes: Option<Box<[u8]>>,
         replace_stored_group: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
+        leaf_node_capabilities: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_external_commit_impl(
             port_,
@@ -12034,6 +12339,7 @@ mod web {
             signer_public_key,
             credential_bytes,
             replace_stored_group,
+            leaf_node_capabilities,
         )
     }
 
@@ -12051,6 +12357,7 @@ mod web {
         skip_lifetime_validation: bool,
         credential_bytes: Option<Box<[u8]>>,
         replace_stored_group: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
+        leaf_node_capabilities: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_external_commit_v2_impl(
             port_,
@@ -12065,6 +12372,7 @@ mod web {
             skip_lifetime_validation,
             credential_bytes,
             replace_stored_group,
+            leaf_node_capabilities,
         )
     }
 
@@ -12075,7 +12383,6 @@ mod web {
         config: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
         welcome_bytes: Box<[u8]>,
         ratchet_tree_bytes: Option<Box<[u8]>>,
-        signer_bytes: Box<[u8]>,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_from_welcome_impl(
             port_,
@@ -12083,7 +12390,6 @@ mod web {
             config,
             welcome_bytes,
             ratchet_tree_bytes,
-            signer_bytes,
         )
     }
 
@@ -12094,7 +12400,6 @@ mod web {
         config: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
         welcome_bytes: Box<[u8]>,
         ratchet_tree_bytes: Option<Box<[u8]>>,
-        signer_bytes: Box<[u8]>,
         skip_lifetime_validation: bool,
     ) {
         wire__crate__api__engine__MlsEngine_join_group_from_welcome_with_options_impl(
@@ -12103,7 +12408,6 @@ mod web {
             config,
             welcome_bytes,
             ratchet_tree_bytes,
-            signer_bytes,
             skip_lifetime_validation,
         )
     }
@@ -12233,7 +12537,6 @@ mod web {
         group_id_bytes: Box<[u8]>,
         signer_bytes: Box<[u8]>,
         psk_id: Box<[u8]>,
-        psk_nonce: Box<[u8]>,
     ) {
         wire__crate__api__engine__MlsEngine_propose_external_psk_impl(
             port_,
@@ -12241,7 +12544,6 @@ mod web {
             group_id_bytes,
             signer_bytes,
             psk_id,
-            psk_nonce,
         )
     }
 
@@ -12463,6 +12765,16 @@ mod web {
     }
 
     #[wasm_bindgen]
+    pub fn wire__crate__api__engine__MlsEngine_store_external_psk(
+        port_: flutter_rust_bridge::for_generated::MessagePort,
+        that: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
+        psk_id: Box<[u8]>,
+        psk: Box<[u8]>,
+    ) {
+        wire__crate__api__engine__MlsEngine_store_external_psk_impl(port_, that, psk_id, psk)
+    }
+
+    #[wasm_bindgen]
     pub fn wire__crate__api__engine__MlsEngine_swap_members(
         port_: flutter_rust_bridge::for_generated::MessagePort,
         that: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
@@ -12587,6 +12899,20 @@ mod web {
     }
 
     #[wasm_bindgen]
+    pub fn wire__crate__api__types__decode_group_context_extensions(
+        data: Box<[u8]>,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__decode_group_context_extensions_impl(data)
+    }
+
+    #[wasm_bindgen]
+    pub fn wire__crate__api__types__external_senders_extension(
+        senders: flutter_rust_bridge::for_generated::wasm_bindgen::JsValue,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__external_senders_extension_impl(senders)
+    }
+
+    #[wasm_bindgen]
     pub fn wire__crate__api__init__init_openmls(
         _library_path: String,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
@@ -12604,6 +12930,13 @@ mod web {
         key_package_bytes: Box<[u8]>,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
         wire__crate__api__engine__key_package_lifetime_impl(key_package_bytes)
+    }
+
+    #[wasm_bindgen]
+    pub fn wire__crate__api__engine__key_package_ref(
+        key_package_bytes: Box<[u8]>,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__engine__key_package_ref_impl(key_package_bytes)
     }
 
     #[wasm_bindgen]
@@ -12632,6 +12965,19 @@ mod web {
         message_bytes: Box<[u8]>,
     ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
         wire__crate__api__engine__mls_message_extract_group_id_impl(message_bytes)
+    }
+
+    #[wasm_bindgen]
+    pub fn wire__crate__api__types__required_capabilities_extension(
+        extension_types: Box<[u16]>,
+        proposal_types: Box<[u16]>,
+        credential_types: Box<[u16]>,
+    ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartDco {
+        wire__crate__api__types__required_capabilities_extension_impl(
+            extension_types,
+            proposal_types,
+            credential_types,
+        )
     }
 
     #[wasm_bindgen]
