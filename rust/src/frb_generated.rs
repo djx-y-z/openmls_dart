@@ -5711,6 +5711,7 @@ impl SseDecode for crate::api::types::StagedCommitInfo {
         let mut var_proposals =
             <Vec<crate::api::types::StagedProposalInfo>>::sse_decode(deserializer);
         let mut var_committerCredential = <Option<Vec<u8>>>::sse_decode(deserializer);
+        let mut var_committerSignatureKey = <Option<Vec<u8>>>::sse_decode(deserializer);
         let mut var_groupContextExtensions =
             <Vec<crate::api::types::MlsExtension>>::sse_decode(deserializer);
         let mut var_externalSenders =
@@ -5724,6 +5725,7 @@ impl SseDecode for crate::api::types::StagedCommitInfo {
             remove_credentials: var_removeCredentials,
             proposals: var_proposals,
             committer_credential: var_committerCredential,
+            committer_signature_key: var_committerSignatureKey,
             group_context_extensions: var_groupContextExtensions,
             external_senders: var_externalSenders,
         };
@@ -6625,6 +6627,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::types::StagedCommitInfo {
             self.remove_credentials.into_into_dart().into_dart(),
             self.proposals.into_into_dart().into_dart(),
             self.committer_credential.into_into_dart().into_dart(),
+            self.committer_signature_key.into_into_dart().into_dart(),
             self.group_context_extensions.into_into_dart().into_dart(),
             self.external_senders.into_into_dart().into_dart(),
         ]
@@ -7395,6 +7398,7 @@ impl SseEncode for crate::api::types::StagedCommitInfo {
         <Vec<Vec<u8>>>::sse_encode(self.remove_credentials, serializer);
         <Vec<crate::api::types::StagedProposalInfo>>::sse_encode(self.proposals, serializer);
         <Option<Vec<u8>>>::sse_encode(self.committer_credential, serializer);
+        <Option<Vec<u8>>>::sse_encode(self.committer_signature_key, serializer);
         <Vec<crate::api::types::MlsExtension>>::sse_encode(
             self.group_context_extensions,
             serializer,
@@ -8099,6 +8103,7 @@ mod io {
                 remove_credentials: self.remove_credentials.cst_decode(),
                 proposals: self.proposals.cst_decode(),
                 committer_credential: self.committer_credential.cst_decode(),
+                committer_signature_key: self.committer_signature_key.cst_decode(),
                 group_context_extensions: self.group_context_extensions.cst_decode(),
                 external_senders: self.external_senders.cst_decode(),
             }
@@ -8538,6 +8543,7 @@ mod io {
                 remove_credentials: core::ptr::null_mut(),
                 proposals: core::ptr::null_mut(),
                 committer_credential: core::ptr::null_mut(),
+                committer_signature_key: core::ptr::null_mut(),
                 group_context_extensions: core::ptr::null_mut(),
                 external_senders: core::ptr::null_mut(),
             }
@@ -10507,6 +10513,7 @@ mod io {
         remove_credentials: *mut wire_cst_list_list_prim_u_8_strict,
         proposals: *mut wire_cst_list_staged_proposal_info,
         committer_credential: *mut wire_cst_list_prim_u_8_strict,
+        committer_signature_key: *mut wire_cst_list_prim_u_8_strict,
         group_context_extensions: *mut wire_cst_list_mls_extension,
         external_senders: *mut wire_cst_list_mls_external_sender_info,
     }
@@ -11262,8 +11269,8 @@ mod web {
                 .unwrap();
             assert_eq!(
                 self_.length(),
-                10,
-                "Expected 10 elements, got {}",
+                11,
+                "Expected 11 elements, got {}",
                 self_.length()
             );
             crate::api::types::StagedCommitInfo {
@@ -11275,8 +11282,9 @@ mod web {
                 remove_credentials: self_.get(5).cst_decode(),
                 proposals: self_.get(6).cst_decode(),
                 committer_credential: self_.get(7).cst_decode(),
-                group_context_extensions: self_.get(8).cst_decode(),
-                external_senders: self_.get(9).cst_decode(),
+                committer_signature_key: self_.get(8).cst_decode(),
+                group_context_extensions: self_.get(9).cst_decode(),
+                external_senders: self_.get(10).cst_decode(),
             }
         }
     }

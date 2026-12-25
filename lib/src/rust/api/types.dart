@@ -715,6 +715,12 @@ class StagedCommitInfo {
   /// which an application binding credentials to identities must check.
   final Uint8List? committerCredential;
 
+  /// The signature key in that leaf, which the credential has to be checked
+  /// with: anyone can put another's name in a credential, and only the
+  /// application can tell whose key it is. For a commit from outside the
+  /// group, nothing else shows the joiner's key before the commit is applied.
+  final Uint8List? committerSignatureKey;
+
   /// The extensions of the group context the commit leads to — whether or
   /// not it carries a GroupContextExtensions proposal — so an application
   /// can check what it binds there (the head of an access-control list,
@@ -742,6 +748,7 @@ class StagedCommitInfo {
     this.removeCredentials = const [],
     this.proposals = const [],
     this.committerCredential,
+    this.committerSignatureKey,
     this.groupContextExtensions = const [],
     this.externalSenders = const [],
   });
@@ -756,6 +763,7 @@ class StagedCommitInfo {
       removeCredentials.hashCode ^
       proposals.hashCode ^
       committerCredential.hashCode ^
+      committerSignatureKey.hashCode ^
       groupContextExtensions.hashCode ^
       externalSenders.hashCode;
 
@@ -772,6 +780,7 @@ class StagedCommitInfo {
           removeCredentials == other.removeCredentials &&
           proposals == other.proposals &&
           committerCredential == other.committerCredential &&
+          committerSignatureKey == other.committerSignatureKey &&
           groupContextExtensions == other.groupContextExtensions &&
           externalSenders == other.externalSenders;
 }

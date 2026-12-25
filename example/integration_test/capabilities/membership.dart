@@ -45,6 +45,7 @@ void membershipCapabilities() {
         );
         // A commit with a path, which brings the committer's renewed leaf.
         expect(_identity(commit.committerCredential!), 'alice');
+        expect(commit.committerSignatureKey, alice.publicKey);
         expect(await carol.join(added.welcome), group);
         expect(await dave.join(added.welcome), group);
 
@@ -96,6 +97,7 @@ void membershipCapabilities() {
         expect(commit.addCredentials.map(_identity), ['carol']);
         // No path, so no committer's leaf comes with it.
         expect(commit.committerCredential, isNull);
+        expect(commit.committerSignatureKey, isNull);
         expect(await carol.join(added.welcome), group);
 
         await _expectInSync(

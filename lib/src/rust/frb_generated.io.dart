@@ -1554,6 +1554,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     wireObj.committer_credential = cst_encode_opt_list_prim_u_8_strict(
       apiObj.committerCredential,
     );
+    wireObj.committer_signature_key = cst_encode_opt_list_prim_u_8_strict(
+      apiObj.committerSignatureKey,
+    );
     wireObj.group_context_extensions = cst_encode_list_mls_extension(
       apiObj.groupContextExtensions,
     );
@@ -6288,6 +6291,8 @@ final class wire_cst_staged_commit_info extends ffi.Struct {
   external ffi.Pointer<wire_cst_list_staged_proposal_info> proposals;
 
   external ffi.Pointer<wire_cst_list_prim_u_8_strict> committer_credential;
+
+  external ffi.Pointer<wire_cst_list_prim_u_8_strict> committer_signature_key;
 
   external ffi.Pointer<wire_cst_list_mls_extension> group_context_extensions;
 

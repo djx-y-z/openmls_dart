@@ -568,6 +568,8 @@ fn staged_commit_info(group: &MlsGroup, staged: &StagedCommit) -> Result<StagedC
         .map(|leaf| leaf.credential().tls_serialize_detached())
         .transpose()
         .map_err(|e| format!("Failed to serialize committer credential: {}", e))?;
+    let committer_signature_key =
+        staged.update_path_leaf_node().map(|leaf| leaf.signature_key().as_slice().to_vec());
 
     // Every extension, OpenMLS's own types included: `ExternalSenders` in
     // particular decides who may propose without being a member, so hiding
@@ -590,6 +592,7 @@ fn staged_commit_info(group: &MlsGroup, staged: &StagedCommit) -> Result<StagedC
         remove_credentials,
         proposals,
         committer_credential,
+        committer_signature_key,
         group_context_extensions,
         external_senders,
     })
@@ -3319,12 +3322,16 @@ impl MlsEngine {
     /// **An external commit can remove a member, and nothing checks which.**
     /// A commit whose `sender.kind` is `newMemberCommit` comes from outside
     /// the group — it is how a client joins, or rejoins, from a GroupInfo —
-    /// and it may carry Remove proposals. RFC 9420 §12.4.3.2 leaves it to the
-    /// application to check that each member it removes is one the joiner may
-    /// replace, and OpenMLS does not check it either. Compare
-    /// `stagedCommitInfo.removeCredentials` with
-    /// `stagedCommitInfo.committerCredential`: a rejoining client removes its
-    /// own earlier leaf and no other.
+    /// and it may carry a Remove proposal. RFC 9420 §12.4.3.2 leaves it to the
+    /// application to check that the member it removes is one the joiner may
+    /// replace, and OpenMLS does not check it either. A client that joins again
+    /// removes its own earlier leaf and no other, so compare both with the member it
+    /// removes, the `affectedMember` of the Remove proposal:
+    /// `stagedCommitInfo.committerSignatureKey`, because anyone can put
+    /// another's name in a credential, and
+    /// `stagedCommitInfo.committerCredential`, because a member can come back
+    /// on its own key under another name. If either is new, only the
+    /// application can tell whether it is right.
     /// Without that check, whoever can obtain a GroupInfo that admits external
     /// joins can remove any member of the group.
     ///
@@ -4326,6 +4333,77 @@ mod received_aad_tests {
         assert_eq!(inspected.expect("alice inspects it").aad, aad);
         let processed = block_on(alice.engine.process_message(group, proposal));
         assert_eq!(processed.expect("alice processes it").aad, aad);
+    }
+}
+
+/// A commit from outside that takes a member's name and removes that member. No
+/// call here makes one, but another client can, so OpenMLS itself makes it.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod external_commit_tests {
+    use super::group_scope_tests::Party;
+    use super::*;
+    use futures::executor::block_on;
+
+    #[test]
+    fn a_joiner_that_takes_a_members_name_shows_by_its_signature_key() {
+        let alice = block_on(Party::new("alice"));
+        let bob = block_on(Party::new("bob"));
+        let carol = block_on(Party::new("carol"));
+        let group = block_on(alice.create_group(None)).expect("group is created");
+        // Carol leaves an empty leaf before Bob's. OpenMLS picks the joiner's
+        // leaf before it sees the Remove added below, so it has to be another
+        // one than Bob's.
+        block_on(alice.invite(&group, &carol));
+        block_on(alice.invite(&group, &bob));
+        block_on(alice.engine.remove_members(group.clone(), alice.signer.clone(), vec![1]))
+            .expect("carol is removed");
+        let group_info =
+            block_on(alice.engine.export_group_info(group.clone(), alice.signer.clone()))
+                .expect("group info");
+
+        let namesake = block_on(Party::new("bob"));
+        let commit = block_on(async {
+            let message =
+                MlsMessageIn::tls_deserialize_exact_bytes(&group_info).expect("it decodes");
+            let MlsMessageBodyIn::GroupInfo(info) = message.extract() else {
+                panic!("not a GroupInfo");
+            };
+            let provider = namesake
+                .engine
+                .load_for_external_join(&info, false)
+                .await
+                .expect("no such group is stored");
+            let signer = signer_from_bytes(namesake.signer.clone()).expect("the signer");
+            let credential = build_credential_with_key(b"bob", &namesake.public_key, None)
+                .expect("the credential");
+            let remove_bob = RemoveProposal::tls_deserialize_exact_bytes(&2u32.to_be_bytes())
+                .expect("the proposal");
+            let (_, bundle) = MlsGroup::external_commit_builder()
+                .build_group(&provider, info, credential)
+                .expect("the group is built")
+                .add_proposal(Proposal::Remove(Box::new(remove_bob)))
+                .load_psks(provider.storage())
+                .expect("there are none")
+                .build(provider.rand(), provider.crypto(), &signer, |_| true)
+                .expect("the commit is built")
+                .finalize(&provider)
+                .expect("and finalized");
+            bundle.into_commit().tls_serialize_detached().expect("it encodes")
+        });
+
+        let seen = block_on(alice.engine.inspect_message(group, commit))
+            .expect("the commit is valid")
+            .staged_commit_info
+            .expect("it is a commit");
+        let removed = seen
+            .proposals
+            .iter()
+            .find(|p| matches!(p.proposal_type, MlsProposalType::Remove))
+            .and_then(|p| p.affected_member.as_ref())
+            .expect("it removes a member");
+        assert_eq!(removed.signature_key, bob.public_key);
+        assert_eq!(seen.committer_credential.as_ref(), Some(&removed.credential));
+        assert_eq!(seen.committer_signature_key, Some(namesake.public_key));
     }
 }
 

@@ -5638,8 +5638,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StagedCommitInfo dco_decode_staged_commit_info(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return StagedCommitInfo(
       addCredentials: dco_decode_list_list_prim_u_8_strict(arr[0]),
       removeIndices: dco_decode_list_prim_u_32_strict(arr[1]),
@@ -5649,8 +5649,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       removeCredentials: dco_decode_list_list_prim_u_8_strict(arr[5]),
       proposals: dco_decode_list_staged_proposal_info(arr[6]),
       committerCredential: dco_decode_opt_list_prim_u_8_strict(arr[7]),
-      groupContextExtensions: dco_decode_list_mls_extension(arr[8]),
-      externalSenders: dco_decode_list_mls_external_sender_info(arr[9]),
+      committerSignatureKey: dco_decode_opt_list_prim_u_8_strict(arr[8]),
+      groupContextExtensions: dco_decode_list_mls_extension(arr[9]),
+      externalSenders: dco_decode_list_mls_external_sender_info(arr[10]),
     );
   }
 
@@ -6720,6 +6721,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_committerCredential = sse_decode_opt_list_prim_u_8_strict(
       deserializer,
     );
+    var var_committerSignatureKey = sse_decode_opt_list_prim_u_8_strict(
+      deserializer,
+    );
     var var_groupContextExtensions = sse_decode_list_mls_extension(
       deserializer,
     );
@@ -6735,6 +6739,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       removeCredentials: var_removeCredentials,
       proposals: var_proposals,
       committerCredential: var_committerCredential,
+      committerSignatureKey: var_committerSignatureKey,
       groupContextExtensions: var_groupContextExtensions,
       externalSenders: var_externalSenders,
     );
@@ -7896,6 +7901,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_list_prim_u_8_strict(self.removeCredentials, serializer);
     sse_encode_list_staged_proposal_info(self.proposals, serializer);
     sse_encode_opt_list_prim_u_8_strict(self.committerCredential, serializer);
+    sse_encode_opt_list_prim_u_8_strict(self.committerSignatureKey, serializer);
     sse_encode_list_mls_extension(self.groupContextExtensions, serializer);
     sse_encode_list_mls_external_sender_info(self.externalSenders, serializer);
   }
@@ -8663,12 +8669,16 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// **An external commit can remove a member, and nothing checks which.**
   /// A commit whose `sender.kind` is `newMemberCommit` comes from outside
   /// the group — it is how a client joins, or rejoins, from a GroupInfo —
-  /// and it may carry Remove proposals. RFC 9420 §12.4.3.2 leaves it to the
-  /// application to check that each member it removes is one the joiner may
-  /// replace, and OpenMLS does not check it either. Compare
-  /// `stagedCommitInfo.removeCredentials` with
-  /// `stagedCommitInfo.committerCredential`: a rejoining client removes its
-  /// own earlier leaf and no other.
+  /// and it may carry a Remove proposal. RFC 9420 §12.4.3.2 leaves it to the
+  /// application to check that the member it removes is one the joiner may
+  /// replace, and OpenMLS does not check it either. A client that joins again
+  /// removes its own earlier leaf and no other, so compare both with the member it
+  /// removes, the `affectedMember` of the Remove proposal:
+  /// `stagedCommitInfo.committerSignatureKey`, because anyone can put
+  /// another's name in a credential, and
+  /// `stagedCommitInfo.committerCredential`, because a member can come back
+  /// on its own key under another name. If either is new, only the
+  /// application can tell whether it is right.
   /// Without that check, whoever can obtain a GroupInfo that admits external
   /// joins can remove any member of the group.
   ///

@@ -596,12 +596,16 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// **An external commit can remove a member, and nothing checks which.**
   /// A commit whose `sender.kind` is `newMemberCommit` comes from outside
   /// the group — it is how a client joins, or rejoins, from a GroupInfo —
-  /// and it may carry Remove proposals. RFC 9420 §12.4.3.2 leaves it to the
-  /// application to check that each member it removes is one the joiner may
-  /// replace, and OpenMLS does not check it either. Compare
-  /// `stagedCommitInfo.removeCredentials` with
-  /// `stagedCommitInfo.committerCredential`: a rejoining client removes its
-  /// own earlier leaf and no other.
+  /// and it may carry a Remove proposal. RFC 9420 §12.4.3.2 leaves it to the
+  /// application to check that the member it removes is one the joiner may
+  /// replace, and OpenMLS does not check it either. A client that joins again
+  /// removes its own earlier leaf and no other, so compare both with the member it
+  /// removes, the `affectedMember` of the Remove proposal:
+  /// `stagedCommitInfo.committerSignatureKey`, because anyone can put
+  /// another's name in a credential, and
+  /// `stagedCommitInfo.committerCredential`, because a member can come back
+  /// on its own key under another name. If either is new, only the
+  /// application can tell whether it is right.
   /// Without that check, whoever can obtain a GroupInfo that admits external
   /// joins can remove any member of the group.
   ///

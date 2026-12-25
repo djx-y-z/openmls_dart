@@ -344,6 +344,11 @@ pub struct StagedCommitInfo {
     /// path, TLS-serialized. A path can replace the committer's credential,
     /// which an application binding credentials to identities must check.
     pub committer_credential: Option<Vec<u8>>,
+    /// The signature key in that leaf, which the credential has to be checked
+    /// with: anyone can put another's name in a credential, and only the
+    /// application can tell whose key it is. For a commit from outside the
+    /// group, nothing else shows the joiner's key before the commit is applied.
+    pub committer_signature_key: Option<Vec<u8>>,
     /// The extensions of the group context the commit leads to — whether or
     /// not it carries a GroupContextExtensions proposal — so an application
     /// can check what it binds there (the head of an access-control list,

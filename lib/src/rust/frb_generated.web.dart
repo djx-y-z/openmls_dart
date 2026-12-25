@@ -1268,6 +1268,7 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
       cst_encode_list_list_prim_u_8_strict(raw.removeCredentials),
       cst_encode_list_staged_proposal_info(raw.proposals),
       cst_encode_opt_list_prim_u_8_strict(raw.committerCredential),
+      cst_encode_opt_list_prim_u_8_strict(raw.committerSignatureKey),
       cst_encode_list_mls_extension(raw.groupContextExtensions),
       cst_encode_list_mls_external_sender_info(raw.externalSenders),
     ].jsify()!;

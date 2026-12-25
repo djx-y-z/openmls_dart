@@ -58,6 +58,8 @@
   `updateGroupContextExtensions` and `proposeGroupContextExtensions` replace that
   list as a whole, so to change one extension an application has to know the
   others.
+- **`committerSignatureKey` in `StagedCommitInfo`** — the signature key in the
+  committer's new leaf; see *Security*.
 - **`keyPackageRef`** — the reference `deleteKeyPackage` takes, made from the
   bytes of a key package, one of an earlier release included. Applications had to
   compute it themselves.
@@ -199,6 +201,12 @@
   advisory of this repository. With an earlier release, look for a
   `preSharedKey` in `groupPendingProposals` before every commit, and call
   `clearPendingProposals` first if there is one.
+- **A commit from outside the group that removes a member: compare signature
+  keys too** — `SECURITY.md` and the API reference of `inspectMessage` advised to
+  compare only the credentials of the joiner and of the member it removes. Anyone
+  can put another's name in a credential, so somebody else could pass that check.
+  An application that relies on it should also compare the new
+  `committerSignatureKey` with the key of that member.
 - **P-256 and P-384 no longer run on the arithmetic
   [RUSTSEC-2026-0387](https://rustsec.org/advisories/RUSTSEC-2026-0387) names**
   — the native libraries and the web module carry `crypto-bigint` 0.7.12, past
