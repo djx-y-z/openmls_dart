@@ -24,6 +24,7 @@ use openmls::prelude::tls_codec::{
 use openmls::ciphersuite::hash_ref::{make_key_package_ref, KeyPackageRef, ProposalRef};
 use openmls::messages::group_info::VerifiableGroupInfo;
 use openmls::schedule::{ExternalPsk, PreSharedKeyId, Psk};
+use openmls_basic_credential::SignatureKeyPair;
 use openmls_traits::OpenMlsProvider;
 use openmls_traits::storage::StorageProvider;
 use zeroize::Zeroizing;
@@ -32,7 +33,7 @@ use super::config::MlsGroupConfig;
 use super::keys::signer_from_bytes;
 use super::types::{
     ciphersuite_to_native, native_to_ciphersuite, capabilities_to_native, extension_to_mls,
-    extensions_from_mls, external_senders_to_mls, was_renumbered, LeafUses,
+    extensions_from_mls, external_senders_to_mls, suite_of_former_code_point, was_renumbered, LeafUses,
     FlexibleCommitOptions, KeyPackageOptions, MlsCapabilities, MlsCiphersuite, MlsExtension,
     MlsGroupContextInfo, MlsLeafNodeInfo, MlsMemberInfo, MlsPendingProposalInfo, MlsProposalType,
     MlsSenderInfo, MlsSenderKind, MlsWireFormatPolicy, ProcessedMessageType, StagedCommitInfo,
@@ -70,7 +71,8 @@ fn build_credential_with_key(
 /// On the Web each stored value is authenticated and its place is not, so
 /// whoever can write to the database can put one group's entries in another's
 /// place, and the application would go on to send that group what it meant for
-/// this one.
+/// this one. The ID is in one of the entries, the group context: moving all but
+/// that one goes unnoticed (SECURITY.md, "Anti-rollback storage").
 fn load_group<P: OpenMlsProvider>(group_id: &[u8], provider: &P) -> Result<MlsGroup, String> {
     let gid = GroupId::from_slice(group_id);
     let group = MlsGroup::load(provider.storage(), &gid)
@@ -189,6 +191,24 @@ fn leave_out_psk_proposals(group: &mut MlsGroup) -> Result<(), String> {
             .map_err(|e| format!("Failed to leave a pre-shared key proposal out: {}", e))?;
     }
     Ok(())
+}
+
+/// Refuses a signer of another signature algorithm than the one of `suite`.
+///
+/// OpenMLS checks that where a key package is made and where a member changes
+/// its signer, but not where a group is created or joined from outside. There
+/// the call would succeed, and nobody else would accept what this member signs:
+/// those it invites could not join, and the members refuse its external commit.
+fn check_signer_suits(signer: &SignatureKeyPair, suite: Ciphersuite) -> Result<(), String> {
+    if signer.signature_scheme() == suite.signature_algorithm() {
+        return Ok(());
+    }
+    Err(format!(
+        "The signer is a key pair for {:?}, but the group's ciphersuite signs with {:?}: make a \
+         signature key pair for that ciphersuite",
+        signer.signature_scheme(),
+        suite.signature_algorithm(),
+    ))
 }
 
 /// Why a group cannot be created or joined under an ID this engine already
@@ -1177,12 +1197,11 @@ impl MlsEngine {
     /// Builds a key package, overriding the defaults `createKeyPackage` leaves
     /// alone.
     ///
-    /// Every field of `KeyPackageOptions` is optional and an unset one keeps
-    /// OpenMLS's default. `capabilities` is the one other clients act on: a
-    /// group can use only the extensions, proposals and credential types that
-    /// every member's leaf lists. By default the leaf lists what this key
-    /// package uses itself, so name there whatever else the client is to be
-    /// ready for.
+    /// Every field of `KeyPackageOptions` but `lastResort` is optional.
+    /// `capabilities` is the one other clients act on: a group can use only the
+    /// extensions, proposals and credential types that every member's leaf
+    /// lists. By default the leaf lists what this key package uses itself, so
+    /// name there whatever else the client is to be ready for.
     pub async fn create_key_package_with_options(
         &self,
         ciphersuite: MlsCiphersuite,
@@ -1245,8 +1264,11 @@ impl MlsEngine {
     /// Creates a group with this client as its only member, under `groupId`
     /// when one is given and a random ID otherwise.
     ///
-    /// Fails when this engine already stores a group under `groupId`. To
-    /// reuse the ID, delete that group with `deleteGroup` first.
+    /// The signer has to be a key pair for the ciphersuite in `config`: one of
+    /// another signature algorithm is refused.
+    ///
+    /// Fails when this engine already stores a group under `groupId`. To reuse
+    /// the ID, delete that group with `deleteGroup` first.
     pub async fn create_group(
         &self,
         config: MlsGroupConfig,
@@ -1257,6 +1279,7 @@ impl MlsEngine {
         credential_bytes: Option<Vec<u8>>,
     ) -> Result<CreateGroupResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
+        check_signer_suits(&signer, ciphersuite_to_native(&config.ciphersuite))?;
         let credential_with_key = build_credential_with_key(
             &credential_identity, &signer_public_key, credential_bytes.as_deref(),
         )?;
@@ -1317,6 +1340,7 @@ impl MlsEngine {
         credential_bytes: Option<Vec<u8>>,
     ) -> Result<CreateGroupResult, String> {
         let signer = signer_from_bytes(signer_bytes)?;
+        check_signer_suits(&signer, ciphersuite_to_native(&config.ciphersuite))?;
         let credential_with_key = build_credential_with_key(
             &credential_identity, &signer_public_key, credential_bytes.as_deref(),
         )?;
@@ -1490,6 +1514,12 @@ impl MlsEngine {
         Ok(JoinGroupResult { group_id: gid })
     }
 
+    /// Reads which group a Welcome is for, without joining it and without using
+    /// up the key package.
+    ///
+    /// Nothing in the result is authenticated yet. Fails when the Welcome is
+    /// for none of this engine's key packages, or needs a pre-shared key it
+    /// does not store.
     pub async fn inspect_welcome(
         &self,
         config: MlsGroupConfig,
@@ -1724,6 +1754,7 @@ impl MlsEngine {
             MlsMessageBodyIn::GroupInfo(gi) => gi,
             _ => return Err("Not a GroupInfo message".to_string()),
         };
+        check_signer_suits(&signer, verifiable_group_info.ciphersuite())?;
         let capabilities = external_joiner_capabilities(
             leaf_node_capabilities.as_ref(),
             &verifiable_group_info,
@@ -1745,7 +1776,13 @@ impl MlsEngine {
         let (mls_group, commit_out, group_info_opt) = MlsGroup::join_by_external_commit(
             &provider, &signer, ratchet_tree, verifiable_group_info, &join_config, capabilities, None, &[], credential_with_key,
         )
-        .map_err(|e| format!("Failed to join group via external commit: {}", e))?;
+        .map_err(|e| match e {
+            // Its own text is no more than "Error creating external commit."
+            ExternalCommitError::CommitError(reason) => {
+                format!("Failed to join group via external commit: {}", reason)
+            }
+            other => format!("Failed to join group via external commit: {}", other),
+        })?;
 
         let gid = mls_group.group_id().as_slice().to_vec();
         let commit_bytes = commit_out
@@ -1809,6 +1846,7 @@ impl MlsEngine {
             MlsMessageBodyIn::GroupInfo(gi) => gi,
             _ => return Err("Not a GroupInfo message".to_string()),
         };
+        check_signer_suits(&signer, verifiable_group_info.ciphersuite())?;
         let capabilities = external_joiner_capabilities(
             leaf_node_capabilities.as_ref(),
             &verifiable_group_info,
@@ -2394,6 +2432,11 @@ impl MlsEngine {
         Ok(AddMembersResult { commit: commit_bytes, welcome: welcome_bytes, group_info: gi_bytes })
     }
 
+    /// Proposes to remove this member. It stays one until another member
+    /// commits the proposal: no member can commit its own removal.
+    ///
+    /// The group stays stored after that, as one that is no longer active.
+    /// Delete it with `deleteGroup`.
     pub async fn leave_group(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2448,6 +2491,8 @@ impl MlsEngine {
     // PROPOSALS (mutating)
     // ═══════════════════════════════════════════════════════════
 
+    /// Proposes to add the client whose key package `keyPackageBytes` is. It
+    /// joins with the Welcome of the commit that takes the proposal up.
     pub async fn propose_add(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2476,6 +2521,8 @@ impl MlsEngine {
         })
     }
 
+    /// Proposes to remove the member at `memberIndex` (`MlsMemberInfo.index`),
+    /// which stays one until a member commits the proposal.
     pub async fn propose_remove(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2595,6 +2642,15 @@ impl MlsEngine {
         let credential_with_key = build_credential_with_key(
             &new_credential_identity, &new_signer_public_key, new_credential_bytes.as_deref(),
         )?;
+        // OpenMLS refuses this in a commit of the member's own, not in a proposal.
+        let taken = group.members().any(|member| {
+            member.index != group.own_leaf_index() && member.signature_key == new_signer_public_key
+        });
+        if taken {
+            return Err("Another member has this signature key. A group with one key in two leaves \
+                        can be joined by nobody: make a new key pair"
+                .to_string());
+        }
         let new_credential_type = credential_with_key.credential.credential_type();
         let new_signer_bundle = NewSignerBundle { signer: &new_signer, credential_with_key };
 
@@ -2666,6 +2722,8 @@ impl MlsEngine {
         })
     }
 
+    /// Proposes to replace the extensions of the group context. The list is the
+    /// whole of them: one it leaves out is gone once the proposal is committed.
     pub async fn propose_group_context_extensions(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2751,6 +2809,8 @@ impl MlsEngine {
         })
     }
 
+    /// `proposeRemove` for the member with this credential, TLS-serialized
+    /// (`MlsCredential.serialize`).
     pub async fn propose_remove_member_by_credential(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2839,10 +2899,13 @@ impl MlsEngine {
     /// Drops every pending proposal, this member's own ones included.
     ///
     /// ⚠ **The other members keep theirs.** If one of them then commits a
-    /// proposal that was dropped here, this client cannot process that commit,
-    /// and reading the proposal's message again does not work either: it has to
-    /// join the group anew. So drop a proposal only if no other member will
-    /// commit it. To judge one before it is stored, use `inspectMessage`.
+    /// proposal that was dropped here, this client cannot process that commit
+    /// until it has processed the proposal's message once more. An encrypted
+    /// message cannot be read twice, so after that one it has to join the group
+    /// anew; not encrypted are the proposals of external senders and those in a
+    /// group with `MlsWireFormatPolicy.plaintext`. So drop a proposal only if no
+    /// other member will commit it. To judge one before it is stored, use
+    /// `inspectMessage`; to commit without the pending ones, `flexibleCommit`.
     pub async fn clear_pending_proposals(
         &self,
         group_id_bytes: Vec<u8>,
@@ -2912,6 +2975,17 @@ impl MlsEngine {
         Ok(CommitResult { commit: commit_bytes, welcome: welcome_bytes, group_info: gi_bytes })
     }
 
+    /// Makes one commit of what `options` name: members to add and to remove,
+    /// the extensions of the group context, new keys for this member, and the
+    /// pending proposals, except a ReInit.
+    ///
+    /// This is the one call that can leave the commit pending. With
+    /// `keepPending` the group stays in its epoch until `mergePendingCommit` or
+    /// `clearPendingCommit`. Without, the commit is applied to this engine's
+    /// group at once. If the delivery service then takes another member's
+    /// commit for the same epoch, this client is left in an epoch of its own.
+    ///
+    /// Fails while a commit of this member is pending.
     pub async fn flexible_commit(
         &self,
         group_id_bytes: Vec<u8>,
@@ -3023,6 +3097,11 @@ impl MlsEngine {
     // MESSAGES (mutating)
     // ═══════════════════════════════════════════════════════════
 
+    /// Encrypts an application message for the group. `aad` goes out with it,
+    /// authenticated but not encrypted.
+    ///
+    /// Fails while a proposal is pending: commit it first, or drop it with
+    /// `clearPendingProposals`.
     pub async fn create_message(
         &self,
         group_id_bytes: Vec<u8>,
@@ -3047,6 +3126,16 @@ impl MlsEngine {
         Ok(CreateMessageResult { ciphertext })
     }
 
+    /// Reads a message of another member or an external sender, and applies it:
+    /// an application message is decrypted and its key deleted, a proposal is
+    /// stored as pending, and a commit moves the group to its next epoch at
+    /// once.
+    ///
+    /// To judge a proposal or a commit first, pass the same bytes to
+    /// `inspectMessage`, which changes nothing. A commit that is applied here
+    /// replaces one this member has pending. An encrypted message of this
+    /// member's own cannot be read; its own pending commit is applied with
+    /// `mergePendingCommit`.
     pub async fn process_message(
         &self,
         group_id_bytes: Vec<u8>,
@@ -3127,6 +3216,8 @@ impl MlsEngine {
         })
     }
 
+    /// `processMessage`, with a report of what the proposal or the commit
+    /// holds, the one `inspectMessage` gives without applying it.
     pub async fn process_message_with_inspect(
         &self,
         group_id_bytes: Vec<u8>,
@@ -3298,7 +3389,12 @@ impl MlsEngine {
     /// not learn of it, and to them this client is still one.
     ///
     /// The group does not have to load for this, so the ID of one that no longer
-    /// does becomes free again. Fails when nothing is stored under the ID.
+    /// does becomes free again. On the web every call decrypts the whole database
+    /// first, so there an entry that does not decrypt fails this one too. Fails
+    /// when nothing is stored under the ID.
+    ///
+    /// Private keys of update proposals that package 4.2.0 and earlier left behind
+    /// stay: `SECURITY.md`, known limitation 22.
     pub async fn delete_group(
         &self,
         group_id_bytes: Vec<u8>,
@@ -3773,19 +3869,27 @@ pub struct LifetimeVerdict {
 }
 
 /// The reference of a key package (RFC 9420 §5.2), as `deleteKeyPackage` takes
-/// it: a length byte and the hash.
+/// it: the hash behind its length.
 ///
 /// The key package is not validated, so one that has expired gets its reference
-/// too.
+/// too, and so does one that package 4.2.0 or earlier made on an ML-KEM
+/// ciphersuite that has a new code point since.
 #[flutter_rust_bridge::frb(sync)]
 pub fn key_package_ref(key_package_bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    // The ciphersuite follows the two bytes of the protocol version. OpenMLS
+    // knows a suite only by the code point it has now.
+    let mut readable = key_package_bytes.clone();
+    if let Some(former) = readable.get_mut(2..4) {
+        if let Some(suite) = suite_of_former_code_point([former[0], former[1]]) {
+            former.copy_from_slice(&u16::from(suite).to_be_bytes());
+        }
+    }
     // Only read to be sure that this is a key package, and all of it.
-    KeyPackageIn::tls_deserialize_exact_bytes(&key_package_bytes)
+    KeyPackageIn::tls_deserialize_exact_bytes(&readable)
         .map_err(|e| format!("Failed to deserialize key package: {}", e))?;
-    // The hash is the one of its own ciphersuite. OpenMLS keeps that to itself
-    // until the key package is validated; on the wire it follows the two bytes
-    // of the protocol version.
-    let suite = Ciphersuite::tls_deserialize_bytes(&key_package_bytes[2..])
+    // The hash is the one of its own ciphersuite, over the bytes as they came.
+    // OpenMLS keeps the suite to itself until the key package is validated.
+    let suite = Ciphersuite::tls_deserialize_bytes(&readable[2..])
         .map_err(|e| format!("Failed to read the key package's ciphersuite: {}", e))?
         .0;
     make_key_package_ref(&key_package_bytes, suite, &crate::hybrid_crypto::HybridCrypto::new())
@@ -4258,6 +4362,9 @@ mod group_scope_tests {
         a_group_that_does_not_load_can_be_deleted => a_broken_group_can_be_deleted;
         a_group_in_the_place_of_another_is_refused => entries_under_another_group_id;
         a_key_package_is_deleted_by_its_reference => key_package_references;
+        a_key_package_with_a_former_code_point_has_its_reference => key_packages_with_a_former_code_point;
+        a_signer_for_another_algorithm_is_refused => signer_for_another_algorithm;
+        an_update_proposal_cannot_take_another_members_key => update_to_another_members_signature_key;
     }
 
     /// The Web build finds a group's rows by their keys alone; the host
@@ -5110,6 +5217,169 @@ mod group_scope_tests {
         assert!(key_package_ref(vec![]).is_err(), "empty");
     }
 
+    /// One that 4.2.0 or earlier made on a suite with another code point since is
+    /// stored under the hash of the bytes it had, and names its suite by the
+    /// former number.
+    async fn key_packages_with_a_former_code_point() {
+        type Suite = fn() -> MlsCiphersuite;
+        let suites: [(Suite, u16, u16); 8] = [
+            (|| MlsCiphersuite::Mls128Mlkem768x25519Aes128gcmSha256Ed25519, 0x0010, 0x004F),
+            (|| MlsCiphersuite::Mls128Mlkem768x25519Aes256gcmSha384Ed25519, 0x0011, 0x004E),
+            (|| MlsCiphersuite::Mls128Mlkem768Aes256gcmSha384Ed25519, 0x0015, 0xF042),
+            (|| MlsCiphersuite::Mls128Mlkem768Aes256gcmSha384P256, 0x0016, 0x0050),
+            (|| MlsCiphersuite::Mls192Mlkem1024Aes256gcmSha384P384, 0x0017, 0x0042),
+            (|| MlsCiphersuite::Mls128Mlkem768x25519Chacha20poly1305Sha384Mldsa44, 0x0020, 0x0052),
+            (|| MlsCiphersuite::Mls192Mlkem768Aes256gcmSha384Mldsa65, 0x0021, 0x0051),
+            (|| MlsCiphersuite::Mls256Mlkem1024Aes256gcmSha384Mldsa87, 0x0022, 0x0907),
+        ];
+        let alice = Party::new("alice").await;
+        for (suite, now, before) in suites {
+            let keys = MlsSignatureKeyPair::generate(suite()).expect("keys");
+            let signer =
+                serialize_signer(suite(), keys.private_key(), keys.public_key()).expect("signer");
+            let bytes = alice
+                .engine
+                .create_key_package(suite(), signer, b"alice".to_vec(), keys.public_key(), None)
+                .await
+                .expect("key package")
+                .key_package_bytes;
+            // The version, then the suite.
+            assert_eq!(bytes[..4], [&[0, 1], &now.to_be_bytes()[..]].concat());
+            let mut former = bytes.clone();
+            former[2..4].copy_from_slice(&before.to_be_bytes());
+
+            let reference = key_package_ref(former.clone()).expect("reference");
+            let hashed = make_key_package_ref(
+                &former,
+                ciphersuite_to_native(&suite()),
+                &crate::hybrid_crypto::HybridCrypto::new(),
+            )
+            .expect("hashed");
+            assert_eq!(reference, hashed.tls_serialize_detached().expect("encodes"), "{before:#06x}");
+            assert_ne!(reference, key_package_ref(bytes).expect("reference"));
+
+            former[2..4].copy_from_slice(&[0x00, 0x43]);
+            assert!(key_package_ref(former).is_err(), "no suite ever had that one");
+        }
+    }
+
+    /// A signer for another signature algorithm than the group's was taken: a
+    /// group was made that nobody could join, or a commit nobody accepted.
+    async fn signer_for_another_algorithm() {
+        let alice = Party::new("alice").await;
+        let p256 = || MlsCiphersuite::Mls128DhkemP256Aes128gcmSha256P256;
+        let config = || MlsGroupConfig::default_config(p256());
+        let host = Party::new("host").await;
+        let keys = MlsSignatureKeyPair::generate(p256()).expect("keys");
+        let signer =
+            serialize_signer(p256(), keys.private_key(), keys.public_key()).expect("signer");
+        let group = host
+            .engine
+            .create_group(
+                config(),
+                signer.clone(),
+                b"host".to_vec(),
+                keys.public_key(),
+                None,
+                None,
+            )
+            .await
+            .expect("the right algorithm")
+            .group_id;
+        let info = host.engine.export_group_info(group, signer).await.expect("GroupInfo");
+
+        let (own, key) = (|| alice.signer.clone(), || alice.public_key.clone());
+        let name = || b"alice".to_vec();
+        let refused = [
+            alice
+                .engine
+                .create_group(config(), own(), name(), key(), None, None)
+                .await
+                .map(drop),
+            alice
+                .engine
+                .create_group_with_builder(
+                    config(),
+                    own(),
+                    name(),
+                    key(),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map(drop),
+            alice
+                .engine
+                .join_group_external_commit(
+                    config(),
+                    info.clone(),
+                    None,
+                    own(),
+                    name(),
+                    key(),
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map(drop),
+            alice
+                .engine
+                .join_group_external_commit_v2(
+                    config(),
+                    info,
+                    None,
+                    own(),
+                    name(),
+                    key(),
+                    None,
+                    false,
+                    None,
+                    None,
+                    None,
+                )
+                .await
+                .map(drop),
+        ];
+        for result in refused {
+            let error = result.expect_err("an Ed25519 signer in a P-256 group");
+            assert!(error.contains("ED25519") && error.contains("ECDSA_SECP256R1"), "{error}");
+        }
+        assert_eq!(alice.engine.group_ids().await, Ok(vec![]), "nothing was stored");
+    }
+
+    /// Two leaves with one signature key make a group nobody can join. OpenMLS
+    /// refuses that in a commit of the member's own, and not in a proposal.
+    async fn update_to_another_members_signature_key() {
+        let alice = Party::new("alice").await;
+        let bob = Party::new("bob").await;
+        let next = Party::new("bob's next keys").await;
+        let group = alice.create_group(None).await.expect("group");
+        let welcome = alice.invite(&group, &bob).await;
+        bob.join(&welcome).await.expect("bob joins");
+        let propose = |signer: &Party| {
+            bob.engine.propose_self_update_with_new_signer(
+                group.clone(),
+                bob.signer.clone(),
+                signer.signer.clone(),
+                b"bob".to_vec(),
+                signer.public_key.clone(),
+                None,
+                None,
+                None,
+            )
+        };
+        let error = propose(&alice).await.map(drop).expect_err("alice's own key");
+        assert!(error.contains("Another member has this signature key"), "{error}");
+        assert_eq!(bob.engine.group_has_pending_proposals(group.clone()).await, Ok(false));
+        propose(&next).await.expect("a key nobody has");
+        propose(&bob).await.expect("or the one bob has, for a new credential");
+    }
+
     /// Every call that creates or joins a group or changes the signer stored a
     /// copy of it up to 2.6.1. Nothing read one, so nothing is stored now, and a
     /// signer changed on the way signs all the same.
@@ -5618,7 +5888,8 @@ mod leaf_capabilities_tests {
                     join_externally(v2, &alice, group, &carol, credential.clone(), capabilities)
                 };
                 // Refused before anything is stored, so each try is a first one.
-                join(None).expect_err("a leaf that lists only what it uses");
+                let error = join(None).expect_err("a leaf that lists only what it uses");
+                assert!(!error.contains("Error creating external commit"), "no reason: {error}");
                 join(Some(nothing_given())).expect_err("empty lists stand for the same");
                 let elsewhere = MlsCapabilities { ciphersuites: vec![0x0003], ..listed() };
                 join(Some(elsewhere)).expect_err("a list without the group's own suite");

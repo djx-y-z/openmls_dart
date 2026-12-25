@@ -81,10 +81,11 @@ impl StorageUpdates {
 impl Drop for StorageUpdates {
     /// Wipes our copy of the values once they have been written.
     ///
-    /// The copies the database layer makes are not ours to wipe: on native
-    /// they live in SQLite's statement memory and page cache, which
-    /// `cipher_memory_security` (set in `open`) zeroes on free; on WASM they
-    /// pass through `crypto.subtle` buffers owned by the browser.
+    /// The copies the database layer makes are not ours to wipe. On native they
+    /// live in SQLite's memory, which `cipher_memory_security` (set in `open`)
+    /// zeroes on free, except pieces of up to 1200 bytes that SQLite takes from
+    /// its lookaside memory: those stay until it uses the place again. On WASM
+    /// they pass through `crypto.subtle` buffers owned by the browser.
     fn drop(&mut self) {
         self.zeroize_values();
     }
@@ -570,9 +571,9 @@ fn connect(path: &str) -> rusqlite::Result<rusqlite::Connection> {
 ///
 /// The result is a plaintext copy of the key, hence `Zeroizing`, and it is the
 /// whole statement because rusqlite's `pragma_update` would write one into a
-/// `String` of its own, which nothing wipes. SQLite makes its own copies too;
-/// `cipher_memory_security` (set before the key in `open`) is what wipes those
-/// when SQLite frees them.
+/// `String` of its own, which nothing wipes. SQLite makes its own copies too,
+/// and `cipher_memory_security` (set before the key in `open`) wipes them when
+/// they are freed, those in lookaside memory aside.
 #[cfg(not(target_arch = "wasm32"))]
 fn key_statement(key: &[u8]) -> Zeroizing<String> {
     const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";

@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `capabilities_to_native`, `ciphersuite_to_native`, `extension_from_mls`, `extension_to_mls`, `extensions_from_mls`, `external_senders_to_mls`, `is_default_extension_type`, `native_to_ciphersuite`, `was_renumbered`, `wire_format_to_native`
+// These functions are ignored because they are not marked as `pub`: `capabilities_to_native`, `ciphersuite_to_native`, `extension_from_mls`, `extension_to_mls`, `extensions_from_mls`, `external_senders_to_mls`, `is_default_extension_type`, `native_to_ciphersuite`, `suite_of_former_code_point`, `was_renumbered`, `wire_format_to_native`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `LeafUses`
 
 /// Decodes the data of an `ExternalSenders` extension (type 0x0005) — as
@@ -36,7 +36,9 @@ class FlexibleCommitOptions {
   /// Force a self-update even if no other proposals.
   final bool forceSelfUpdate;
 
-  /// Whether to consume pending proposals from the store (default: true).
+  /// Whether the commit takes up the pending proposals, whoever sent them,
+  /// except a ReInit. Those it leaves out are gone once it is applied, at every
+  /// member: a proposal is for one epoch.
   final bool consumePendingProposals;
 
   /// Group context extensions to propose.

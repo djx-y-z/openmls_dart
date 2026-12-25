@@ -449,7 +449,9 @@ pub struct FlexibleCommitOptions {
     pub remove_indices: Vec<u32>,
     /// Force a self-update even if no other proposals.
     pub force_self_update: bool,
-    /// Whether to consume pending proposals from the store (default: true).
+    /// Whether the commit takes up the pending proposals, whoever sent them,
+    /// except a ReInit. Those it leaves out are gone once it is applied, at every
+    /// member: a proposal is for one epoch.
     pub consume_pending_proposals: bool,
     /// Group context extensions to propose.
     pub group_context_extensions: Option<Vec<MlsExtension>>,
@@ -609,19 +611,29 @@ pub(crate) fn native_to_ciphersuite(cs: Ciphersuite) -> Result<MlsCiphersuite, S
     }
 }
 
+/// The ciphersuites openmls 0.10 gave another code point, each with the one it
+/// had before.
+const FORMER_CODE_POINTS: [(u16, Ciphersuite); 8] = [
+    (0x004F, Ciphersuite::MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519),
+    (0x004E, Ciphersuite::MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519),
+    (0x0052, Ciphersuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44),
+    (0xF042, Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_Ed25519),
+    (0x0050, Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_P256),
+    (0x0051, Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65),
+    (0x0042, Ciphersuite::MLS_192_MLKEM1024_AES256GCM_SHA384_P384),
+    (0x0907, Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87),
+];
+
 /// Whether openmls 0.10 gave `cs` another code point than it had before.
 pub(crate) fn was_renumbered(cs: Ciphersuite) -> bool {
-    matches!(
-        cs,
-        Ciphersuite::MLS_128_MLKEM768X25519_AES128GCM_SHA256_Ed25519
-            | Ciphersuite::MLS_128_MLKEM768X25519_AES256GCM_SHA384_Ed25519
-            | Ciphersuite::MLS_128_MLKEM768X25519_CHACHA20POLY1305_SHA384_MLDSA44
-            | Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_Ed25519
-            | Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_P256
-            | Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65
-            | Ciphersuite::MLS_192_MLKEM1024_AES256GCM_SHA384_P384
-            | Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87
-    )
+    FORMER_CODE_POINTS.iter().any(|(_, suite)| *suite == cs)
+}
+
+/// The ciphersuite that had this code point, as it is on the wire, before
+/// openmls 0.10 gave it another one.
+pub(crate) fn suite_of_former_code_point(on_the_wire: [u8; 2]) -> Option<Ciphersuite> {
+    let former = u16::from_be_bytes(on_the_wire);
+    FORMER_CODE_POINTS.iter().find(|(code_point, _)| *code_point == former).map(|(_, suite)| *suite)
 }
 
 pub(crate) fn wire_format_to_native(wf: &MlsWireFormatPolicy) -> WireFormatPolicy {

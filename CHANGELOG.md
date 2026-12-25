@@ -50,7 +50,8 @@
   credentials, an extension of the application's own in its context, or a
   RequiredCapabilities extension that asks for more than the leaf uses.
 - **`keyPackageRef`** — the reference `deleteKeyPackage` takes, made from the
-  bytes of a key package. Applications had to compute it themselves.
+  bytes of a key package, one of an earlier release included. Applications had to
+  compute it themselves.
 
 #### Changed (Breaking)
 
@@ -61,14 +62,16 @@
   work in one group. Eight of them have new code points as well (the README
   lists the old and the new ones), and a group keeps its suite: to change it,
   MLS replaces the group. A group an earlier release made on one of the eight
-  can still be read, but it takes no further commit, not even one an earlier
-  release made; every call that makes something for the other members fails and
-  says why, and key packages of earlier releases are refused. A group on the
+  can still be read, but it takes no further commit of another member, not even
+  one an earlier release made; every call that makes something for the other
+  members fails and says why, and key packages of earlier releases are refused. A
+  group on the
   ninth suite, 0x0906, goes on once all its members have upgraded and nothing an
   earlier release made for it, a commit or a Welcome for example, is still under
   way; no call fails when a client is too early. **Action required:** if your
   users update on their own, first replace such groups by groups on X-Wing or a
-  classical suite, in an update of your app that still uses 4.2.0. Otherwise
+  classical suite, in an update of your app that still uses 4.2.0; a suite with
+  another signature algorithm takes new signature keys. Otherwise
   stop making commits in them, let every client process what has been sent, and
   update all of them before one commits again. On the eight suites, then read
   the list of members, delete the group with `deleteGroup`, publish new key
@@ -77,8 +80,8 @@
   `MlsCapabilities.ciphersuites`. The message history your application keeps is
   not affected, since this package stores no messages. X-Wing (0x004D) and the
   classical suites carry over, and members on both releases work in one group,
-  except that 4.2.0 refuses a commit that adds a client with GREASE extension
-  types; see *Fixed*. For X-Wing this package turns on OpenMLS's
+  except that some commits leave a member on 4.2.0 behind: the README lists
+  them. For X-Wing this package turns on OpenMLS's
   `legacy-pq-key-derivation`, which derives keys as the X-Wing draft says;
   OpenMLS 0.10 by default does not, so a member built on OpenMLS itself has to
   turn it on too.
@@ -113,9 +116,9 @@
   a list is now refused, with an error that names the code point; 0x0007 stays
   valid, since this release runs it. A leaf made earlier with such a list goes
   on working and keeps the list until `proposeSelfUpdate` replaces it with
-  `leafNodeCapabilities`. **Action required:** drop whatever
-  `supportedCiphersuites()` does not return from the lists you pass, one read
-  back from an earlier leaf with `groupOwnLeafNode` included.
+  `leafNodeCapabilities`. **Action required:** keep only the values of the
+  README's two suite tables in the lists you pass, one read back from an earlier
+  leaf with `groupOwnLeafNode` included.
 - **`createGroupWithBuilder` refuses `groupContextExtensions` that the creator's
   leaf does not support** — the group used to be created, and every commit of
   its creator then failed ("Extensions are not acceptable."). **Action
@@ -240,11 +243,17 @@
 - **A proposal that comes in twice is kept once** — `groupPendingProposals`
   listed it twice.
 - **`deleteGroup` deletes a group that no longer loads** — it loaded the group
-  first, so one whose entries OpenMLS could not read stayed, and its ID could not
-  be used again.
-- **A commit cannot give its sender another member's signature key** —
-  `selfUpdateWithNewSigner` refuses to make one, and `processMessage` to apply
-  one. Both used to go through, and nobody could join the group from then on.
+  first, so one whose entries OpenMLS could not read stayed.
+- **A member cannot take another member's signature key** —
+  `selfUpdateWithNewSigner` and `proposeSelfUpdateWithNewSigner` refuse it, and
+  `processMessage` refuses a commit that does it. All of them used to go through,
+  and nobody could join the group from then on. OpenMLS does not check it in an
+  update proposal that another member sends.
+- **A signer for another signature algorithm is refused** — `createGroup`,
+  `createGroupWithBuilder` and the two external joins took one. Nobody could join
+  the group then, and no member accepted the external commit.
+- **`joinGroupExternalCommit` says why the commit could not be made** — the error
+  gave no reason.
 - **The error for a database key of the wrong length says how long it was** — it
   always said 0.
 - **Members that use GREASE extension types are accepted** — a peer on another

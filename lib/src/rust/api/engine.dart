@@ -8,7 +8,7 @@ import 'config.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'types.dart';
 
-// These functions are ignored because they are not marked as `pub`: `acquire_locks`, `apply_past_epoch_deletion`, `apply_past_epoch_policy`, `build_credential_with_key`, `commit_deletion`, `commit`, `db`, `extension_types`, `external_joiner_capabilities`, `external_psk_id`, `forget_group`, `hex`, `is_reinit`, `key_package_capabilities`, `leaf_node_info`, `leave_out_psk_proposals`, `load_for_external_join`, `load_for_group`, `load_for_welcome`, `load_global`, `load_group_to_commit`, `load_group_to_send`, `load_group`, `max_epochs_to_native`, `member_info`, `message_origin`, `native_to_past_epoch_policy`, `new_group_error`, `own_private_message_error`, `process_inspected`, `proposal_info`, `proposal_type_of`, `sender_info`, `serialize_proposal_ref`, `staged_commit_info`, `unix_seconds_to_system_time`, `update_leaf_parameters`, `welcome_error`, `with_cap`
+// These functions are ignored because they are not marked as `pub`: `acquire_locks`, `apply_past_epoch_deletion`, `apply_past_epoch_policy`, `build_credential_with_key`, `check_signer_suits`, `commit_deletion`, `commit`, `db`, `extension_types`, `external_joiner_capabilities`, `external_psk_id`, `forget_group`, `hex`, `is_reinit`, `key_package_capabilities`, `leaf_node_info`, `leave_out_psk_proposals`, `load_for_external_join`, `load_for_group`, `load_for_welcome`, `load_global`, `load_group_to_commit`, `load_group_to_send`, `load_group`, `max_epochs_to_native`, `member_info`, `message_origin`, `native_to_past_epoch_policy`, `new_group_error`, `own_private_message_error`, `process_inspected`, `proposal_info`, `proposal_type_of`, `sender_info`, `serialize_proposal_ref`, `staged_commit_info`, `unix_seconds_to_system_time`, `update_leaf_parameters`, `welcome_error`, `with_cap`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OpLocks`, `OpSession`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `crypto`, `rand`, `storage`
 
@@ -40,10 +40,11 @@ String mlsMessageContentType({required List<int> messageBytes}) => RustLib
     .crateApiEngineMlsMessageContentType(messageBytes: messageBytes);
 
 /// The reference of a key package (RFC 9420 §5.2), as `deleteKeyPackage` takes
-/// it: a length byte and the hash.
+/// it: the hash behind its length.
 ///
 /// The key package is not validated, so one that has expired gets its reference
-/// too.
+/// too, and so does one that package 4.2.0 or earlier made on an ML-KEM
+/// ciphersuite that has a new code point since.
 Uint8List keyPackageRef({required List<int> keyPackageBytes}) => RustLib
     .instance
     .api
@@ -142,10 +143,13 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// Drops every pending proposal, this member's own ones included.
   ///
   /// ⚠ **The other members keep theirs.** If one of them then commits a
-  /// proposal that was dropped here, this client cannot process that commit,
-  /// and reading the proposal's message again does not work either: it has to
-  /// join the group anew. So drop a proposal only if no other member will
-  /// commit it. To judge one before it is stored, use `inspectMessage`.
+  /// proposal that was dropped here, this client cannot process that commit
+  /// until it has processed the proposal's message once more. An encrypted
+  /// message cannot be read twice, so after that one it has to join the group
+  /// anew; not encrypted are the proposals of external senders and those in a
+  /// group with `MlsWireFormatPolicy.plaintext`. So drop a proposal only if no
+  /// other member will commit it. To judge one before it is stored, use
+  /// `inspectMessage`; to commit without the pending ones, `flexibleCommit`.
   Future<void> clearPendingProposals({required List<int> groupIdBytes});
 
   /// Close the engine and its database connection, and let go of the
@@ -230,8 +234,11 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// Creates a group with this client as its only member, under `groupId`
   /// when one is given and a random ID otherwise.
   ///
-  /// Fails when this engine already stores a group under `groupId`. To
-  /// reuse the ID, delete that group with `deleteGroup` first.
+  /// The signer has to be a key pair for the ciphersuite in `config`: one of
+  /// another signature algorithm is refused.
+  ///
+  /// Fails when this engine already stores a group under `groupId`. To reuse
+  /// the ID, delete that group with `deleteGroup` first.
   Future<CreateGroupResult> createGroup({
     required MlsGroupConfig config,
     required List<int> signerBytes,
@@ -283,12 +290,11 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// Builds a key package, overriding the defaults `createKeyPackage` leaves
   /// alone.
   ///
-  /// Every field of `KeyPackageOptions` is optional and an unset one keeps
-  /// OpenMLS's default. `capabilities` is the one other clients act on: a
-  /// group can use only the extensions, proposals and credential types that
-  /// every member's leaf lists. By default the leaf lists what this key
-  /// package uses itself, so name there whatever else the client is to be
-  /// ready for.
+  /// Every field of `KeyPackageOptions` but `lastResort` is optional.
+  /// `capabilities` is the one other clients act on: a group can use only the
+  /// extensions, proposals and credential types that every member's leaf
+  /// lists. By default the leaf lists what this key package uses itself, so
+  /// name there whatever else the client is to be ready for.
   Future<KeyPackageResult> createKeyPackageWithOptions({
     required MlsCiphersuite ciphersuite,
     required List<int> signerBytes,
@@ -298,6 +304,11 @@ abstract class MlsEngine implements RustOpaqueInterface {
     Uint8List? credentialBytes,
   });
 
+  /// Encrypts an application message for the group. `aad` goes out with it,
+  /// authenticated but not encrypted.
+  ///
+  /// Fails while a proposal is pending: commit it first, or drop it with
+  /// `clearPendingProposals`.
   Future<CreateMessageResult> createMessage({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
@@ -328,7 +339,12 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// not learn of it, and to them this client is still one.
   ///
   /// The group does not have to load for this, so the ID of one that no longer
-  /// does becomes free again. Fails when nothing is stored under the ID.
+  /// does becomes free again. On the web every call decrypts the whole database
+  /// first, so there an entry that does not decrypt fails this one too. Fails
+  /// when nothing is stored under the ID.
+  ///
+  /// Private keys of update proposals that package 4.2.0 and earlier left behind
+  /// stay: `SECURITY.md`, known limitation 22.
   Future<void> deleteGroup({required List<int> groupIdBytes});
 
   /// Deletes a key package and its private keys, and returns whether there was
@@ -452,6 +468,17 @@ abstract class MlsEngine implements RustOpaqueInterface {
     required int keyLength,
   });
 
+  /// Makes one commit of what `options` name: members to add and to remove,
+  /// the extensions of the group context, new keys for this member, and the
+  /// pending proposals, except a ReInit.
+  ///
+  /// This is the one call that can leave the commit pending. With
+  /// `keepPending` the group stays in its epoch until `mergePendingCommit` or
+  /// `clearPendingCommit`. Without, the commit is applied to this engine's
+  /// group at once. If the delivery service then takes another member's
+  /// commit for the same epoch, this client is left in an epoch of its own.
+  ///
+  /// Fails while a commit of this member is pending.
   Future<CommitResult> flexibleCommit({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
@@ -582,6 +609,12 @@ abstract class MlsEngine implements RustOpaqueInterface {
     required List<int> messageBytes,
   });
 
+  /// Reads which group a Welcome is for, without joining it and without using
+  /// up the key package.
+  ///
+  /// Nothing in the result is authenticated yet. Fails when the Welcome is
+  /// for none of this engine's key packages, or needs a pre-shared key it
+  /// does not store.
   Future<WelcomeInspectResult> inspectWelcome({
     required MlsGroupConfig config,
     required List<int> welcomeBytes,
@@ -694,6 +727,11 @@ abstract class MlsEngine implements RustOpaqueInterface {
     required bool skipLifetimeValidation,
   });
 
+  /// Proposes to remove this member. It stays one until another member
+  /// commits the proposal: no member can commit its own removal.
+  ///
+  /// The group stays stored after that, as one that is no longer active.
+  /// Delete it with `deleteGroup`.
   Future<LeaveGroupResult> leaveGroup({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
@@ -733,16 +771,30 @@ abstract class MlsEngine implements RustOpaqueInterface {
     required List<int> groupIdBytes,
   });
 
+  /// Reads a message of another member or an external sender, and applies it:
+  /// an application message is decrypted and its key deleted, a proposal is
+  /// stored as pending, and a commit moves the group to its next epoch at
+  /// once.
+  ///
+  /// To judge a proposal or a commit first, pass the same bytes to
+  /// `inspectMessage`, which changes nothing. A commit that is applied here
+  /// replaces one this member has pending. An encrypted message of this
+  /// member's own cannot be read; its own pending commit is applied with
+  /// `mergePendingCommit`.
   Future<ProcessedMessageResult> processMessage({
     required List<int> groupIdBytes,
     required List<int> messageBytes,
   });
 
+  /// `processMessage`, with a report of what the proposal or the commit
+  /// holds, the one `inspectMessage` gives without applying it.
   Future<ProcessedMessageInspectResult> processMessageWithInspect({
     required List<int> groupIdBytes,
     required List<int> messageBytes,
   });
 
+  /// Proposes to add the client whose key package `keyPackageBytes` is. It
+  /// joins with the Welcome of the commit that takes the proposal up.
   Future<ProposalResult> proposeAdd({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
@@ -791,18 +843,24 @@ abstract class MlsEngine implements RustOpaqueInterface {
     required List<int> pskId,
   });
 
+  /// Proposes to replace the extensions of the group context. The list is the
+  /// whole of them: one it leaves out is gone once the proposal is committed.
   Future<ProposalResult> proposeGroupContextExtensions({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
     required List<MlsExtension> extensions,
   });
 
+  /// Proposes to remove the member at `memberIndex` (`MlsMemberInfo.index`),
+  /// which stays one until a member commits the proposal.
   Future<ProposalResult> proposeRemove({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
     required int memberIndex,
   });
 
+  /// `proposeRemove` for the member with this credential, TLS-serialized
+  /// (`MlsCredential.serialize`).
   Future<ProposalResult> proposeRemoveMemberByCredential({
     required List<int> groupIdBytes,
     required List<int> signerBytes,
