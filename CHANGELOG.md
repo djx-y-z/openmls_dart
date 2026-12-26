@@ -1,4 +1,4 @@
-## [Unreleased]
+## [5.0.0] - 2026-12-26
 
 ### For Users
 
@@ -1027,7 +1027,8 @@
 3.3.0 and everything before it are in
 [CHANGELOG-ARCHIVE.md](https://github.com/djx-y-z/openmls_dart/blob/main/CHANGELOG-ARCHIVE.md).
 
-[Unreleased]: https://github.com/djx-y-z/openmls_dart/compare/v4.2.0...HEAD
+[Unreleased]: https://github.com/djx-y-z/openmls_dart/compare/v5.0.0...HEAD
+[5.0.0]: https://github.com/djx-y-z/openmls_dart/compare/v4.2.0...v5.0.0
 [4.2.0]: https://github.com/djx-y-z/openmls_dart/compare/v4.1.0...v4.2.0
 [4.1.0]: https://github.com/djx-y-z/openmls_dart/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/djx-y-z/openmls_dart/compare/v3.3.0...v4.0.0
