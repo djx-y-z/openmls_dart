@@ -11,6 +11,9 @@
   (`linux_min_glibc`, 2.38). That build and the upload to pub.dev no longer
   touch the Actions cache. Jobs of a release that never got a runner run again,
   five times at most. `make setup-repo-protections` turns on Dependabot alerts.
+- **The example app builds with Xcode 27** — its targets are iOS 15.0 and macOS
+  12.0, the oldest Xcode 27 accepts. The library's own, 13.0 and 10.15, do not
+  change.
 
 ## [5.0.0] - 2026-12-26
 
