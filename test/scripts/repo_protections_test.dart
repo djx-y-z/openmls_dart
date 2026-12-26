@@ -266,6 +266,32 @@ void main() {
     });
   });
 
+  group('vulnerabilityAlertsOn', () {
+    test('on when the request succeeds: there is no body to read', () {
+      expect(vulnerabilityAlertsOn(exitCode: 0, stderr: ''), isTrue);
+    });
+
+    test('off when GitHub says so', () {
+      expect(
+        vulnerabilityAlertsOn(
+          exitCode: 1,
+          stderr: 'gh: Vulnerability alerts are disabled. (HTTP 404)\n',
+        ),
+        isFalse,
+      );
+    });
+
+    test('unknown on any other answer, a 404 without that message too', () {
+      for (final stderr in [
+        'gh: Not Found (HTTP 404)',
+        'gh: Bad credentials (HTTP 401)',
+        'error connecting to api.github.com',
+      ]) {
+        expect(vulnerabilityAlertsOn(exitCode: 1, stderr: stderr), isNull);
+      }
+    });
+  });
+
   group('pushTagPatterns', () {
     test('reads the tags under on: push:, quoted or not, comments dropped', () {
       const workflow = '''

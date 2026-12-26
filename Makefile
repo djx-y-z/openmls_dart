@@ -46,11 +46,11 @@ help:
 	@echo "  SETUP"
 	@echo "    make setup                        - Full setup (FVM + Rust tools)"
 	@echo "    make setup-fvm                    - Install FVM and project Flutter version only"
-	@echo "    make setup-rust-tools             - Install Rust tools (cargo-audit, frb codegen)"
+	@echo "    make setup-rust-tools             - Install Rust tools (cargo-audit, cargo-deny, frb codegen)"
 	@echo "    make setup-frb-codegen            - Install pinned flutter_rust_bridge_codegen"
 	@echo "    make setup-android                - Install Android build tools (cargo-ndk)"
 	@echo "    make setup-web                    - Install web build tools (wasm-pack $(WASM_PACK_VERSION))"
-	@echo "    make setup-repo-protections       - Apply GitHub rulesets, Actions settings + both release environments (needs gh admin)"
+	@echo "    make setup-repo-protections       - Apply GitHub rulesets, settings, alerts + both release environments (needs gh admin)"
 	@echo ""
 	@echo "  BUILD & CODEGEN"
 	@echo "    make codegen                      - Generate Dart bindings from Rust code"
@@ -427,8 +427,8 @@ EXAMPLE_FLUTTER ?= flutter
 # there have changed. The hook's results are neither, so after a build with the
 # same arguments Gradle reports the task UP-TO-DATE and nothing below runs: the
 # app keeps the library it was built with, and nothing says which one that was.
-# `make verify-example-library` then failed a run in which every test had passed,
-# a profile run under `flutter drive` repeated after the try before it was killed;
+# Seen in a profile run under `flutter drive`, repeated after the try before it
+# was killed: every test passed, over another library than the run was for;
 # measured on 3.38.4 with two identical `flutter build apk --profile`. With the
 # outputs gone the task runs again, a few seconds' work.
 forget_hook_results = rm -rf .dart_tool/hooks_runner/openmls $(EXAMPLE_DIR)/.dart_tool/hooks_runner/openmls \
@@ -654,6 +654,27 @@ test-web:
 # The example app: the package inside a real Flutter app
 # =============================================================================
 
+# Xcode 27 builds nothing below iOS 15 or macOS 12. The app's own target is in its
+# Xcode project, but CocoaPods builds Flutter's part for what Flutter's podspec
+# says, 13.0 and 10.15 on 3.38, and then the app does not build whatever its
+# project names. Flutter hands a FLUTTER_XCODE_… variable to xcodebuild as a
+# setting of every target, so all of them get the app's, or the lowest that Xcode
+# takes where the app names an older one, as `flutter create` of 3.38 writes it.
+#
+# ⚠ No $(shell …) inside an exported variable: make 4.4 then looks the variable up
+# in its own environment, reading past the end of every string there that is shorter
+# than the name, and on Linux the last of them ends where the process's memory does.
+# So the values are read once, as make starts, and only where there is an Xcode.
+ifneq ($(wildcard /usr/bin/xcrun),)
+example_apple_target = $(shell cat $(EXAMPLE_DIR)/$(2)/Runner.xcodeproj/project.pbxproj 2>/dev/null | \
+	awk -v m=$(3) '/$(1)_DEPLOYMENT_TARGET = / { sub(/;/, "", $$3); if ($$3 + 0 > m + 0) m = $$3 } END { print m }')
+example_ios_target := $(call example_apple_target,IPHONEOS,ios,15.0)
+example_macos_target := $(call example_apple_target,MACOSX,macos,12.0)
+xcode_example_targets = test-example test-example-ci drive-example build-example coverage-example package-example-ios package-example-macos
+$(xcode_example_targets): export FLUTTER_XCODE_IPHONEOS_DEPLOYMENT_TARGET = $(example_ios_target)
+$(xcode_example_targets): export FLUTTER_XCODE_MACOSX_DEPLOYMENT_TARGET = $(example_macos_target)
+endif
+
 # Run example/integration_test/ on a device. `make test` runs the library on the
 # Dart VM; this runs it inside an app, so it goes through what a consumer's build
 # goes through: the build hook, the platform's way of bundling a library, the
@@ -809,8 +830,10 @@ create-consumer:
 # read from the copy inside the APK (not the APK's own zip alignment). Apple: each
 # build with its architectures, and the platform read from the library's header,
 # since a device and a simulator library share an architecture.
-check_apple_library = library=$(1); \
-	lipo "$$library" -verify_arch $(2) || { echo "$$library lacks one of: $(2)"; lipo -archs "$$library"; exit 1; }; \
+# Xcode 27's lipo takes one architecture after -verify_arch, not several.
+check_apple_library = library=$(1); missing=; \
+	for arch in $(2); do lipo "$$library" -verify_arch $$arch || missing=1; done; \
+	[ -z "$$missing" ] || { echo "$$library lacks one of: $(2)"; lipo -archs "$$library"; exit 1; }; \
 	platforms=$$(vtool -show-build "$$library" | awk '/platform/ {print $$2}' | sort -u); \
 	if [ "$$platforms" != "$(3)" ]; then echo "$$library is for $$platforms, not $(3)"; exit 1; fi; \
 	echo "$$library: $(2), $(3)"
@@ -1044,8 +1067,8 @@ check-new-openmls-version:
 	@$(FVM) dart scripts/check_new_upstream_version.dart $(ARGS)
 
 # openmls/openmls's published security advisories, held against the crates
-# rust/Cargo.lock resolves: neither rust-audit (RustSec) nor Dependabot
-# (GitHub's global database) is guaranteed to see them. Run daily by
+# rust/Cargo.lock resolves: neither rust-audit (RustSec) nor Dependabot's alerts
+# (GitHub's global database) are guaranteed to see them. Run daily by
 # check-openmls-updates.yml. Exits 1 when one covers a locked
 # version, 2 when they could not be fetched — which make reports as 2 either way.
 check-upstream-advisories:

@@ -6,10 +6,10 @@
 /// The `.github/rulesets/*.json` files are the committed source of truth. This
 /// script applies each to GitHub via `gh api`, idempotent by ruleset name
 /// (existing rulesets are skipped unless `--update`), turns on automatic
-/// head-branch deletion, sets the two Actions settings in `actionsSettings`
-/// (fork pull requests wait for approval; a workflow's default token is
-/// read-only), and configures the environments the release jobs run
-/// in, `native-build` (the native binaries) and `pub.dev` (the package): you as
+/// head-branch deletion and Dependabot alerts, sets the two Actions settings in
+/// `actionsSettings` (fork pull requests wait for approval; a workflow's
+/// default token is read-only), and configures the environments the release jobs
+/// run in, `native-build` (the native binaries) and `pub.dev` (the package): you as
 /// the required reviewer, no admin bypass, and entry only from the release tags
 /// their workflows are pushed by. What it sends is in `src/repo_protections.dart`.
 ///
@@ -67,6 +67,7 @@ void main(List<String> args) async {
     logInfo('Repository:  $slug');
     logInfo('Rulesets:    ${files.map((f) => _basename(f.path)).join(', ')}');
     logInfo('Settings:    delete_branch_on_merge = true');
+    logInfo('Settings:    Dependabot alerts on');
     for (final setting in actionsSettings) {
       logInfo('Actions:     ${setting.summary}');
     }
@@ -129,6 +130,7 @@ void main(List<String> args) async {
     } else {
       await _setupRepoSettings(slug);
     }
+    await _setupVulnerabilityAlerts(slug, dryRun: dryRun);
     await _setupActionsSettings(slug, dryRun: dryRun);
 
     if (environments.isNotEmpty) {
@@ -286,6 +288,66 @@ Future<void> _setupRepoSettings(String slug) async {
     );
   } else {
     logSuccess('Merged pull requests now delete their head branch.');
+  }
+}
+
+/// Turns on Dependabot alerts, then reads the setting back. Warns (does not
+/// fail the run) when GitHub refuses. With [dryRun] it only reads, and says what
+/// it would send.
+///
+/// GitHub leaves them off in a new repository unless its owner has asked for
+/// them in every new one, and says so nowhere. While they are off, an advisory
+/// in its database against a crate or a pub package used here reaches nobody:
+/// `.github/dependabot.yml` moves versions on a schedule, and its pull requests
+/// do not say that one of them fixes a hole. An action pinned by commit, as
+/// every one here is, gets no alert either way.
+Future<void> _setupVulnerabilityAlerts(
+  String slug, {
+  required bool dryRun,
+}) async {
+  const where = 'Settings → Advanced Security → "Dependabot alerts"';
+  final path = 'repos/$slug/vulnerability-alerts';
+  Future<bool?> areOn() async {
+    final get = await Process.run('gh', ['api', path, '--silent']);
+    return vulnerabilityAlertsOn(
+      exitCode: get.exitCode,
+      stderr: get.stderr as String,
+    );
+  }
+
+  print('');
+  logStep('Dependabot alerts: on.');
+  if (dryRun) {
+    logInfo(switch (await areOn()) {
+      true => 'They are on already; the request below changes nothing.',
+      false => 'Now: off',
+      null => 'It could not be read.',
+    });
+    logInfo('Would send: PUT $path');
+    return;
+  }
+  final put = await Process.run('gh', [
+    'api',
+    '--method',
+    'PUT',
+    path,
+    '--silent',
+  ]);
+  if (put.exitCode != 0) {
+    logWarn(
+      'GitHub refused it (${(put.stderr as String).trim()}). '
+      'Turn them on at $where.',
+    );
+    return;
+  }
+  // Read back what GitHub now holds, rather than trusting the answer.
+  switch (await areOn()) {
+    case true:
+      logSuccess('Dependabot alerts are on.');
+    case false:
+      logWarn('GitHub still says they are off — turn them on at $where.');
+    case null:
+      logWarn('They could not be read back — look at $where.');
   }
 }
 
@@ -497,6 +559,8 @@ Notes:
   - Idempotent by ruleset name: existing rulesets are skipped unless --update.
   - Always sets delete_branch_on_merge=true (merged PRs delete their branch);
     --no-environment does not skip it, and re-running is harmless.
+  - Always turns on Dependabot alerts, which GitHub leaves off in a new
+    repository; --no-environment does not skip it.
   - Always sets two Actions settings, and --no-environment does not skip them:
     a fork pull request from any outside contributor waits for approval
     before its workflows run, and a workflow that declares no permissions gets

@@ -9,9 +9,10 @@ make setup-repo-protections
 ```
 
 which reads every `*.json` here, creates it on GitHub (idempotent by ruleset
-name — existing ones are skipped unless `--update`), sets two Actions settings
-(*Actions settings* below) and configures the two release environments,
-`native-build` and `pub.dev` (*The release environments* below).
+name — existing ones are skipped unless `--update`), turns on Dependabot alerts
+(*Dependabot alerts* below), sets two Actions settings (*Actions settings*
+below) and configures the two release environments, `native-build` and `pub.dev`
+(*The release environments* below).
 
 Rulesets and environments live **on GitHub**, not in a repo file — GitHub does
 not apply this directory automatically. `make setup-repo-protections` (or the
@@ -149,9 +150,9 @@ A leg that never got a runner is not a flake, and does not count. GitHub cancels
 a job it could not give a runner after about a quarter of an hour ("The job was
 not acquired by Runner of type hosted even after multiple attempts"). It happens
 to macOS arm64 jobs above all, `test / Test (macOS ARM64)` included.
-`rerun-unstarted.yml` runs such a job again by itself, twice at most. It does so
-only when no job of that run failed after it had started and no newer run of
-its branch has replaced it.
+`rerun-unstarted.yml` runs such a job again by itself, five times at most, in a
+release's runs too. It does so only when no job of that run failed after it had
+started and no newer run of its branch has replaced it.
 
 `test / Update Coverage Badge` belongs in neither list — it is skipped on pull
 requests, so it would be satisfied without asserting anything.
@@ -381,6 +382,18 @@ The script reads each back after writing it and warns about whatever still
 differs, and `--dry-run` shows both with the exact requests. GitHub can refuse
 them — an organization's policy can fix them for its repositories — and the
 script then warns and goes on: set them at Settings → Actions → General.
+
+## Dependabot alerts
+
+`make setup-repo-protections` turns them on, on every run. GitHub leaves them
+off in a new repository unless its owner has ticked "Automatically enable for
+new repositories" in the account's own settings. While they are off, an advisory
+GitHub holds against a crate or a pub package used here is told to nobody:
+`.github/dependabot.yml` moves versions on a schedule, and its pull requests do
+not say which of them fixes a hole. The actions get no alert either way: GitHub
+makes none for an action pinned by commit, as every one here is. Only people with
+write access see the alerts. By hand: Settings → Advanced Security → "Dependabot
+alerts".
 
 ## The release environments (approval gates)
 

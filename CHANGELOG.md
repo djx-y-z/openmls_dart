@@ -1,3 +1,22 @@
+## [Unreleased]
+
+### For Contributors
+
+#### Changed
+
+- **copier template adopted: v4.29.0 → v4.30.1** — `make release-frb` lists the
+  direct dependencies and the C code that moved since the last crate release,
+  and warns when the newest Rust has not been through `Tests`. The native build
+  refuses a Linux library that needs a newer glibc than the README names
+  (`linux_min_glibc`, 2.38). That build and the upload to pub.dev no longer
+  touch the Actions cache. Jobs of a release that never got a runner run again,
+  five times at most. `make setup-repo-protections` turns on Dependabot alerts.
+  The integration job on API 24 installs the app with `--no-streaming`: adb's
+  streamed install hung in one such job of six.
+- **The example app builds with Xcode 27** — its targets are iOS 15.0 and macOS
+  12.0, the oldest Xcode 27 accepts. The library's own, 13.0 and 10.15, do not
+  change.
+
 ## [5.0.0] - 2026-12-26
 
 ### For Users

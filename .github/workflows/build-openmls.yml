@@ -53,6 +53,12 @@ concurrency:
   group: build-openmls_frb-${{ github.ref }}
   cancel-in-progress: true
 
+# No Actions cache here, neither read nor written: a tag's run may restore what
+# any job on main has saved, and this workflow attests what it builds. GitHub
+# holds the job's token to it, so an action that knows nothing of the key is
+# refused as well.
+cache-mode: none
+
 env:
   CARGO_TERM_COLOR: always
 

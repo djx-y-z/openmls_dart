@@ -47,7 +47,10 @@ The script (`scripts/release_frb.dart`) does all of this in one command:
 3. **Stamps** `- **openmls_frb vX.Y.Z** — Rust FFI bindings` into the CHANGELOG
    `[Unreleased]` Highlights (inserts, or replaces an existing frb line; creates
    the `## [Unreleased]` section if the previous release removed it).
-4. Shows the diff and asks for confirmation (skip with `--yes`).
+4. Shows the diff, the direct dependencies and C code that moved since the last
+   release (marking what `[Unreleased]` does not name) and a warning when the
+   newest Rust has not been through `Tests`, and asks for confirmation (skip
+   with `--yes`).
 5. Creates a **signed commit** and a **signed tag** `openmls_frb-X.Y.Z`.
 6. **Pushes** `main` and the tag (skip with `--no-push`), which triggers the
    native build.

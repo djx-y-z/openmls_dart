@@ -4,11 +4,10 @@
 ///
 /// ## Getting Started
 ///
-/// Add this package to your `pubspec.yaml`:
+/// Add this package to your app:
 ///
-/// ```yaml
-/// dependencies:
-///   openmls: ^5.0.0
+/// ```bash
+/// dart pub add openmls
 /// ```
 ///
 /// Native libraries are downloaded automatically during build via Dart Build Hooks.

@@ -28,6 +28,13 @@ Deployment targets (`minos`) are PRINTED and not asserted. They are readable
 here and a gate over them is tempting, but the values differ across the iOS
 artefacts for reasons that belong with `check-targets`, not here.
 
+The newest glibc a Linux library asks for is printed, and asserted once the
+project has named the newest it may ask for (MAX_GLIBC, the `linux_min_glibc`
+answer). The dynamic linker of an older system refuses such a library ("version
+`GLIBC_2.38' not found"), and nothing in the crate decides it: it comes from the
+image the release is built on and from the C code a dependency brings, so a new
+image can raise it with no commit saying so.
+
 Room for the install name IS asserted, on every Mach-O artefact. `dart run`,
 `dart test` and `flutter test` copy the library into the consuming project and
 rewrite its install name (LC_ID_DYLIB) to the copy's absolute path with
@@ -62,6 +69,7 @@ build never produces would fail every release of a project without it.
 
 import argparse
 import pathlib
+import re
 import struct
 import sys
 import tarfile
@@ -69,7 +77,7 @@ import tempfile
 
 # ELF
 ELF_MAGIC = b"\x7fELF"
-PT_DYNAMIC, DT_NULL, DT_NEEDED, DT_STRTAB = 2, 0, 1, 5
+PT_DYNAMIC, DT_NULL, DT_NEEDED, DT_STRTAB, DT_STRSZ = 2, 0, 1, 5, 10
 EM_386, EM_ARM, EM_X86_64, EM_AARCH64 = 0x03, 0x28, 0x3E, 0xB7
 
 # Mach-O (64-bit, little endian: every Apple target this package ships for)
@@ -85,6 +93,10 @@ PLATFORM_MACOS, PLATFORM_IOS, PLATFORM_IOS_SIMULATOR = 1, 2, 7
 PLATFORM_NAMES = {1: "macOS", 2: "iOS", 3: "tvOS", 4: "watchOS", 7: "iOS simulator"}
 
 WASM_MAGIC = b"\x00asm"
+
+# The newest glibc a released Linux library may ask for, which README.md
+# names. Empty while the project has not named one: printed, not asserted.
+MAX_GLIBC = "2.38"
 
 # platform slug -> what an archive for it must contain.
 #
@@ -108,7 +120,12 @@ EXPECTED = {
 
 
 def elf_facts(data):
-    """(e_machine, [DT_NEEDED names]) read through the program headers."""
+    """(e_machine, [DT_NEEDED names], newest glibc) read through the program headers.
+
+    The newest glibc is the highest `GLIBC_x.y` among the symbol versions the
+    library asks for, as (x, y), and None where it asks for none. Their names
+    are in the dynamic string table, beside those of the libraries.
+    """
     is64 = data[4] == 2
     en = "<" if data[5] == 1 else ">"
     machine = struct.unpack_from(en + "H", data, 18)[0]
@@ -129,9 +146,9 @@ def elf_facts(data):
             dynamic = struct.unpack_from(word, data, base + (8 if is64 else 4))[0]
             break
     if dynamic is None:
-        return machine, []
+        return machine, [], None
 
-    needed_offsets, strtab = [], None
+    needed_offsets, strtab, strings_size = [], None, 0
     cursor = dynamic
     while True:
         tag, value = struct.unpack_from(word[0] + word[1] * 2, data, cursor)
@@ -141,14 +158,20 @@ def elf_facts(data):
             needed_offsets.append(value)
         elif tag == DT_STRTAB:
             strtab = value
+        elif tag == DT_STRSZ:
+            strings_size = value
         cursor += entry
 
-    names = []
+    names, versions = [], []
     if strtab is not None:
         for offset in needed_offsets:
             end = data.index(b"\0", strtab + offset)
             names.append(data[strtab + offset : end].decode())
-    return machine, names
+        for name in data[strtab : strtab + strings_size].split(b"\0"):
+            version = re.fullmatch(rb"GLIBC_(\d+)\.(\d+)(\.\d+)?", name)
+            if version:
+                versions.append((int(version[1]), int(version[2])))
+    return machine, names, max(versions, default=None)
 
 
 def macho_facts(data):
@@ -200,9 +223,17 @@ def check(slug, path, expected, report):
         if data[:4] != ELF_MAGIC:
             report.append(f"{slug}: {path.name} is not an ELF object")
             return
-        machine, needed = elf_facts(data)
+        machine, needed, glibc = elf_facts(data)
         flavour = "glibc" if "libc.so.6" in needed else ("bionic" if "libc.so" in needed else "?")
-        print(f"  {slug:22s} {path.name:24s} ELF e_machine=0x{machine:02X} libc={flavour}")
+        newest = "" if glibc is None else f" needs={glibc[0]}.{glibc[1]}"
+        print(f"  {slug:22s} {path.name:24s} ELF e_machine=0x{machine:02X} libc={flavour}{newest}")
+        if MAX_GLIBC and glibc and glibc > tuple(int(part) for part in MAX_GLIBC.split(".")):
+            report.append(
+                f"{slug}: {path.name} needs glibc {glibc[0]}.{glibc[1]}, and README.md "
+                f"promises that {MAX_GLIBC} is enough — a newer build image or a "
+                f"dependency's C code asks for it; where that is meant, raise "
+                f"linux_min_glibc, which leaves the systems in between behind"
+            )
         if machine != expected["arch"]:
             report.append(
                 f"{slug}: {path.name} is e_machine 0x{machine:02X}, expected "

@@ -29,6 +29,12 @@
 # labels and no others, so a mistyped label still reports. Drop it once the
 # pinned actionlint knows them.
 #
+# The fourth is another gap: `cache-mode`, a key GitHub added on 2026-09-10 for
+# what a job may do with the Actions cache, which 1.7.12 does not know
+# (rhysd/actionlint#745). A key in the wrong place reports in the same words,
+# so the pattern names this key and the two places it is allowed in. Drop it
+# once the pinned actionlint knows the key.
+#
 # Requires an actionlint that knows the `paths` key (CI pins 1.7.12). An older
 # binary rejects the file rather than ignoring it.
 paths:
@@ -37,3 +43,4 @@ paths:
       - 'input "client-id" is not defined in action "actions/create-github-app-token'
       - 'missing input "app-id" which is required by action "actions/create-github-app-token'
       - 'label "ubuntu-26\.04(-arm)?" is unknown'
+      - 'unexpected key "cache-mode" for "(workflow|job)" section'

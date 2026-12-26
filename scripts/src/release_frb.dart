@@ -19,6 +19,8 @@ import 'dart:io';
 import 'common.dart';
 import 'release_common.dart';
 import 'third_party_notices.dart';
+import 'update_changelog.dart';
+import 'upstream_source.dart';
 
 /// Cut a `openmls_frb` release for crate [version] (plain `X.Y.Z`).
 ///
@@ -170,7 +172,10 @@ Future<void> releaseFrb({
 
     logStep('Changes to be committed:');
     await runInherit('git', ['--no-pager', 'diff', '--stat', ...releaseFiles]);
+
+    await _listMovedCrates(packageDir, '${getCrateName()}-$current');
   }
+  if (!tagCreated) await _compareRustWithTests();
 
   // ---- Confirm -------------------------------------------------------------
   if (resuming && tagCreated && !push) {
@@ -275,6 +280,167 @@ Future<void> releaseFrb({
     'After the native build succeeds, cut the Dart package release '
     '(make release / release-package skill → tag vX.Y.Z).',
   );
+}
+
+/// Prints the crates that moved since the release tagged [lastTag] and that a
+/// CHANGELOG entry may be owed for, and which of them `[Unreleased]` names.
+///
+/// Only a reminder, before the question that ends it: whether a move matters to
+/// a user of the package is not something this can tell.
+Future<void> _listMovedCrates(Directory packageDir, String lastTag) async {
+  const path = 'rust/Cargo.lock';
+  Future<ProcessResult> show() =>
+      Process.run('git', ['show', '$lastTag:$path']);
+  var before = await show();
+  if (before.exitCode != 0) {
+    // This one tag, by name: see the note at the fetch of origin/main.
+    await Process.run('git', [
+      'fetch',
+      '--quiet',
+      '--no-tags',
+      'origin',
+      'tag',
+      lastTag,
+    ]);
+    before = await show();
+  }
+  if (before.exitCode != 0) {
+    logInfo('No $lastTag to compare $path with, so no list of moved crates.');
+    return;
+  }
+  final moves = releaseMovesFrom(
+    before.stdout as String,
+    File('${packageDir.path}/$path').readAsStringSync(),
+    crateName: getCrateName(),
+    upstream: {...upstreamSource.crates},
+  );
+  if (moves.total == 0) return;
+  if (moves.notable.isEmpty) {
+    logStep(
+      'Crates that moved since $lastTag: ${moves.total}, none of them a '
+      'direct dependency or C code.',
+    );
+    return;
+  }
+  logStep(
+    'Of the ${moves.total} crates that moved since $lastTag, the direct '
+    'dependencies and the ones that bring C code:',
+  );
+  final unreleased = unreleasedSection(
+    File('${packageDir.path}/CHANGELOG.md').readAsStringSync(),
+  );
+  for (final (:name, :change) in moves.notable) {
+    final named = changelogNames(unreleased, name);
+    print('    $name $change${named ? '' : '   <- not in [Unreleased]'}');
+  }
+  logInfo('Is everything a user of the package should know in the CHANGELOG?');
+}
+
+/// The `## [Unreleased]` section of [changelog], without its heading; empty
+/// when there is none. Exposed for testing.
+String unreleasedSection(String changelog) {
+  final lines = changelog.split('\n');
+  final start = lines.indexWhere((l) => l.startsWith('## [Unreleased]'));
+  if (start == -1) return '';
+  final end = lines.indexWhere((l) => l.startsWith('## ['), start + 1);
+  return lines.sublist(start + 1, end == -1 ? lines.length : end).join('\n');
+}
+
+/// Whether [section] names the crate [name], or the C library a `-src` or
+/// `-sys` crate is called after: an entry says "OpenSSL 4.1", not
+/// "openssl-src". Exposed for testing.
+bool changelogNames(String section, String name) {
+  final library = name.replaceFirst(RegExp(r'-(src|sys)$'), '');
+  return RegExp(
+    '(?<![a-z0-9_-])${RegExp.escape(library)}(?![a-z0-9_])',
+    caseSensitive: false,
+  ).hasMatch(section);
+}
+
+/// Warns when no green run of `Tests` on `main` has seen the Rust the native
+/// build is about to install. Never stops the release: either date can be out
+/// of reach, and the answer is a person's.
+Future<void> _compareRustWithTests() async {
+  final (released, tested) = await (
+    _stableRustReleased(),
+    _lastGreenTests(),
+  ).wait;
+  if (released == null || tested == null) {
+    logInfo(
+      'Could not compare the newest Rust with the last green Tests run on '
+      'main (${released == null ? 'static.rust-lang.org' : 'gh'} gave no date).',
+    );
+    return;
+  }
+  final warning = untestedRustWarning(released: released, tested: tested);
+  if (warning != null) logWarn(warning);
+}
+
+/// What to say when Rust's stable channel moved at [released] and the last
+/// green run of `Tests` on `main` started at [tested], before it; null when
+/// the tests are younger. Exposed for testing.
+///
+/// CI and the native build both install whatever `stable` is that day. So a
+/// release cut on the day a Rust comes out can be the first to compile this
+/// code with it, and a build that fails there has spent its crate version.
+String? untestedRustWarning({
+  required DateTime released,
+  required DateTime tested,
+}) {
+  if (tested.isAfter(released)) return null;
+  String minute(DateTime t) => '${t.toUtc()}'.substring(0, 16);
+  return "Rust's stable channel moved on ${minute(released)} UTC, and the last "
+      'green Tests run on main started before that (${minute(tested)} UTC). '
+      'The native build installs the newest stable, so it would be the first '
+      'to compile this code with it. Run the tests with it first: '
+      'gh workflow run test.yml --ref main';
+}
+
+/// When Rust's stable channel last moved, or null when that cannot be read.
+Future<DateTime?> _stableRustReleased() async {
+  const limit = Duration(seconds: 10);
+  final client = HttpClient()..connectionTimeout = limit;
+  try {
+    final request = await client.headUrl(
+      Uri.https('static.rust-lang.org', '/dist/channel-rust-stable-date.txt'),
+    );
+    final response = await request.close().timeout(limit);
+    final modified = response.headers.value(HttpHeaders.lastModifiedHeader);
+    return response.statusCode == HttpStatus.ok && modified != null
+        ? HttpDate.parse(modified)
+        : null;
+  } on Exception {
+    return null;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// When the last green run of `Tests` on `main` was made, or null when `gh`
+/// cannot say. The latest of several, since GitHub does not always list the
+/// newest first, and none of a pull request: a fork's branch can be called
+/// `main` too.
+Future<DateTime?> _lastGreenTests() async {
+  if (!await commandExists('gh')) return null;
+  final result = await Process.run('gh', [
+    'run',
+    'list',
+    '--workflow',
+    'test.yml',
+    '--branch',
+    'main',
+    '--status',
+    'success',
+    '--limit',
+    '20',
+    '--json',
+    'createdAt,event',
+    '--jq',
+    '[.[] | select(.event != "pull_request") | .createdAt] | max // empty',
+  ]);
+  return result.exitCode == 0
+      ? DateTime.tryParse((result.stdout as String).trim())
+      : null;
 }
 
 /// Rewrites the `[package]` version in rust/Cargo.toml to [version].

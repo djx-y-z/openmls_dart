@@ -152,6 +152,7 @@ make codegen
 ### Step 5: Run Tests
 
 ```bash
+make build    # the library the tests load
 make test
 ```
 
@@ -325,7 +326,7 @@ This will:
 Check `rust/Cargo.toml`:
 ```toml
 [dependencies]
-openmls = "=0.9.1"
+openmls = "=X.Y.Z"
 ```
 
 ### Step 2: Update Version
@@ -351,6 +352,7 @@ make codegen
 ### Step 5: Run Tests
 
 ```bash
+make build    # the library the tests load
 make test
 ```
 

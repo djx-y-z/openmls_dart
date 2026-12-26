@@ -1,6 +1,6 @@
 /// What `setup_repo_protections.dart` sends to GitHub for the two release
-/// environments and the repository's Actions settings, kept free of I/O so the
-/// request bodies can be tested.
+/// environments and the repository's Actions settings, and how it reads the
+/// answers, kept free of I/O so both can be tested.
 library;
 
 import 'dart:convert';
@@ -239,6 +239,17 @@ List<String> actionsSettingMismatches(
     if (live[key] != value)
       '$key is ${jsonEncode(live[key])}, not ${jsonEncode(value)}',
 ];
+
+/// Whether Dependabot alerts are on, from `gh api repos/<slug>/vulnerability-alerts`;
+/// null when its answer does not say.
+///
+/// GitHub sends no body: 204 while they are on, and while they are off a 404
+/// with a message of its own. Any other 404 is what somebody without the rights
+/// to ask gets, whatever the setting is.
+bool? vulnerabilityAlertsOn({required int exitCode, required String stderr}) {
+  if (exitCode == 0) return true;
+  return stderr.contains('Vulnerability alerts are disabled') ? false : null;
+}
 
 /// The tag patterns a workflow's `on: push: tags:` list names, in order.
 ///

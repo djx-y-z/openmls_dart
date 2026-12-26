@@ -426,13 +426,19 @@ jobs:
   # that differ where an emulator feels it: 20261025.179 has a 145 GB disk with
   # /tmp on it, 20261018.50 a 72 GB one and /tmp in a 7.7 GB tmpfs. Of the 37
   # Android jobs on the branch that added this, in a project generated from this
-  # template, two landed on the older image and
-  # both failed, each in a way that touches storage: the "No space left on
-  # device" above, and an API 24 install that hung in both tries. On the newer
-  # one API 24 passed 18 of 18, and no install hung. GitHub picks the image, so
-  # neither can be re-run at will: the job prints its image first, and temporary
-  # files go to the runner's disk, which a system image unpacked in that tmpfs
-  # would need. The hung install stays unexplained.
+  # template, two landed on the older image and both failed, one with the "No
+  # space left on device" above. GitHub picks the image, so that cannot be re-run
+  # at will: the job prints its image first, and temporary files go to the
+  # runner's disk, which a system image unpacked in that tmpfs would need.
+  #
+  # ⚠ AN INSTALL THAT NEVER RETURNS IS NOT THE PACKAGE. The log stops at
+  # "Installing", before any code of the app has run. Counted on 2026-12-26 over
+  # the API 24 jobs of two generated projects: 5 of 95 met one under adb 37.0.1,
+  # and 31 of 187 since 37.0.3 replaced it on 2026-11-19. It is the streamed
+  # install, adb's default from API 24 on: measured the same day on 20 machines
+  # with two installs of each kind, it hung on 7 of them and `--no-streaming` on
+  # none. Flutter has no option for that, so a script adds it, on the leg that was
+  # measured. Should one hang all the same, re-run the job.
   #
   # ⚠ So each run is judged on what the app reported (`make test-example-ci`), and
   # only a run that never got that far is tried again, on a new emulator, up to
@@ -524,6 +530,27 @@ jobs:
         uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
         with:
           packages: platform-tools
+
+      # Not pinned: whatever Google publishes that day (see the installs above).
+      - name: Print the version of adb
+        run: adb version
+
+      # In adb's place, since Flutter calls it by its path. See the notes above.
+      - name: Install without streaming on API 24
+        if: matrix.api == 24
+        run: |
+          cd "$ANDROID_SDK_ROOT/platform-tools"
+          mv adb adb.real
+          cat > adb <<'EOF'
+          #!/bin/bash
+          real="${0%/*}/adb.real"
+          if [ "$1" = -s ] && [ "$3" = install ]; then
+            exec "$real" -s "$2" install --no-streaming "${@:4}"
+          fi
+          exec "$real" "$@"
+          EOF
+          chmod +x adb
+          adb version
 
       # Every NDK and CMake the builds below use, before them, each try starting
       # from nothing. Flutter has Gradle fetch the NDK its plugin names
@@ -888,9 +915,6 @@ jobs:
           echo "::error::sdkmanager could not install ${missing[*]} in three tries."
           exit 1
 
-      # The build hook downloads the release, and tries six times over a minute;
-      # a runner's DNS has failed for longer than that. Its message then starts
-      # "Failed to download", and only that builds again, a minute later.
       # The same downloads as the emulator job's, under the same key: see there.
       # Restored and never saved: a release build fetches a little more (R8),
       # and this job does not run on the pushes that write the entry.
@@ -904,6 +928,9 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-${{ needs.flutter.outputs.version || hashFiles('.fvmrc') }}-
 
+      # The build hook downloads the release, and tries six times over a minute;
+      # a runner's DNS has failed for longer than that. Its message then starts
+      # "Failed to download", and only that builds again, a minute later.
       - name: Build the release app, and check the library is in it
         timeout-minutes: 60
         run: |

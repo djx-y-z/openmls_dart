@@ -1600,6 +1600,69 @@ String lockfileChangesFrom(
   ].join('\n\n');
 }
 
+/// What moved in the graph since the last release of [crateName], for
+/// `make release-frb`: how many crates in all, and the ones a CHANGELOG entry
+/// may be owed for.
+///
+/// Those are the crates [crateName] names itself and the ones that bring or
+/// link C code, which cargo's convention names `-src` and `-sys`. The crates in
+/// [upstream] are left out: an update of the upstream writes an entry of its
+/// own. A list of everything is not read: one release moved 163 crates, the
+/// OpenSSL compiled into the library among them, from 3.6 to 4.1, and that was
+/// in no entry until somebody looked for it. Dependabot's updates write none.
+/// Pure; exposed for testing.
+({int total, List<({String name, String change})> notable}) releaseMovesFrom(
+  String before,
+  String after, {
+  required String crateName,
+  Set<String> upstream = const {},
+}) {
+  final diff = diffLockfiles(before, after);
+  final all = [
+    for (final g in diff.git)
+      if (g.was.isEmpty)
+        (name: g.name, change: '${_lockedLabel(g.now)}, added')
+      else if (g.now.isEmpty)
+        (name: g.name, change: 'removed (was ${_lockedLabel(g.was)})')
+      else if (_lockedLabel(g.was) != _lockedLabel(g.now))
+        (
+          name: g.name,
+          change: '${_lockedLabel(g.was)} → ${_lockedLabel(g.now)}',
+        ),
+    for (final m in diff.moved) (name: m.name, change: _movedLabel(m)),
+    for (final a in diff.added)
+      (name: a.name, change: '${a.versions.join(', ')}, added'),
+    for (final r in diff.removed)
+      (name: r.name, change: 'removed (was ${r.versions.join(', ')})'),
+  ]..sort((a, b) => a.name.compareTo(b.name));
+  final own = {
+    ..._dependenciesOf(crateName, before),
+    ..._dependenciesOf(crateName, after),
+  };
+  final bringsC = RegExp(r'-(src|sys)$');
+  return (
+    total: all.length,
+    notable: [
+      for (final move in all)
+        if (!upstream.contains(move.name) &&
+            (own.contains(move.name) || bringsC.hasMatch(move.name)))
+          move,
+    ],
+  );
+}
+
+/// The names in the `dependencies` list of [crateName]'s stanza in [lock].
+Set<String> _dependenciesOf(String crateName, String lock) {
+  final list = RegExp(
+    '^name = "${RegExp.escape(crateName)}"\r?\n'
+    r'(?:(?!\[)[^\n]*\n)*?dependencies = \[([^\]]*)\]',
+    multiLine: true,
+  ).firstMatch(lock)?[1];
+  return {
+    for (final entry in RegExp('"([^" ]+)').allMatches(list ?? '')) entry[1]!,
+  };
+}
+
 /// The paragraph this script appends to the model's entry: every third-party
 /// crate that moved, was added or was removed, and every git dependency from a
 /// repository other than [upstreamRepo], moved or not.

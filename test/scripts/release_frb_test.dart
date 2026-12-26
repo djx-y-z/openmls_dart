@@ -317,4 +317,70 @@ version = "5.1.0"
       );
     });
   });
+
+  group('unreleasedSection', () {
+    test('ends at the next release and leaves the heading out', () {
+      expect(
+        unreleasedSection('''
+# Changelog
+
+## [Unreleased]
+
+### For Users
+
+- **OpenSSL 4.1**
+
+## [1.0.0] - 2026-01-01
+
+- **SQLite 3.51**
+'''),
+        allOf(contains('OpenSSL 4.1'), isNot(contains('SQLite'))),
+      );
+    });
+
+    test('is empty without one, and runs to the end without a release', () {
+      expect(unreleasedSection('# Changelog\n\n## [1.0.0]\n\n- x\n'), isEmpty);
+      expect(unreleasedSection('## [Unreleased]\n- x\n'), contains('- x'));
+    });
+  });
+
+  group('changelogNames', () {
+    test('finds a crate as a word of its own', () {
+      expect(changelogNames('- `sha2` 0.11 → 0.12', 'sha2'), isTrue);
+      expect(changelogNames('- `sha2-asm` 0.6', 'sha2'), isTrue);
+      expect(changelogNames('- `my-sha2` 0.6', 'sha2'), isFalse);
+      expect(changelogNames('- `sha256` 0.6', 'sha2'), isFalse);
+    });
+
+    test('takes the C library for the crate that brings it', () {
+      const entry = '- **OpenSSL 4.1.0** — compiled into the library';
+      expect(changelogNames(entry, 'openssl-src'), isTrue);
+      expect(changelogNames(entry, 'openssl-sys'), isTrue);
+      expect(changelogNames(entry, 'libsqlite3-sys'), isFalse);
+    });
+  });
+
+  group('untestedRustWarning', () {
+    final released = DateTime.utc(2026, 12, 24, 14, 2, 45);
+
+    test('is silent when the tests started after the release of Rust', () {
+      expect(
+        untestedRustWarning(
+          released: released,
+          tested: DateTime.utc(2026, 12, 24, 14, 3),
+        ),
+        isNull,
+      );
+    });
+
+    test('names both dates and what to run when they started before it', () {
+      final warning = untestedRustWarning(
+        released: released,
+        tested: DateTime.utc(2026, 12, 23, 9, 30),
+      );
+      expect(warning, contains('2026-12-24 14:02'));
+      expect(warning, contains('2026-12-23 09:30'));
+      expect(warning, contains('gh workflow run test.yml --ref main'));
+    });
+  });
 }
