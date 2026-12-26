@@ -282,7 +282,8 @@
 - **A proposal that comes in twice is kept once** — `groupPendingProposals`
   listed it twice.
 - **`deleteGroup` deletes a group that no longer loads** — it loaded the group
-  first, so one whose entries OpenMLS could not read stayed.
+  first, so one whose entries OpenMLS could not read stayed. The private key of an
+  update proposal stays if the stored leaf it belongs to does not read.
 - **A member cannot take another member's signature key** —
   `selfUpdateWithNewSigner` and `proposeSelfUpdateWithNewSigner` refuse it, and
   `processMessage` refuses a commit that does it. All of them used to go through,
@@ -322,12 +323,20 @@
 - **Linux needs glibc 2.38 or later** — as before, but nothing said so.
 - **`SECURITY.md` and the README name `'wasm-unsafe-eval'` in the Content
   Security Policy they recommend** — `init()` cannot load the module without it.
+- **`SECURITY.md` says more of what stays readable** — on the web the names of the
+  database's entries, group IDs among them, are not encrypted. On native
+  platforms SQLite keeps recently used pages decrypted in memory until `close()`.
+  It also said that secrets are cleaned up at a known time without `dispose()`,
+  that the builds are reproducible, which nothing checks, and that an engine runs
+  in a web worker, which it does not.
 
 ### For Contributors
 
 #### Changed
 
 - **Rust 1.94.0 is the minimum** — OpenMLS 0.10.0 needs it.
+- **`CONTRIBUTING.md` matches the code again** — its example of an engine method
+  did not compile, and it said that `make test` builds the library.
 - **`rusqlite` 0.44, with an empty crate in place of `openmls_sqlite_storage`**
   — nothing here builds OpenMLS's own storage crate, but cargo resolves it, and
   it would hold `rusqlite` at 0.41. The SQLCipher 4.19.0 of that version can

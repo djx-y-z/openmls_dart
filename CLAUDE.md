@@ -810,7 +810,7 @@ This project uses a **snapshot pattern** for MLS storage (vs Wire's 18+ entity t
 4. Drop                  → zeroize() all values in both HashMaps → memory freed
 ```
 
-**No data is held in memory between API calls.** Only the `EncryptedDb` handle persists.
+**No snapshot is held between API calls.** Only the `EncryptedDb` handle persists. On native, SQLite's page cache behind it keeps recently used pages decrypted until `close()`.
 
 ### Key files
 
@@ -819,7 +819,7 @@ This project uses a **snapshot pattern** for MLS storage (vs Wire's 18+ entity t
 | `rust/src/snapshot_storage.rs` | SnapshotStorageProvider (HashMap-based StorageProvider impl) |
 | `rust/src/encrypted_db.rs` | EncryptedDb (SQLCipher native, IDB+AES-GCM WASM) |
 | `rust/src/api/engine.rs` | MlsEngine (load → operate → commit cycle) |
-| `rust/src/hybrid_crypto.rs` | HybridCrypto (RustCrypto for classical suites; X-Wing PQ KEM → libcrux, lazy init) |
+| `rust/src/hybrid_crypto.rs` | HybridCrypto (RustCrypto for every suite but X-Wing; X-Wing PQ KEM → libcrux, lazy init) |
 
 ### Native vs WASM loading
 
@@ -828,11 +828,11 @@ This project uses a **snapshot pattern** for MLS storage (vs Wire's 18+ entity t
 
 ### Scalability
 
-The ratchet tree is the only entry scaling with members (~500 bytes per member). A 10,000-member group = ~10 MB peak memory during a single operation. MLS protocol itself (O(N) commit processing) is the bottleneck, not our storage pattern. For groups >50K members, MLS RFC recommends fan-out (subgroups).
+The ratchet tree and the message secrets grow with the members, and every past epoch that is kept stores its own message secrets and member list. A leaf of a post-quantum suite is several times larger than a classical one: an ML-KEM-768 public key alone is 1,184 bytes. Every operation loads all of the group's entries. Measure before you promise a group size.
 
 ### Security properties
 
-- Plaintext in memory only during single-digit milliseconds per operation
+- The snapshot's plaintext is in memory only during an operation; on native, SQLite's page cache keeps pages until `close()`
 - Both HashMaps zeroized on Drop (`snapshot_storage.rs`)
 - Security profile identical to Wire's direct-DB approach (both must hold plaintext while OpenMLS operates)
 
@@ -866,7 +866,7 @@ enforces, so the check reads `cargo tree` instead of the manifest text.
 
 `openmls` must carry neither `test-utils` nor `backtrace`. Upstream's
 `[features]` table has `test-utils = [..., "backtrace"]` **and**
-`backtrace = ["dep:backtrace"]`, so the second is reachable on its own —
+`backtrace = []`, so the second is reachable on its own —
 forbidding only `test-utils` would miss the shorter path. With either enabled,
 `LibraryError::custom()` formats a symbolized Rust backtrace — build-machine
 paths, symbol names, crate layout — into an error that travels the **ordinary**
@@ -919,7 +919,7 @@ FVM is automatically installed by `make setup`.
 On Windows, install `make` first:
 - Chocolatey: `choco install make`
 - Scoop: `scoop install make`
-- Or use Git Bash / WSL
+- Or use WSL, with `make` installed there
 
 ## Changelog Format
 

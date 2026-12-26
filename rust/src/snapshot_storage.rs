@@ -177,6 +177,25 @@ impl SnapshotStorageProvider {
         self.forget_where(|key| key_belongs_to_group(key, group_id));
     }
 
+    /// The group's own leaf nodes, those that do not read left out: where
+    /// `own_leaf_nodes` fails for the sake of one, this still finds the others.
+    pub(crate) fn readable_own_leaf_nodes<
+        GroupId: traits::GroupId<{ CURRENT_VERSION }>,
+        LeafNode: traits::LeafNode<{ CURRENT_VERSION }>,
+    >(
+        &self,
+        group_id: &GroupId,
+    ) -> Vec<LeafNode> {
+        let leaves: Zeroizing<Vec<Vec<u8>>> = Zeroizing::new(
+            build_key_serde::<{ CURRENT_VERSION }>(OWN_LEAF_NODES_LABEL, group_id)
+                .ok()
+                .and_then(|key| self.kv_read(&key))
+                .and_then(|list| serde_json::from_slice(&list).ok())
+                .unwrap_or_default(),
+        );
+        leaves.iter().filter_map(|leaf| serde_json::from_slice(leaf).ok()).collect()
+    }
+
     /// Takes every entry whose key `matches` out of the snapshot, wiping what
     /// it held.
     fn forget_where(&self, matches: impl Fn(&[u8]) -> bool) {
@@ -1317,12 +1336,12 @@ mod tests {
     /// noticing:
     ///
     /// 1. `kv_read` returns the wrapper. Widen it back to a bare `Vec<u8>` and
-    ///    all five call sites go back to dropping a plaintext copy unwiped.
+    ///    every caller goes back to dropping a plaintext copy unwiped.
     /// 2. Every decoded item list in this file sits inside `Zeroizing<…>`.
     ///    Those are the elements in `append_to_list`, `read_list`,
-    ///    `listed_proposals` and `remove_from_list`. The wrapper around the
-    ///    *value* does not reach them: deserializing allocates fresh buffers,
-    ///    and those are what hold the plaintext once the value is decoded.
+    ///    `readable_own_leaf_nodes`, `listed_proposals` and
+    ///    `remove_from_list`. The wrapper around the *value* does not reach
+    ///    them: deserializing allocates fresh buffers, and those are what hold the plaintext once the value is decoded.
     ///
     /// Both needles are assembled at run time on purpose. Written as literals
     /// they would appear in this file, and the test would match its own source
@@ -1360,9 +1379,10 @@ mod tests {
         // A count, because every other assertion here is vacuously true on a
         // file where the lists have been renamed out of existence.
         assert_eq!(
-            seen, 5,
-            "expected five decoded item lists (`append_to_list`, `read_list`, \
-             `remove_from_list`, and `listed_proposals` with what it returns), \
+            seen, 6,
+            "expected six decoded item lists (`append_to_list`, `read_list`, \
+             `readable_own_leaf_nodes`, `remove_from_list`, and \
+             `listed_proposals` with what it returns), \
              found {seen}. A new one needs the same wrapper; a removed one \
              needs this count moved.",
         );
