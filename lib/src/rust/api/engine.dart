@@ -211,9 +211,10 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// not a process: tabs are opened and closed by the person using the
   /// application, so a second one is not refused. Every operation takes an
   /// exclusive Web Lock named after the IndexedDB database instead, which
-  /// serializes the load → operate → save cycles of every tab and worker on
-  /// the origin. One that cannot get in within five seconds fails with
-  /// "Database is busy" rather than waiting behind a wedged tab forever.
+  /// serializes the load → operate → save cycles of every tab on the origin.
+  /// One that cannot get in within five seconds fails with "Database is busy"
+  /// rather than waiting behind a wedged tab forever. An engine cannot be
+  /// created in a web worker.
   ///
   /// That guarantee needs a secure context, which is where `navigator.locks`
   /// exists at all: `https`, or `http` on `localhost`. Served over plain
@@ -344,8 +345,9 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// first, so there an entry that does not decrypt fails this one too. Fails
   /// when nothing is stored under the ID.
   ///
-  /// Private keys of update proposals that package 4.2.0 and earlier left behind
-  /// stay: `SECURITY.md`, known limitation 22.
+  /// Two kinds of private keys of update proposals stay: those that package
+  /// 4.2.0 and earlier left behind, and that of a proposal whose stored leaf no
+  /// longer reads. `SECURITY.md`, known limitation 22, says what they can open.
   Future<void> deleteGroup({required List<int> groupIdBytes});
 
   /// Deletes a key package and its private keys, and returns whether there was

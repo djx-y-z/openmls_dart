@@ -91,10 +91,10 @@ fn load_group<P: OpenMlsProvider>(group_id: &[u8], provider: &P) -> Result<MlsGr
 /// not the group loads.
 ///
 /// The private keys of its own update proposals are global entries, and only its
-/// leaf nodes lead to them. If those do not read, the keys stay, as they would
-/// with OpenMLS.
+/// leaf nodes lead to them. The key of a leaf node that does not read stays, as
+/// nothing else tells whose it is.
 fn forget_group(storage: &SnapshotStorageProvider, group_id: &GroupId) -> Result<(), String> {
-    let own_leaves: Vec<LeafNode> = storage.own_leaf_nodes(group_id).unwrap_or_default();
+    let own_leaves: Vec<LeafNode> = storage.readable_own_leaf_nodes(group_id);
     for leaf in &own_leaves {
         storage
             .delete_encryption_key_pair(leaf.encryption_key())
@@ -1026,9 +1026,10 @@ impl MlsEngine {
     /// not a process: tabs are opened and closed by the person using the
     /// application, so a second one is not refused. Every operation takes an
     /// exclusive Web Lock named after the IndexedDB database instead, which
-    /// serializes the load → operate → save cycles of every tab and worker on
-    /// the origin. One that cannot get in within five seconds fails with
-    /// "Database is busy" rather than waiting behind a wedged tab forever.
+    /// serializes the load → operate → save cycles of every tab on the origin.
+    /// One that cannot get in within five seconds fails with "Database is busy"
+    /// rather than waiting behind a wedged tab forever. An engine cannot be
+    /// created in a web worker.
     ///
     /// That guarantee needs a secure context, which is where `navigator.locks`
     /// exists at all: `https`, or `http` on `localhost`. Served over plain
@@ -3456,8 +3457,9 @@ impl MlsEngine {
     /// first, so there an entry that does not decrypt fails this one too. Fails
     /// when nothing is stored under the ID.
     ///
-    /// Private keys of update proposals that package 4.2.0 and earlier left behind
-    /// stay: `SECURITY.md`, known limitation 22.
+    /// Two kinds of private keys of update proposals stay: those that package
+    /// 4.2.0 and earlier left behind, and that of a proposal whose stored leaf no
+    /// longer reads. `SECURITY.md`, known limitation 22, says what they can open.
     pub async fn delete_group(
         &self,
         group_id_bytes: Vec<u8>,
@@ -4528,6 +4530,7 @@ mod group_scope_tests {
         a_group_on_a_former_code_point_makes_nothing_for_others => group_on_a_former_code_point;
         no_call_stores_the_signer_it_is_given => signers_are_not_stored;
         a_group_that_does_not_load_can_be_deleted => a_broken_group_can_be_deleted;
+        a_leaf_that_does_not_read_costs_no_other_key => an_unreadable_own_leaf;
         a_group_in_the_place_of_another_is_refused => entries_under_another_group_id;
         a_key_package_is_deleted_by_its_reference => key_package_references;
         a_key_package_with_a_former_code_point_has_its_reference => key_packages_with_a_former_code_point;
@@ -5283,6 +5286,41 @@ mod group_scope_tests {
         let again = bob.engine.delete_group(group.to_vec()).await;
         assert_eq!(again, Err("No group found in storage".to_string()));
         bob.create_group(Some(group)).await.expect("the ID is free");
+    }
+
+    /// The keys of a group's update proposals are found through its own leaf
+    /// nodes, which are one entry. One of them that does not read must not keep
+    /// the others' keys in the database, and an entry that does not read at all
+    /// must not keep the group.
+    async fn an_unreadable_own_leaf() {
+        for (damage, left) in [("one leaf", 0), ("the entry", 1)] {
+            let bob = Party::new("bob").await;
+            let group: &[u8] = b"group";
+            bob.create_group(Some(group)).await.expect("bob's group");
+            bob.engine
+                .propose_self_update(group.to_vec(), bob.signer.clone(), None, None)
+                .await
+                .expect("bob proposes");
+            assert_eq!(update_key_rows(&bob).await, 1, "a pending update needs its key");
+
+            let key = group_key(b"OwnLeafNodes", group, b"");
+            let rows = bob.engine.db().expect("open").load_for_group(group).await.expect("rows");
+            let (_, stored) = rows.into_iter().find(|(k, _)| *k == key).expect("own leaf nodes");
+            let value = if damage == "one leaf" {
+                let mut leaves: Vec<Vec<u8>> = serde_json::from_slice(&stored).expect("a list");
+                assert_eq!(leaves.len(), 1);
+                leaves.insert(0, b"not a leaf node".to_vec());
+                serde_json::to_vec(&leaves).expect("a list as JSON")
+            } else {
+                b"not a list".to_vec()
+            };
+            store_rows(&bob, group, vec![(key, value)]).await;
+            assert!(bob.epoch(group).await.is_err(), "{damage}: the group no longer loads");
+
+            bob.engine.delete_group(group.to_vec()).await.expect("it is deleted all the same");
+            assert_eq!(bob.engine.group_ids().await, Ok(vec![]), "{damage}");
+            assert_eq!(update_key_rows(&bob).await, left, "{damage}: keys left");
+        }
     }
 
     /// One group's entries under another's ID, as whoever can write to the

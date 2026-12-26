@@ -8393,8 +8393,9 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
   /// first, so there an entry that does not decrypt fails this one too. Fails
   /// when nothing is stored under the ID.
   ///
-  /// Private keys of update proposals that package 4.2.0 and earlier left behind
-  /// stay: `SECURITY.md`, known limitation 22.
+  /// Two kinds of private keys of update proposals stay: those that package
+  /// 4.2.0 and earlier left behind, and that of a proposal whose stored leaf no
+  /// longer reads. `SECURITY.md`, known limitation 22, says what they can open.
   Future<void> deleteGroup({required List<int> groupIdBytes}) =>
       RustLib.instance.api.crateApiEngineMlsEngineDeleteGroup(
         that: this,

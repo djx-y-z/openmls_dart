@@ -282,7 +282,8 @@
 - **A proposal that comes in twice is kept once** — `groupPendingProposals`
   listed it twice.
 - **`deleteGroup` deletes a group that no longer loads** — it loaded the group
-  first, so one whose entries OpenMLS could not read stayed.
+  first, so one whose entries OpenMLS could not read stayed. The private key of an
+  update proposal stays if the stored leaf it belongs to does not read.
 - **A member cannot take another member's signature key** —
   `selfUpdateWithNewSigner` and `proposeSelfUpdateWithNewSigner` refuse it, and
   `processMessage` refuses a commit that does it. All of them used to go through,
