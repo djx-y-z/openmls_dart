@@ -76,7 +76,9 @@ Optional, per platform: `make setup-android` (cargo-ndk), `make setup-web`
 # Every command this project has, with a one-line description each
 make help
 
-# The end-to-end check: this builds the native library if it is missing
+# The end-to-end check. Without the build, the tests load the released library
+# and not the one from your Rust code
+make build
 make test
 ```
 
@@ -106,7 +108,7 @@ Install it first:
 
 - Chocolatey: `choco install make`
 - Scoop: `scoop install make`
-- Or work in Git Bash or WSL, where it is already present
+- Or work in WSL, with `make` installed there (`sudo apt install make`)
 
 Then `make setup` as above.
 
@@ -358,14 +360,19 @@ make analyze
 This library uses Flutter Rust Bridge (FRB) with OpenMLS (pure Rust):
 
 - **Memory is managed automatically** by Rust's ownership system
-- **No manual cleanup needed** - FRB handles all resource deallocation
-- **No `dispose()` calls** - Rust drops resources when they go out of scope
+- **Two things are released by hand**: `MlsEngine.close()` closes the database and
+  drops its key, and `SecureBytes.dispose()` wipes its bytes. Everything else is
+  released once Dart no longer uses it
 
 When adding new Rust API functions to `MlsEngine`:
 
 - Return `Result<T, String>` for error handling (FRB converts to Dart exceptions)
-- Methods on `MlsEngine` access storage via `self.db` (EncryptedDb)
-- Storage is loaded into a SnapshotStorageProvider, operated on, then saved back
+- Methods on `MlsEngine` reach storage through `load_for_group` or `load_global`,
+  which take the locks and load a snapshot, and `commit`, which writes it back and
+  releases them. Do not go around them through `self.db`
+- Load the group with `load_group` to read it, `load_group_to_send` to make
+  something for the other members, and `load_group_to_commit` for a commit that is
+  applied at once. The last two refuse a group whose messages nobody could read
 
 Example Rust API:
 
@@ -375,9 +382,10 @@ impl MlsEngine {
         &self,
         group_id_bytes: Vec<u8>,
     ) -> Result<Vec<u8>, String> {
-        let (provider, group) = self.load_for_group(&group_id_bytes).await?;
-        // ... operate on group using provider ...
-        self.commit(&provider, Some(&group_id_bytes)).await?;
+        let provider = self.load_for_group(&group_id_bytes).await?;
+        let mut group = load_group_to_send(&group_id_bytes, &provider)?;
+        let result = /* ... operate on group using &provider ... */;
+        self.commit(provider, Some(&group_id_bytes)).await?;
         Ok(result)
     }
 }
@@ -442,6 +450,7 @@ Rust API and the Dart side does not follow until you run:
 
 ```bash
 make codegen
+make build   # or the tests refuse the old library, or load the released one
 make test
 ```
 
@@ -554,7 +563,7 @@ The CI automatically measures test coverage and can update a badge in your READM
    - Required permission: **Gists → Read and write**
 4. Add as repository secret: Settings → Secrets and variables → Actions → New repository secret → `GIST_TOKEN`
 5. Add as repository variable: Settings → Secrets and variables → Actions → Variables → New repository variable → `COVERAGE_GIST_ID` (value: the Gist ID from step 2)
-6. Update `README.md`: uncomment the coverage badge line and replace `COVERAGE_GIST_ID` with your actual Gist ID
+6. Update `README.md`: put your Gist ID into the coverage badge line at the top
 
 ### Setting up the GitHub App
 
@@ -797,12 +806,14 @@ are versioned and released separately.
    The commit/tag/push inherit your terminal, so you enter your signing passphrase
    interactively during the command.
 
-2. **Dart package (stage 2)** — after the native build succeeds:
+2. **Dart package (stage 2)** — after the native build and the `Integration Tests`
+   run it starts have succeeded:
    ```bash
    make release ARGS="--version X.Y.Z"
    ```
-   Verifies the stage-1 `openmls_frb-<crate>` release exists, validates with
-   a publish dry-run (on the clean, pre-bump tree), bumps `pubspec.yaml`,
+   Verifies the stage-1 `openmls_frb-<crate>` release exists and that the
+   integration tests passed on it, validates with a publish dry-run (on the
+   clean, pre-bump tree), bumps `pubspec.yaml`,
    finalizes the CHANGELOG (`[Unreleased]` → `[X.Y.Z]` + compare links; no empty
    `[Unreleased]` is left behind — the next unreleased change recreates it),
    installs the web module the native build released for the crate version

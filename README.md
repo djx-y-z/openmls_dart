@@ -202,7 +202,8 @@ To replace a group:
 5. Let every client publish a new key package in place of the old ones, and create
    the group again. One old key package among those you pass to `addMembers` fails
    the whole call. If you have kept the bytes of the old ones, delete their private
-   keys: `deleteKeyPackage` with the reference `keyPackageRef` returns.
+   keys once the app is on 5.0: `deleteKeyPackage` with the reference that
+   `keyPackageRef`, new in 5.0, returns.
 
 Messages your application has received and saved stay where it saved them, since
 this package stores none. Show the new group as the same conversation.
@@ -315,8 +316,8 @@ void main() async {
   // Close engine (releases DB connection and encryption key resources)
   await engine.close();
 
-  // Clean up FRB runtime (optional, for CLI apps exiting)
-  Openmls.cleanup();
+  // Shut down the FRB runtime (optional, for CLI apps that are exiting)
+  Openmls.cleanup(dispose: true);
 }
 ```
 
