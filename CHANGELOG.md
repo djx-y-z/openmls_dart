@@ -29,6 +29,7 @@
   `MlsCiphersuite.mls256DhkemP384Aes256GcmSha384P384`.
 - **SQLCipher 4.21.0 and OpenSSL 4.1.0** — in the native libraries, up from
   4.6.1 and 3.6.3. Databases of earlier releases open as they are.
+- **openmls_frb v3.0.0** — Rust FFI bindings
 
 #### Added
 
