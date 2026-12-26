@@ -28,7 +28,7 @@ runs:
         # and fails the job before anything is built — every leg of the test
         # matrix at once, and publish.yml and build-openmls.yml with
         # them, since they call this action too.
-        # Upstream: dart-lang/setup-dart#198, open; 1.8.1 does not fix it.
+        # Upstream: dart-lang/setup-dart#198, fixed in 1.8.2.
         # Nothing in this action runs `dart analyze` — that job uses the
         # FVM-pinned SDK — so the matcher buys nothing here even when it works.
         # Quoted: the action compares the input against the literal 'false'.

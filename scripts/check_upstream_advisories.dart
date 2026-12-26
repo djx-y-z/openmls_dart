@@ -4,8 +4,8 @@
 /// upstream crates rust/Cargo.lock resolves.
 ///
 /// Reads `openmls/openmls`'s own advisory list, which neither
-/// `make rust-audit` (RustSec) nor Dependabot (GitHub's global database) is
-/// guaranteed to see — see `src/upstream_advisories.dart`.
+/// `make rust-audit` (RustSec) nor Dependabot's alerts (GitHub's global
+/// database) are guaranteed to see — see `src/upstream_advisories.dart`.
 ///
 /// Usage:
 ///   fvm dart scripts/check_upstream_advisories.dart [options]

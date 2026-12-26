@@ -1827,6 +1827,109 @@ void _breakingContradictionTests() {
     });
   });
 
+  group('releaseMovesFrom', () {
+    String own(String name, List<String> dependencies) =>
+        '[[package]]\nname = "$name"\nversion = "7.0.0"\ndependencies = [\n'
+        '${dependencies.map((d) => ' "$d",\n').join()}]\n';
+    String reg(String name, String version) =>
+        '[[package]]\n'
+        'name = "$name"\n'
+        'version = "$version"\n'
+        'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        'dependencies = [\n "deep",\n]\n';
+    String git(String name, String rev) =>
+        '[[package]]\n'
+        'name = "$name"\n'
+        'version = "0.1.0"\n'
+        'source = "git+https://github.com/owner/upstream?tag=v1#$rev"\n';
+
+    test('counts every move and names the direct ones and the C code', () {
+      final moves = releaseMovesFrom(
+        [
+          own('wrapper_frb', ['direct', 'dropped', 'upstream-core']),
+          reg('direct', '1.0.0'),
+          reg('dropped', '1.0.0'),
+          reg('deep', '1.0.0'),
+          reg('openssl-src', '300.5.4+3.5.4'),
+          reg('unused-sys', '0.1.0'),
+          reg('same', '2.0.0'),
+          git('upstream-core', 'aaaaaaa1111'),
+        ].join('\n'),
+        [
+          // A crate with two versions in the graph is listed with its number.
+          own('wrapper_frb', ['direct', 'fresh 0.1.0', 'upstream-core']),
+          reg('direct', '1.1.0'),
+          reg('deep', '1.0.1'),
+          reg('fresh', '0.1.0'),
+          reg('openssl-src', '400.1.0+4.1.0'),
+          reg('same', '2.0.0'),
+          git('upstream-core', 'bbbbbbb2222'),
+        ].join('\n'),
+        crateName: 'wrapper_frb',
+        upstream: {'upstream-core'},
+      );
+      expect(moves.total, 7);
+      expect(
+        [for (final (:name, :change) in moves.notable) '$name $change'],
+        [
+          'direct 1.0.0 → 1.1.0',
+          'dropped removed (was 1.0.0)',
+          'fresh 0.1.0, added',
+          'openssl-src 300.5.4+3.5.4 → 400.1.0+4.1.0',
+          'unused-sys removed (was 0.1.0)',
+        ],
+      );
+    });
+
+    test('names a crate from git by its commit', () {
+      final moves = releaseMovesFrom(
+        [
+          own('wrapper_frb', ['forked']),
+          git('forked', 'aaaaaaa1111'),
+        ].join('\n'),
+        [
+          own('wrapper_frb', ['forked']),
+          git('forked', 'bbbbbbb2222'),
+        ].join('\n'),
+        crateName: 'wrapper_frb',
+      );
+      expect(
+        moves.notable.single.change,
+        '0.1.0 (owner/upstream @aaaaaaa) → 0.1.0 (owner/upstream @bbbbbbb)',
+      );
+    });
+
+    test('takes only its own list for the direct dependencies', () {
+      // The stanza before it, and one without a list, must lend it nothing.
+      final lock = [
+        own('other_frb', ['deep']),
+        '[[package]]\nname = "wrapper_frb"\nversion = "7.0.0"\n',
+        reg('deep', '1.0.0'),
+      ].join('\n');
+      final moves = releaseMovesFrom(
+        lock,
+        lock.replaceFirst(
+          'name = "deep"\nversion = "1.0.0"',
+          'name = "deep"\nversion = "1.0.1"',
+        ),
+        crateName: 'wrapper_frb',
+      );
+      expect(moves.total, 1);
+      expect(moves.notable, isEmpty);
+    });
+
+    test('reports nothing when nothing moved', () {
+      final lock = [
+        own('wrapper_frb', ['deep']),
+        reg('deep', '1.0.0'),
+        git('upstream-core', 'aaaaaaa1111'),
+      ].join('\n');
+      final moves = releaseMovesFrom(lock, lock, crateName: 'wrapper_frb');
+      expect(moves.total, 0);
+      expect(moves.notable, isEmpty);
+    });
+  });
+
   group('insertChangelogEntry places the upstream Highlights line', () {
     // The shape of v0.105.0's pull request: the release window already carried
     // two headline bullets, one of them multi-line, and the previous bump's

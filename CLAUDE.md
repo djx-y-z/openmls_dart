@@ -366,17 +366,15 @@ Android and iOS jobs are to fail on it, saying the app sent nothing for 8 minute
 `Watchdog self-test: …`, which `make release` never counts. Run it again after a
 Flutter update.
 
-⚠ **For Android, check the runner image before anything else.** GitHub has served
-two ubuntu-26.04 images at once, measured in a project generated from this
-template: `20261025.179` (145 GB disk, `/tmp` on it) and `20261018.50` (72 GB,
-`/tmp` in a 7.7 GB tmpfs). Both Android jobs that landed on the older one failed.
-API 36 failed with "No space left on device" while unpacking its system image,
-which went through that `/tmp`. API 24 failed with an install that hung in both
-tries. That job had 14 GB free on the disk and an empty `/tmp`, so it was not
-short of space, and no cause was found. On the newer images, one Android job in 32
-failed: API 36, with the emulator gone offline. The job prints its image first,
-and temporary files go to the disk. A cause bound to the runner fails every try on
-it, so re-run the job instead.
+⚠ **An Android job whose log stops at "Installing" did not fail on the package.**
+The install never returned, before any code of the app had run, and the next
+tries, on the same machine, often stop there too: re-run the job. Counted on
+2026-12-26 over the API 24 jobs of two projects generated from this template: 5 of
+95 met one under adb 37.0.1, and 31 of 187 since 37.0.3 replaced it on 2026-11-19.
+What makes it hang is not known. The job prints its adb, and its runner image
+first: GitHub has served two at once, and on the smaller one (72 GB, `/tmp` in a
+7.7 GB tmpfs) API 36 failed with "No space left on device" while unpacking its
+system image. Temporary files go to the disk since.
 
 
 ### Rust Quality
@@ -584,6 +582,8 @@ make release-frb ARGS="--version X.Y.Z --no-push"  # local only
 
 Bumps `rust/Cargo.toml`, stamps the CHANGELOG highlight, signs a commit + tag
 `openmls_frb-X.Y.Z`, and pushes — which triggers the native build workflow.
+Before its question it lists the direct dependencies and the C code that moved
+since the last release, and says when the newest Rust has not been through `Tests`.
 Choose `X.Y.Z` by SemVer of the FFI surface (a non-empty `lib/src/rust/` codegen
 diff since the last frb release means the wire signature moved).
 
@@ -786,7 +786,8 @@ described as our features.
 - openmls/openmls's own security advisories are read daily
   (`make check-upstream-advisories`, a job of `check-openmls-updates.yml`)
   and held against the crates `rust/Cargo.lock` resolves. `make rust-audit`
-  reads RustSec and Dependabot reads GitHub's global database, and an advisory
+  reads RustSec, and Dependabot's alerts, which `make setup-repo-protections`
+  turns on, read GitHub's global database; an advisory
   an upstream publishes only in its own repository reaches neither until
   someone files it there. A covered version, a range the check cannot read and
   a fetch that failed all turn the run red; drafts are never asked for

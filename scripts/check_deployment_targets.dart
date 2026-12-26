@@ -3,7 +3,10 @@
 /// Check platform deployment target consistency across all project files.
 ///
 /// Reads expected versions from `.copier-answers.yml` and verifies all
-/// locations where deployment targets are set match the source of truth.
+/// locations where deployment targets are set match the source of truth. The
+/// example app's Xcode projects may name a newer one, and with Xcode 27 they
+/// have to: it builds nothing below iOS 15 or macOS 12, while the library goes
+/// on supporting what the answers say.
 ///
 /// Usage:
 ///   fvm dart run scripts/check_deployment_targets.dart [options]
@@ -241,6 +244,7 @@ class _FileCheck {
     required this.pattern,
     required this.replacement,
     this.versionGroup = 1,
+    this.orNewer = false,
   });
 
   final String label;
@@ -255,6 +259,16 @@ class _FileCheck {
 
   /// Which capture group contains the version number (1-based).
   final int versionGroup;
+
+  /// Whether a newer version than the expected one passes too.
+  final bool orNewer;
+
+  /// Whether [match], an occurrence of [pattern], holds what it should.
+  bool accepts(Match match, String expected) {
+    final found = match.group(versionGroup)!;
+    return found == expected ||
+        (orNewer && compareVersions(found, expected) > 0);
+  }
 }
 
 class _CheckResult {
@@ -292,14 +306,7 @@ List<_FileCheck> _buildIosChecks(String expected) {
       relativePath: 'example/ios/Runner.xcodeproj/project.pbxproj',
       pattern: RegExp(r'IPHONEOS_DEPLOYMENT_TARGET\s*=\s*([0-9.]+)\s*;'),
       replacement: (v) => 'IPHONEOS_DEPLOYMENT_TARGET = $v;',
-    ),
-    _FileCheck(
-      label: 'iOS AppFrameworkInfo.plist',
-      relativePath: 'example/ios/Flutter/AppFrameworkInfo.plist',
-      pattern: RegExp(
-        r'<key>MinimumOSVersion</key>\s*\n\s*<string>([^<]+)</string>',
-      ),
-      replacement: (v) => '<key>MinimumOSVersion</key>\n  <string>$v</string>',
+      orNewer: true,
     ),
     _FileCheck(
       label: 'README iOS version',
@@ -325,6 +332,7 @@ List<_FileCheck> _buildMacosChecks() {
       relativePath: 'example/macos/Runner.xcodeproj/project.pbxproj',
       pattern: RegExp(r'MACOSX_DEPLOYMENT_TARGET\s*=\s*([0-9.]+)\s*;'),
       replacement: (v) => 'MACOSX_DEPLOYMENT_TARGET = $v;',
+      orNewer: true,
     ),
     _FileCheck(
       label: 'README macOS version',
@@ -395,8 +403,8 @@ _CheckResult _checkFile(_FileCheck check, String expected) {
   }
 
   for (final match in matches) {
-    final found = match.group(check.versionGroup)!;
-    if (found != expected) {
+    if (!check.accepts(match, expected)) {
+      final found = match.group(check.versionGroup)!;
       logError('[MISMATCH] ${check.label}: $found (expected $expected)');
       return _CheckResult(
         check: check,
@@ -419,6 +427,7 @@ void _updateFile(_FileCheck check, String expected) {
   var content = file.readAsStringSync();
 
   content = content.replaceAllMapped(check.pattern, (match) {
+    if (check.accepts(match, expected)) return match.group(0)!;
     // Build the replacement by substituting the version in the template
     var result = check.replacement(expected);
     // Replace backreference placeholders ${N} with actual match groups
@@ -475,13 +484,12 @@ Examples:
 Files checked:
   iOS (ios_min_version):
     1. .github/workflows/build-openmls.yml (IPHONEOS_DEPLOYMENT_TARGET)
-    2. example/ios/Runner.xcodeproj/project.pbxproj
-    3. example/ios/Flutter/AppFrameworkInfo.plist
-    4. README.md platform table
+    2. example/ios/Runner.xcodeproj/project.pbxproj (or newer)
+    3. README.md platform table
 
   macOS (macos_min_version):
     1. .github/workflows/build-openmls.yml (MACOSX_DEPLOYMENT_TARGET)
-    2. example/macos/Runner.xcodeproj/project.pbxproj
+    2. example/macos/Runner.xcodeproj/project.pbxproj (or newer)
     3. README.md platform table
 
   Android (android_min_sdk):

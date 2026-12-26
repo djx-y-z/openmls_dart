@@ -2,8 +2,8 @@
 // crates rust/Cargo.lock resolves.
 //
 // Nothing else here reads them. `make rust-audit` and `make rust-deny` read
-// the RustSec database, and Dependabot reads GitHub's global advisory
-// database, which takes only what GitHub has reviewed. An upstream that
+// the RustSec database, and Dependabot's alerts, where they are on, GitHub's
+// global one, which takes only what GitHub has reviewed. An upstream that
 // publishes its advisories in its own repository reaches neither of them
 // until someone files them there: measured 2026-10-21 on one upstream, three
 // of the five advisories it had published answered 404 from the global

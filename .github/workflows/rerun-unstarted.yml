@@ -10,25 +10,28 @@
 # On 2026-12-14 it was six job runs of a release's checks of the published
 # package, in two attempts after the upload: the version was on pub.dev, and
 # the release's run stayed red until they were re-run by hand.
+# On 2026-12-26 a release needed it at every step: its native build twice, its
+# publishing run once, each re-run by hand.
 #
 # Running such a job again cannot hide anything, since nothing in it ran, so
-# this does it, twice at most (`run_attempt < 3`). Possibly only once: GitHub
-# may not report the end of an attempt this workflow started, as it reports no
-# other event a workflow's own token causes. The first live case will show it.
+# this does it, five times at most (`run_attempt < 6`): a shortage can outlast
+# two re-runs, as it did for two runs on 2026-12-24.
+#
+# In a release too, before its upload as well as after. What a release publishes
+# waits in its environment for an approval (`make setup-repo-protections`), and
+# a re-run brings it no further than there. In a repository without those
+# environments the push of the tag publishes by itself, and so does this.
 #
 # Left as they are:
 # - a run in which any job failed after it had started, which is for a person
 #   to read; the jobs that drive a device already retried what the device or
 #   the connection broke;
 # - a cancelled run, which concludes `cancelled` rather than `failure`;
-# - a run of `publish.yml` in which a job failed that is not a check of the
-#   published package (`verify-published`, `verify-published-on-stable`): the
-#   jobs before the upload hold the release, and running one again would queue
-#   the upload with it, which is for the person releasing to start;
 # - a run a newer one has replaced. It is not worth a runner, and in a pull
 #   request's concurrency group its re-run would cancel the newer one. "Newer"
-#   means of the same branch from the same repository: two forks' `main` are
-#   not one branch. A run another workflow's completion started is different:
+#   means started later by the same event for the same branch of the same
+#   repository: two forks' `main` are not one branch, and a run started by hand
+#   may test something else. A run another workflow's completion started differs:
 #   they are all recorded on the default branch, and each tests what its title
 #   names (the binaries of one release), so only a newer run with the same
 #   title replaces it. Without that, any later native build would leave the
@@ -44,7 +47,11 @@ name: Re-run jobs that got no runner
 
 on:
   workflow_run:
-    workflows: ["Tests", "Integration Tests", "Publish to pub.dev"]
+    workflows:
+      - Tests
+      - Integration Tests
+      - Build openmls FRB Libraries
+      - Publish to pub.dev
     types: [completed]
 
 # Re-running needs actions: write; the annotations that say why a job never
@@ -57,7 +64,7 @@ jobs:
   rerun:
     if: >-
       github.event.workflow_run.conclusion == 'failure' &&
-      github.event.workflow_run.run_attempt < 3
+      github.event.workflow_run.run_attempt < 6
     runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
@@ -72,31 +79,57 @@ jobs:
           EVENT: ${{ github.event.workflow_run.event }}
           HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
           TITLE: ${{ github.event.workflow_run.display_title }}
-          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+          RUN_NUMBER: ${{ github.event.workflow_run.run_number }}
         run: |
           set -euo pipefail
 
-          # The newest run this one competes with (see the top of this file).
-          # The repository and the title, which a fork controls, are compared
-          # inside jq, read from the environment.
-          if [ "$EVENT" = workflow_run ]; then
-            newest=$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" \
-              -f event="$EVENT" -f per_page=50 \
-              --jq '[.workflow_runs[] | select(.display_title == env.TITLE)][0].id // empty')
-          else
-            newest=$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" \
-              -f branch="$BRANCH" -f event="$EVENT" -f per_page=50 \
-              --jq '[.workflow_runs[] | select(.head_repository.full_name == env.HEAD_REPO)][0].id // empty')
+          # What GitHub answers, asked for up to three times. It ends a request
+          # that takes it ten seconds, and listing a release's jobs comes close.
+          ask() {
+            local answer try
+            for try in 1 2 3; do
+              if answer=$(gh api "$@"); then
+                printf '%s\n' "$answer"
+                return
+              fi
+              [ "$try" = 3 ] || sleep $((try * 15))
+            done
+            return 1
+          }
+
+          # `gh run rerun` acts on the newest attempt, and the rest of this judges
+          # the one it was started for: run again by hand a day later, it would
+          # restart jobs whose failure nobody has read.
+          current=$(ask "repos/$REPO/actions/runs/$RUN_ID" --jq .run_attempt)
+          if [ "$current" != "$ATTEMPT" ]; then
+            echo "Run $RUN_ID is at attempt $current by now, so attempt $ATTEMPT is left as it is."
+            exit 0
           fi
-          if [ "$newest" != "$RUN_ID" ]; then
-            echo "Run $RUN_ID is no longer the newest of its kind (run ${newest:-none of the last 50} is), so it is left as it is."
+
+          # A newer run this one competes with (see the top of this file), known by
+          # its number and not by its place: GitHub has answered with an older run
+          # first, and main stayed red over a run nothing had replaced. The
+          # repository and the title, which a fork controls, are compared inside
+          # jq, read from the environment.
+          if [ "$EVENT" = workflow_run ]; then
+            newer=$(ask -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" \
+              -f event="$EVENT" -f per_page=50 \
+              --jq '[.workflow_runs[] | select(.display_title == env.TITLE and .run_number > (env.RUN_NUMBER | tonumber)) | .id] | max // empty')
+          else
+            newer=$(ask -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" \
+              -f branch="$BRANCH" -f event="$EVENT" -f per_page=50 \
+              --jq '[.workflow_runs[] | select(.head_repository.full_name == env.HEAD_REPO and .run_number > (env.RUN_NUMBER | tonumber)) | .id] | max // empty')
+          fi
+          if [ -n "$newer" ]; then
+            echo "Run $newer has replaced run $RUN_ID, so it is left as it is."
             exit 0
           fi
 
           # Every job of this attempt that neither passed nor was skipped: its
-          # id, how many steps it ran, its name.
-          failed=$(gh api --paginate \
-            "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+          # id, how many steps it ran, its name. In small pages: 53 jobs of a
+          # release on one page took GitHub 8 to 11 seconds.
+          failed=$(ask --paginate \
+            "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=20" \
             --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | [.id, (.steps | length), .name] | @tsv')
           if [ -z "$failed" ]; then
             echo "No job failed in attempt $ATTEMPT."
@@ -105,26 +138,13 @@ jobs:
 
           count=0
           while IFS=$'\t' read -r id steps name; do
-            # In a release's run, its checks of the published package alone
-            # (see the top of this file). The rerun below takes every job that
-            # failed, so one other job leaves the whole run. The run is known
-            # by its file: its name is its run-name when a workflow sets one.
-            if [ "$WORKFLOW_PATH" = .github/workflows/publish.yml ]; then
-              case "$name" in
-                'verify-published / '* | 'verify-published-on-stable / '*) ;;
-                *)
-                  echo "Job \"$name\" of a release is not a check of the published package, so the run is left as it is."
-                  exit 0
-                  ;;
-              esac
-            fi
             if [ "$steps" -gt 0 ]; then
               echo "Job \"$name\" started and failed, so the run is left as it is."
               exit 0
             fi
             # Read whole, not piped into grep -q: an early exit there would
             # kill gh, and pipefail would read that as no match.
-            messages=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')
+            messages=$(ask "repos/$REPO/check-runs/$id/annotations" --jq '.[].message')
             if ! grep -q 'was not acquired by Runner' <<< "$messages"; then
               echo "Job \"$name\" never started, but not for want of a runner, so the run is left as it is."
               exit 0
@@ -134,4 +154,8 @@ jobs:
           done <<< "$failed"
 
           echo "::notice::Running again the $count job(s) of attempt $ATTEMPT that never got a runner."
-          gh run rerun "$RUN_ID" --failed --repo "$REPO"
+          if ! answer=$(gh run rerun "$RUN_ID" --failed --repo "$REPO" 2>&1); then
+            echo "gh: $answer"
+            # Somebody has re-run it in the meantime, which is what this wanted.
+            grep -q 'already running' <<< "$answer" || exit 1
+          fi

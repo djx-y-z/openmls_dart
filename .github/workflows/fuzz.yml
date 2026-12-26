@@ -84,7 +84,7 @@ jobs:
       - name: Setup nightly Rust
         # SHA-pinned; the tag normally selects the toolchain, so it is passed
         # explicitly via the `toolchain` input instead.
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # master 2026-07
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master 2026-12
         with:
           toolchain: nightly
 
