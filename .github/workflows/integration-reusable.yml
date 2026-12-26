@@ -432,11 +432,13 @@ jobs:
   # runner's disk, which a system image unpacked in that tmpfs would need.
   #
   # ⚠ AN INSTALL THAT NEVER RETURNS IS NOT THE PACKAGE. The log stops at
-  # "Installing", before any code of the app has run, and the next tries, on the
-  # same machine, often stop there too. Counted on 2026-12-26 over the API 24
-  # jobs of two generated projects: 5 of 95 met one under adb 37.0.1, and 31 of
-  # 187 since 37.0.3 replaced it on 2026-11-19. What makes it hang is not known,
-  # so the job prints its adb as well. Re-run the job.
+  # "Installing", before any code of the app has run. Counted on 2026-12-26 over
+  # the API 24 jobs of two generated projects: 5 of 95 met one under adb 37.0.1,
+  # and 31 of 187 since 37.0.3 replaced it on 2026-11-19. It is the streamed
+  # install, adb's default from API 24 on: measured the same day on 20 machines
+  # with two installs of each kind, it hung on 7 of them and `--no-streaming` on
+  # none. Flutter has no option for that, so a script adds it, on the leg that was
+  # measured. Should one hang all the same, re-run the job.
   #
   # ⚠ So each run is judged on what the app reported (`make test-example-ci`), and
   # only a run that never got that far is tried again, on a new emulator, up to
@@ -532,6 +534,23 @@ jobs:
       # Not pinned: whatever Google publishes that day (see the installs above).
       - name: Print the version of adb
         run: adb version
+
+      # In adb's place, since Flutter calls it by its path. See the notes above.
+      - name: Install without streaming on API 24
+        if: matrix.api == 24
+        run: |
+          cd "$ANDROID_SDK_ROOT/platform-tools"
+          mv adb adb.real
+          cat > adb <<'EOF'
+          #!/bin/bash
+          real="${0%/*}/adb.real"
+          if [ "$1" = -s ] && [ "$3" = install ]; then
+            exec "$real" -s "$2" install --no-streaming "${@:4}"
+          fi
+          exec "$real" "$@"
+          EOF
+          chmod +x adb
+          adb version
 
       # Every NDK and CMake the builds below use, before them, each try starting
       # from nothing. Flutter has Gradle fetch the NDK its plugin names

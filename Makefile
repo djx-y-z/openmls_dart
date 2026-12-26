@@ -660,11 +660,20 @@ test-web:
 # project names. Flutter hands a FLUTTER_XCODE_… variable to xcodebuild as a
 # setting of every target, so all of them get the app's, or the lowest that Xcode
 # takes where the app names an older one, as `flutter create` of 3.38 writes it.
+#
+# ⚠ No $(shell …) inside an exported variable: make 4.4 then looks the variable up
+# in its own environment, reading past the end of every string there that is shorter
+# than the name, and on Linux the last of them ends where the process's memory does.
+# So the values are read once, as make starts, and only where there is an Xcode.
+ifneq ($(wildcard /usr/bin/xcrun),)
 example_apple_target = $(shell cat $(EXAMPLE_DIR)/$(2)/Runner.xcodeproj/project.pbxproj 2>/dev/null | \
 	awk -v m=$(3) '/$(1)_DEPLOYMENT_TARGET = / { sub(/;/, "", $$3); if ($$3 + 0 > m + 0) m = $$3 } END { print m }')
+example_ios_target := $(call example_apple_target,IPHONEOS,ios,15.0)
+example_macos_target := $(call example_apple_target,MACOSX,macos,12.0)
 xcode_example_targets = test-example test-example-ci drive-example build-example coverage-example package-example-ios package-example-macos
-$(xcode_example_targets): export FLUTTER_XCODE_IPHONEOS_DEPLOYMENT_TARGET = $(call example_apple_target,IPHONEOS,ios,15.0)
-$(xcode_example_targets): export FLUTTER_XCODE_MACOSX_DEPLOYMENT_TARGET = $(call example_apple_target,MACOSX,macos,12.0)
+$(xcode_example_targets): export FLUTTER_XCODE_IPHONEOS_DEPLOYMENT_TARGET = $(example_ios_target)
+$(xcode_example_targets): export FLUTTER_XCODE_MACOSX_DEPLOYMENT_TARGET = $(example_macos_target)
+endif
 
 # Run example/integration_test/ on a device. `make test` runs the library on the
 # Dart VM; this runs it inside an app, so it goes through what a consumer's build

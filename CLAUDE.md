@@ -367,14 +367,17 @@ Android and iOS jobs are to fail on it, saying the app sent nothing for 8 minute
 Flutter update.
 
 ⚠ **An Android job whose log stops at "Installing" did not fail on the package.**
-The install never returned, before any code of the app had run, and the next
-tries, on the same machine, often stop there too: re-run the job. Counted on
-2026-12-26 over the API 24 jobs of two projects generated from this template: 5 of
-95 met one under adb 37.0.1, and 31 of 187 since 37.0.3 replaced it on 2026-11-19.
-What makes it hang is not known. The job prints its adb, and its runner image
-first: GitHub has served two at once, and on the smaller one (72 GB, `/tmp` in a
-7.7 GB tmpfs) API 36 failed with "No space left on device" while unpacking its
-system image. Temporary files go to the disk since.
+The install never returned, before any code of the app had run: re-run the job.
+Up to template v4.30.0 one API 24 job in six met it since adb 37.0.3 came out on
+2026-11-19. It is adb's streamed install, measured on 2026-12-26 on 20 machines
+with two installs of each kind: it hung on 7 of them, and `--no-streaming` on none.
+Flutter has no option for that, so on API 24 the job puts a script in adb's place
+that adds it.
+
+⚠ **An Android job prints its runner image first.** GitHub has served two at once,
+and on the smaller one (72 GB, `/tmp` in a 7.7 GB tmpfs) API 36 failed with "No
+space left on device" while unpacking its system image. Temporary files go to the
+disk since.
 
 
 ### Rust Quality
