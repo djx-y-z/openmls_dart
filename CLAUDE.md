@@ -822,6 +822,7 @@ This project uses a **snapshot pattern** for MLS storage (vs Wire's 18+ entity t
 |------|---------|
 | `rust/src/snapshot_storage.rs` | SnapshotStorageProvider (HashMap-based StorageProvider impl) |
 | `rust/src/encrypted_db.rs` | EncryptedDb (SQLCipher native, IDB+AES-GCM WASM) |
+| `rust/src/web_upgrade.rs` | Opening the web database, and the upgrade of an earlier release's |
 | `rust/src/api/engine.rs` | MlsEngine (load → operate → commit cycle) |
 | `rust/src/hybrid_crypto.rs` | HybridCrypto (RustCrypto for every suite but X-Wing; X-Wing PQ KEM → libcrux, lazy init) |
 
@@ -849,7 +850,7 @@ The ratchet tree and the message secrets grow with the members, and every past e
 
 ### Database migrations
 
-Schema version tracked in `LATEST_SCHEMA_VERSION` constant (`encrypted_db.rs`). Migrations run automatically on `EncryptedDb::open()`. Use the `/add-db-migration` skill when changing storage schema or data format.
+Migrations run automatically on `EncryptedDb::open()`. The two platforms count on their own: native in `LATEST_SCHEMA_VERSION` (`encrypted_db.rs`), the web in `BOUND` (`web_upgrade.rs`), which is also the number IndexedDB keeps with the database. ⚠ A new number on the web shuts every earlier release out of the database, tabs that are still open included. Use the `/add-db-migration` skill when changing storage schema or data format.
 
 ## Feature Graph Gate
 

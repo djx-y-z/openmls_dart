@@ -9280,10 +9280,13 @@ class MlsEngineImpl extends RustOpaque implements MlsEngine {
     proposalRefBytes: proposalRefBytes,
   );
 
-  /// Return the database schema version.
+  /// The version of the database's format. Useful for diagnostics.
   ///
-  /// After a successful `create()`, this is always `LATEST_SCHEMA_VERSION`.
-  /// Useful for diagnostics and debugging migration issues.
+  /// 1 on native. On the web it is 2, in which every value is encrypted for
+  /// the entry it is stored under. `create` upgrades a database that openmls
+  /// 5.0.0 or an earlier release made. If that does not succeed, it changes
+  /// nothing, the engine works in the old format and this returns 1. The next
+  /// `create` tries again.
   int schemaVersion() =>
       RustLib.instance.api.crateApiEngineMlsEngineSchemaVersion(that: this);
 

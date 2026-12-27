@@ -328,7 +328,7 @@ All MLS state is stored in a Rust-owned encrypted database via `MlsEngine`:
 | Platform | Backend | Encryption |
 |----------|---------|------------|
 | Native (iOS, Android, macOS, Linux, Windows) | SQLCipher | AES-256 full-database encryption |
-| Web (WASM) | IndexedDB | AES-256-GCM per-value encryption via `crypto.subtle` |
+| Web (WASM) | IndexedDB | AES-256-GCM via `crypto.subtle`, each value for the entry it is stored under |
 
 ```dart
 // Create engine with a 32-byte encryption key.
@@ -351,7 +351,7 @@ await engine.close();
 final engine2 = await MlsEngine.create(dbPath: 'mls_data.db', encryptionKey: myKey);
 ```
 
-On WASM, the encryption key is imported as a **non-extractable `CryptoKey`** via the Web Crypto API. The engine zeroizes its copies of the raw key right after the import; one more, in the buffer that brought the key over from Dart, can stay in WASM memory until something overwrites it ([SECURITY.md](SECURITY.md), known limitation 10).
+On WASM, the encryption key is imported as a **non-extractable `CryptoKey`** via the Web Crypto API. The engine zeroizes its copies of the raw key right after the import, and before `create` returns also the cipher it has made from it for the upgrade of an old database. One more copy of the key, in the buffer that brought it over from Dart, can stay in WASM memory until something overwrites it ([SECURITY.md](SECURITY.md), known limitation 10).
 
 ### Web: ask the browser to keep the database
 
@@ -378,6 +378,13 @@ Future<bool> keepStorage() async {
 The browser decides. Firefox asks the user, and Chrome goes by how the site is
 used. Safari does it for a web app that the user has added to the home screen or
 the Dock; for a page in a tab, do not count on it.
+
+The database can also go while your application runs: the browser deletes it, the
+user clears the site's data, or another tab does it. Every call of the engine then
+fails with *"The database of this engine has been deleted"*, and `isClosed()` still
+returns `false`. If the user is still signed in, create the engine again. It starts
+with an empty database, and engines of the same account in other tabs go on with
+that one.
 
 ### Receiving a message without losing it
 
@@ -476,20 +483,65 @@ commits it only after checking it against the release's checksums and its build
 attestation, and the publish workflow checks it again before the upload (see
 [SECURITY.md](SECURITY.md)).
 
-### Web: protection against a second tab needs a secure context
+### Web: databases of 5.0.0 and earlier are upgraded, and there is no way back
+
+Since 5.1.0 every value in the web database is encrypted for the entry it is
+stored under, so that nobody can put one in another's place
+([SECURITY.md](SECURITY.md), known limitation 26). `MlsEngine.create` upgrades a
+database that an earlier release made. Your application has nothing to call, but
+it should know this:
+
+- **openmls 5.0.0 and earlier cannot open an upgraded database.** Every call
+  fails with a `VersionError` and changes nothing. If you have to take your site
+  back to an earlier state, build that state with openmls 5.1.0.
+- **Look at what the build that is out now does when `create` fails.** If it
+  deletes the database and starts over, it will do that to an upgraded one, from a
+  tab that is still open for example, and the groups are gone. Then ship a build
+  that does not, and upgrade only once no page runs the old one any more.
+- **All pages of the site that use the database need the new release.** A tab
+  that was open while you deployed keeps running the old code, and gets that
+  error until it is reloaded. The same goes for a service worker or a cache that
+  still serves the old build, or only its `assets/packages/openmls/wasm/`, for a
+  gradual rollout that sends the same browser back to it, and for an application
+  under another path of the same origin.
+- **The upgrade happens as a whole or not at all.** If the tab is closed, the
+  browser is killed, there is no room, or an entry does not decrypt, the database
+  stays as it was. The engine then works with it the way 5.0.0 did, writes the
+  reason to the browser's console, and the next `create` tries again.
+  `schemaVersion()` returns 2 for an upgraded database and 1 for one that still
+  waits.
+- **It takes a moment, once.** In Chrome on a laptop, 1 MB took 0.2 seconds, and
+  1.2 with the CPU slowed down six times; 10 MB took 2.4 seconds, and 9. Other
+  tabs wait meanwhile: a call of theirs fails with *"Database is busy"* after five
+  seconds, and `create` after 30.
+- **It needs room**: for a while up to four times as much as the database holds, on
+  top of what is there. In Chrome it begins only if the site may store that much.
+  Firefox and Safari do not tell in advance, and there an upgrade that finds no room
+  is taken back. How much the disk itself has left, no browser says. If it runs
+  full, `create` can fail until there is room, and Chrome may delete what sites have
+  stored. So
+  [ask the browser to keep the database](#web-ask-the-browser-to-keep-the-database)
+  before that `create`.
+- **If `create` fails, keep the database** and try again later: the groups in it are
+  as they were. One error is new: *"The browser did not open the database in time"*,
+  after 30 seconds, when another tab or other code in the page keeps the database
+  open.
+- **A copy of the database under another name does not open.** The name is part
+  of what the values are encrypted for.
+
+### Web: a secure context, and more than one tab
+
+Serve the application over `https`, or from `localhost`. On any other page the
+browser offers no `crypto.subtle`, and `MlsEngine.create` fails.
 
 Every tab of an origin runs its own WASM instance against one IndexedDB
-database, so two of them can interleave their load → operate → save cycles and
+database, so two of them could interleave their load → operate → save cycles and
 lose each other's group state. Every operation therefore takes an exclusive
 [Web Lock](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) named
 after the database, and the tabs queue instead — one that cannot get in within
-five seconds fails with *"Database is busy"*.
-
-`navigator.locks` exists only in a **secure context**: `https`, or `http` at
-`localhost`. Served over plain `http` from any other host the API is absent and
-operations run without the guarantee rather than failing, which is what a second
-tab was exposed to before the lock existed. Serve the application from a secure
-origin. See [SECURITY.md](SECURITY.md) for the full statement.
+five seconds fails with *"Database is busy"*. Browsers have Web Locks since
+Chrome 69, Firefox 96 and Safari 15.4; in an older one, operations run without
+that guarantee. See [SECURITY.md](SECURITY.md) for the full statement.
 
 ## Building from Source
 

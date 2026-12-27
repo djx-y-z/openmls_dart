@@ -73,6 +73,12 @@ openmls_libcrux_crypto = { version = "0.5.0", features = ["draft-ietf-mls-pq-cip
 rusqlite = { version = "0.44", features = ["bundled-sqlcipher-vendored-openssl"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# The upgrade of a web database runs inside one IndexedDB transaction, which ends
+# as soon as its script waits for anything else, `crypto.subtle` included. So it
+# needs an AES-GCM that answers at once (`src/web_upgrade.rs`). The one
+# openmls_rust_crypto already brings: move the two together. `zeroize` wipes the
+# key schedule.
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
 # OpenMLS requires `js` feature for WASM: enables fluvio_wasm_timer for time access
 # Cargo merges features from [dependencies] and [target.*.dependencies]
 openmls = { version = "=0.10.0", features = ["js"] }
@@ -111,6 +117,8 @@ web-sys = { version = "0.3", features = [
     "console", "Window", "Performance",
     "Crypto", "SubtleCrypto", "CryptoKey",
     "AesGcmParams",
+    "Blob", "DomException", "Event",
+    "IdbDatabase", "IdbObjectStore", "IdbRequest", "IdbTransaction",
 ] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

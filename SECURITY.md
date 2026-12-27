@@ -78,7 +78,7 @@ throw Exception('Key operation failed');
 | Platform | Backend | Encryption |
 |----------|---------|------------|
 | Native | SQLCipher | AES-256 full-database encryption |
-| Web (WASM) | IndexedDB | AES-256-GCM per-value encryption via `crypto.subtle` |
+| Web (WASM) | IndexedDB | AES-256-GCM via `crypto.subtle`, each value for the entry it is stored under |
 
 ```dart
 // Provide a 32-byte encryption key. Store it in platform secure storage
@@ -159,10 +159,12 @@ Consequences worth knowing:
 
 A tab is opened and closed by the person using the application rather than by the application, so refusing the second one — what native does to a second process — would break something ordinary. Instead every load → operate → save cycle takes an **exclusive Web Lock** named after the IndexedDB database, and the tabs of an origin queue behind each other. (An engine needs a page: it cannot be created in a web worker.) An operation that cannot get in within 5 seconds — the native busy timeout, mirrored — fails with *"Database is busy"* rather than waiting behind a wedged tab forever. The lock is taken before any state is read, so that failure is retryable: the operation has loaded nothing and holds nothing.
 
-- **It needs a secure context.** `navigator.locks` exists on `https`, and on `http` at `localhost`; nowhere else. Served over plain `http` from any other host the API is absent, and operations run without the cross-tab guarantee instead of failing — which is where the Web build stood before the lock existed. Serve the application from a secure origin, or you have no protection against a second tab.
+- **It needs Web Locks**, which browsers have since Chrome 69, Firefox 96 and Safari 15.4. In an older one operations run without the cross-tab guarantee instead of failing, which is where the Web build stood before the lock existed. A page served over plain `http` from anywhere but `localhost` has no Web Locks either, but there no engine can be created at all (*Secure Context Requirement*).
 - **A tab that dies releases the lock.** The browser owns it, so a crashed or closed tab cannot strand the database the way a stale lock file could.
 - **A panic does not.** wasm32 aborts on panic (see [Known Limitations](#known-limitations) #12), so `Drop` never runs and the promise holding the lock stays pending — while the instance itself keeps working. Until the page is reloaded, later operations on that database then fail with *"Database is busy"*, or, on the engine that panicked, may never return. Reloading is the escape; retrying is not. On native the same panic unwinds and releases the lock.
 - **It does not exclude a non-engine writer.** Anything else with the key that opens the same IndexedDB database is outside the lock — the same statement as `sqlite3` on native.
+
+**The upgrade of a Web database.** `openmls_frb` 3.1.0 (package 5.1.0) encrypts every value for the place it is stored in, the database and the entry, and `MlsEngine.create` upgrades a database that an earlier release made. All of it is one transaction of IndexedDB's, together with the number of the database: every entry is decrypted, encrypted again, checked and read back before the transaction ends, and anything that goes wrong on the way, the end of the browser included, leaves the database as it was. The engine then works in the old format, says why in the browser's console, and the next one tries again; `schemaVersion()` returns 2 with the protection and 1 without. If another tab, or other code in the page, keeps the database open for 30 seconds, there is no engine: the browser then lets nobody else have it, and `create` fails and says so. Earlier releases cannot open an upgraded database, so a tab that still runs one can neither read it nor write to it. What an application has to know about this is in [README.md](README.md).
 
 **Anti-rollback storage (deployment requirement).** Encryption at rest does not protect *freshness*. Anyone who can replace the database file with an older copy of itself — a snapshot restore, a backup rollback, a filesystem-level attacker — makes the engine reuse MLS state it has already spent.
 
@@ -170,7 +172,11 @@ A tab is opened and closed by the person using the application rather than by th
 - **Sealing the key in hardware is not a fix.** Secure Enclave / StrongBox / TPM protect confidentiality; the same key still decrypts the stale copy.
 - MLS is not defenceless: every application message carries a fresh random `reuse_guard` (RFC 9420 §6.3.2), so a single rollback produces a rejected message rather than a repeated keystream. But the guard is 32 bits — across a large or repeated rollback the birthday bound (~2¹⁶ messages under one key) makes an actual collision, and with it keystream reuse, plausible.
 - **iOS provides no app-accessible monotonic counter**, so on iOS this cannot be fully closed today; it is an accepted limitation.
-- **On the web a single entry can be put back, not only the whole database.** Each entry is encrypted on its own and not bound to its name, so whoever can write to the site's IndexedDB can restore an older value of one entry, or put one entry's value in another's place, without the encryption key and without touching the rest. After `openmls_frb` 2.6.1 (package 4.2.0) the engine refuses a group that names itself by another ID than the one it is stored under, so one group cannot be passed off as another whole. That binds nothing else.
+- **On the web a single entry can be put back, not only the whole database.** Each entry is encrypted on its own. In an upgraded database its value opens in no other place, but nothing says how old it is. So whoever can write to the site's IndexedDB can still do this without the encryption key:
+  - put an older value of an entry back in its place, without touching the rest;
+  - delete entries, or the database;
+  - put back a copy of the database from before the upgrade, also one in which values were swapped (*Known Limitations*, #26). It is upgraded like any other;
+  - keep a database from being upgraded, by holding it open or by making the upgrade fail.
 - **On the web the names of the entries are not encrypted, only their values.** Whoever can read the site's IndexedDB sees, without the encryption key, which groups are stored, by their IDs, and how many entries of which kind and size there are. So put nothing confidential into a group ID you choose.
 
 ### D: Initialization
@@ -328,7 +334,7 @@ These return `Uint8List` or `List<int>` due to FRB signature constraints. Caller
 
 ### Web Crypto API
 
-On WASM, the database encryption key is imported as a **non-extractable `CryptoKey`** via `crypto.subtle.importKey()`. The engine zeroizes its copies of the raw key immediately after the import, the one it hands to the browser included. The buffer in which the key crossed from Dart is freed without that, so a copy can stay in WASM memory until something overwrites it (*Known Limitations*, #10).
+On WASM, the database encryption key is imported as a **non-extractable `CryptoKey`** via `crypto.subtle.importKey()`. The engine zeroizes its copies of the raw key immediately after the import, the one it hands to the browser included. `MlsEngine.create` also expands the key into a cipher of its own, which the upgrade of an old database needs, and wipes that before it returns. The buffer in which the key crossed from Dart is freed without that, so a copy can stay in WASM memory until something overwrites it (*Known Limitations*, #10).
 
 **What this protects against:**
 - Key extraction via `WebAssembly.Memory` inspection, once that copy is overwritten (the `CryptoKey` is not in WASM linear memory)
@@ -354,7 +360,7 @@ Since `crypto.subtle` protects the key but not the plaintext at the API boundary
 
 ### Secure Context Requirement
 
-`crypto.subtle` requires a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts) (HTTPS or localhost). The library returns a clear error if `crypto.subtle` is unavailable.
+`crypto.subtle` requires a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts) (HTTPS or localhost). On any other page `MlsEngine.create` fails with *"crypto.subtle requires a secure context (HTTPS or localhost)"*.
 
 ## Known Limitations
 
@@ -366,7 +372,7 @@ Since `crypto.subtle` protects the key but not the plaintext at the API boundary
 
 4. **Concurrency:** Operations on one `MlsEngine` are serialized internally — each load → operate → save runs under an engine-wide async lock — and a second connection to the same database file is refused, so concurrent calls cannot lose each other's state. What the library cannot decide for you is *protocol* order: handing `processMessage` messages out of order still breaks the group's epoch sequence.
 
-5. **Storage atomicity:** Each operation's write-back is a single SQL transaction (native) or IDB transaction (WASM) — including `deleteGroup`, which deletes the group's state and whatever else is filed under the group together — so a crash cannot apply half of one operation. Durability is `synchronous = FULL` without `fullfsync` (see Section C), so a power cut can still lose the last committed operation on Apple hardware. On the web the browser decides when a transaction reaches the disk, and by default may report it saved before that, so a power cut can lose the last operations there too. Database **migrations** are transactional — each runs in its own transaction with the version written atomically inside it, and a failed migration is fully rolled back.
+5. **Storage atomicity:** Each operation's write-back is a single SQL transaction (native) or IDB transaction (WASM) — including `deleteGroup`, which deletes the group's state and whatever else is filed under the group together — so a crash cannot apply half of one operation. Durability is `synchronous = FULL` without `fullfsync` (see Section C), so a power cut can still lose the last committed operation on Apple hardware. On the web, releases up to `openmls_frb` 3.0.0 (package 5.0.0) leave it to the browser when a transaction reaches the disk, and by default it may report one as saved before that, so a power cut can lose the last operations there too. Later releases ask for `durability: "strict"`: the browser hands the data to the disk first. Browsers know that since Chrome 83, Firefox 126 and Safari 15, and on Apple hardware not all of them ask for `fullfsync`. Database **migrations** are transactional — each runs in its own transaction with the version written atomically inside it, and a failed migration is fully rolled back.
 
     Every page of the native database carries an authentication code, so a page that a failing disk or someone with access to the file has changed is refused rather than read. Up to `openmls_frb` 2.6.1 (package 4.2.0) only the calls that need such a page fail. In later releases the first of them stops the engine: calls for every group fail from then on, until the engine is closed and created again, and only reads that SQLite still answers from memory succeed. An older copy of a page, put back in its place, carries a valid code and is read: against a rollback the code does not help (*Anti-rollback storage*, Section C).
 
@@ -424,6 +430,8 @@ Since `crypto.subtle` protects the key but not the plaintext at the API boundary
 24. **Up to `openmls_frb` 2.6.1 (package 4.2.0), secrets an operation has deleted stay in the journal file.** Before SQLite changes a page of the database it copies the page to `<db_path>-journal`, and the exclusive lock of Section C makes it keep that file. So the pages the last operations changed are there as they were before: with the message keys a processed message used up, the private keys an update replaced, or a group that `deleteGroup` has deleted. They are encrypted like the database, so this matters where forward secrecy at rest does, to someone who gets the files and the key. They stay until `close()`; after a crash, until an engine is opened again, has written something and is closed. Later releases empty the file with every operation. If you cannot upgrade, call `close()` after a deletion that matters. The Web is not affected.
 
 25. **Up to `openmls_frb` 2.6.1 (package 4.2.0), the signature keys you pass are copied into the database.** Creating or joining a group, `selfUpdateWithNewSigner` and `proposeSelfUpdateWithNewSigner` store the signer they are given. Nothing reads that copy, no call returns or deletes it, and it stays after `deleteGroup`. It is encrypted like the rest, so whoever opens the database with its key has those private keys too. Later releases store none, and delete the copies when they open the database; should that fail, on a damaged page for one, they open it all the same and try again the next time. If you cannot upgrade, only deleting the database removes them.
+
+26. **Up to `openmls_frb` 3.0.0 (package 5.0.0), on the web, one entry's value can be put in another's place.** Each value in IndexedDB is encrypted, but not for the entry it is stored under. So whoever can write to the site's IndexedDB can, without the encryption key, put a value of one group in the same place of another, and the engine takes it for that group's own. Then the group's messages can go out encrypted with keys that the members of the other group have, `exportSecret` can return the other group's secret, and a group set to encrypt its commits and proposals can send them unencrypted. That takes a script on the same origin, an extension with access to the site, or access to the browser's profile on the disk. A whole group put under another's ID is refused since `openmls_frb` 3.0.0. Later releases encrypt each value for its place and upgrade an existing database (Section C); values that were swapped before the upgrade stay swapped. Native platforms are not affected: SQLCipher authenticates every page together with its number.
 
 ## Code Review Security Checklist
 
