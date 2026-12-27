@@ -1,5 +1,13 @@
 ## [Unreleased]
 
+### For Users
+
+#### Documentation
+
+- **Ask the browser to keep the database** — a browser may delete everything a site
+  has stored, the groups included, when the disk runs full. That is so with every
+  release of this package. README.md shows how to ask it not to.
+
 ### For Contributors
 
 #### Changed

@@ -360,8 +360,9 @@ make analyze
 This library uses Flutter Rust Bridge (FRB) with OpenMLS (pure Rust):
 
 - **Memory is managed automatically** by Rust's ownership system
-- **Two things are released by hand**: `MlsEngine.close()` closes the database and
-  drops its key, and `SecureBytes.dispose()` wipes its bytes. Everything else is
+- **Three things are released by hand**: `MlsEngine.close()` closes the database and
+  drops its key, `SecureBytes.dispose()` wipes its bytes, and
+  `MlsSignatureKeyPair.dispose()` wipes the private key in it. Everything else is
   released once Dart no longer uses it
 
 When adding new Rust API functions to `MlsEngine`:

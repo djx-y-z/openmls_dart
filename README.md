@@ -353,6 +353,32 @@ final engine2 = await MlsEngine.create(dbPath: 'mls_data.db', encryptionKey: myK
 
 On WASM, the encryption key is imported as a **non-extractable `CryptoKey`** via the Web Crypto API. The engine zeroizes its copies of the raw key right after the import; one more, in the buffer that brought the key over from Dart, can stay in WASM memory until something overwrites it ([SECURITY.md](SECURITY.md), known limitation 10).
 
+### Web: ask the browser to keep the database
+
+A browser may delete everything a site has stored without asking anyone: when the
+disk runs full, and in Safari also after seven days of browsing in which nobody
+has used the site
+([MDN](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria)).
+The groups are gone then, and the client has to join each of them anew. So ask the
+browser to keep the data of your site, before you create the engine:
+
+```dart
+import 'dart:js_interop';
+
+import 'package:web/web.dart';
+
+/// Whether the browser keeps the site's data.
+Future<bool> keepStorage() async {
+  final storage = window.navigator.storage;
+  return (await storage.persisted().toDart).toDart ||
+      (await storage.persist().toDart).toDart;
+}
+```
+
+The browser decides. Firefox asks the user, and Chrome goes by how the site is
+used. Safari does it for a web app that the user has added to the home screen or
+the Dock; for a page in a tab, do not count on it.
+
 ## Known Limitations
 
 ### Web: `flutter build web --wasm` (dart2wasm) is not supported
