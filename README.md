@@ -379,6 +379,41 @@ The browser decides. Firefox asks the user, and Chrome goes by how the site is
 used. Safari does it for a web app that the user has added to the home screen or
 the Dock; for a page in a tab, do not count on it.
 
+### Receiving a message without losing it
+
+`processMessage` deletes the key of the message it decrypts, so that nobody can
+decrypt the message again. That includes your application: if it is killed after
+the call and before it has saved the text, the text is gone. `inspectMessage`
+returns the same text and changes nothing. So read the message with that, save
+it, and only then process it:
+
+```dart
+// `messages` stands for your application's own encrypted storage, and `id` for
+// what the server calls the message.
+Future<void> receive(String id, Uint8List groupId, Uint8List bytes) async {
+  try {
+    final message = await engine.inspectMessage(
+      groupIdBytes: groupId,
+      messageBytes: bytes,
+    );
+    await messages.save(id, message.applicationMessage!);
+    await engine.processMessage(groupIdBytes: groupId, messageBytes: bytes);
+  } catch (_) {
+    // It is saved: an earlier run came this far and may have used up the key.
+    if (!await messages.contains(id)) rethrow;
+  }
+}
+```
+
+Tell the server that the message has arrived after that, not before, so that it
+sends the message again if the application was killed on the way. The price is a
+second decryption of every message.
+
+This is for application messages (`mlsMessageContentType` tells them apart). A
+proposal or a commit cannot get lost in this way, because `processMessage` saves
+what it does to the group before it returns, and an error it gives for one must
+not be ignored.
+
 ## Known Limitations
 
 ### Web: `flutter build web --wasm` (dart2wasm) is not supported

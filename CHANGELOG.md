@@ -2,8 +2,17 @@
 
 ### For Users
 
+#### ✨ Highlights
+
+- **A way to receive messages without losing one** — for an application that is
+  killed between the decryption and its own database; see *Documentation*.
+
 #### Documentation
 
+- **How to receive a message without losing it** — `processMessage` deletes the
+  key of a message, so an application that is killed before it has saved the text
+  has lost it. README.md shows the order that avoids this: `inspectMessage`, save,
+  `processMessage`.
 - **Ask the browser to keep the database** — a browser may delete everything a site
   has stored, the groups included, when the disk runs full. That is so with every
   release of this package. README.md shows how to ask it not to.

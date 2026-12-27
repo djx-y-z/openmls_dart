@@ -613,7 +613,9 @@ abstract class MlsEngine implements RustOpaqueInterface {
   ///
   /// An application message inspected here is decrypted without being
   /// consumed: its key stays in storage and the same bytes can be processed
-  /// (or inspected) again. A successful inspection advances no ratchet —
+  /// (or inspected) again, also after a restart. Save the text you get here
+  /// before you process the message, and it cannot get lost in between. A
+  /// successful inspection advances no ratchet —
   /// forward secrecy for that message only begins once it is processed —
   /// and is not a delivery or replay record.
   ///
@@ -792,7 +794,11 @@ abstract class MlsEngine implements RustOpaqueInterface {
   /// once.
   ///
   /// To judge a proposal or a commit first, pass the same bytes to
-  /// `inspectMessage`, which changes nothing. A commit that is applied here
+  /// `inspectMessage`, which changes nothing. Do the same with an application
+  /// message that must not be lost, and save its text before you call this:
+  /// once this has returned, nobody can decrypt the message again, and an
+  /// application killed at that moment has no text and no key. README.md shows
+  /// the order. A commit that is applied here
   /// replaces one this member has pending. An encrypted message of this
   /// member's own cannot be read; its own pending commit is applied with
   /// `mergePendingCommit`.
