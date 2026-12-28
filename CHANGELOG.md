@@ -17,6 +17,7 @@
 - **A way to receive messages without losing one** — for an application that is
   killed between the decryption and its own database; see *Documentation*.
 - **openmls v0.10.0** — unchanged this release
+- **openmls_frb v3.1.0** — Rust FFI bindings
 
 #### Changed
 
