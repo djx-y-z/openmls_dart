@@ -6,7 +6,7 @@ use super::*;
 use crate::api::config::MlsGroupConfig;
 use crate::api::engine::MlsEngine;
 use crate::api::keys::{MlsSignatureKeyPair, serialize_signer};
-use crate::encrypted_db::{EncryptedDb, StorageUpdates};
+use crate::encrypted_db::{EncryptedDb, StorageUpdates, wasm_import_key};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
@@ -77,6 +77,18 @@ async fn assert_no_write_had_to_wait(name: &str) {
 
 async fn open(name: &str) -> Result<EncryptedDb, String> {
     EncryptedDb::open(name.to_string(), KEY.to_vec()).await
+}
+
+/// What `open` begins with, with a limit of the test's own.
+async fn upgrade(name: &str, limit_ms: u32) -> Result<Connection, NotOpened> {
+    let key = wasm_import_key(&KEY).await.expect("a key");
+    open_or_upgrade(name, &key, Ok(Cipher::new(&KEY).expect("a key")), limit_ms).await
+}
+
+/// The request that `upgrade` ends with, and nothing before it.
+async fn request_upgrade(name: &str, limit_ms: u32) -> Result<Connection, NotOpened> {
+    let cipher = Cipher::new(&KEY).expect("a key");
+    ask_for(name, Some(BOUND), Asked::new(true, Ok(cipher)), Some(limit_ms)).await
 }
 
 async fn open_with_another_key(name: &str) -> String {
@@ -288,7 +300,7 @@ async fn a_question_about_room_without_an_answer_is_given_up() {
             peer("heal", &[room.as_str().into()]).await;
             peer("wait", &[200.into()]).await;
         };
-        let given_up = open_or_upgrade(&name, Ok(Cipher::new(&KEY).expect("a key")), 500);
+        let given_up = upgrade(&name, 500);
         let (given_up, ()) = futures::future::join(given_up, healed).await;
         let error = given_up.err().map(String::from).expect("no upgrade");
         assert!(error.contains("the browser did not say whether there is any"), "{kind}: {error}");
@@ -341,6 +353,125 @@ async fn an_upgrade_whose_answer_got_lost_counts() {
     assert_eq!(read(&name).await, (BOUND, rows));
 }
 
+/// Chrome 109 gives a database the number of a large upgrade for a while after it has
+/// begun to take that back. An engine that believed the number would take the old
+/// entries for those of another key. Two things were seen there: the second request
+/// got the right number, or only one after a break did. A slower device may need a
+/// longer one.
+const LAGS: [(u32, bool); 5] =
+    [(0, true), (15, true), (120, true), (0, false), (15, false)];
+
+async fn lag(name: &str, gap: u32, now: bool) {
+    peer("lag", &[name.into(), gap.into(), now.into()]).await;
+}
+
+/// Whether the browser had given up on the wrong number by itself.
+async fn lagged(name: &str) -> bool {
+    peer("lags", &[name.into()]).await == false
+}
+
+/// The upgrade fails when all entries are written, and the browser is slow to take
+/// it back. The engine goes on in the old format as after any other failure.
+#[wasm_bindgen_test]
+async fn a_failed_upgrade_that_is_slowly_taken_back_is_no_upgrade() {
+    let rows = rows(&[40, 100]);
+    let mut wrong = Vec::new();
+    for (gap, versioned) in LAGS {
+        let name = unique("lag");
+        make(&name, &rows, UNBOUND, versioned).await;
+        let before = raw(&name).await;
+        lag(&name, gap, false).await;
+        let count = 2 + 3 * rows.len() as u32 + 1;
+        peer("fault", &[name.as_str().into(), "versionchange".into(), "throws".into(), count.into()]).await;
+        let opened = open(&name).await;
+        peer("heal", &[name.as_str().into()]).await;
+        let lagged = lagged(&name).await;
+        let went = match opened {
+            Ok(db) => Ok((db.format(), rows_of(&db).await)),
+            Err(error) => Err(error),
+        };
+        if (&went, lagged) != (&Ok((UNBOUND, Ok(rows.clone()))), true) {
+            wrong.push(format!("{gap} {versioned}: {went:?} {lagged}"));
+        }
+        assert_eq!(raw(&name).await, before, "{gap} {versioned}");
+        assert_eq!(open(&name).await.expect("upgrades").format(), BOUND, "{gap} {versioned}");
+        assert_eq!(read(&name).await, (BOUND, rows.clone()), "{gap} {versioned}");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The page is loaded again in the middle of the upgrade, and its new engine comes
+/// while the browser still takes that back. It upgrades the database.
+#[wasm_bindgen_test]
+async fn an_upgrade_of_another_page_that_is_taken_back_is_done_again() {
+    let rows = rows(&[40, 100]);
+    let mut wrong = Vec::new();
+    for (gap, versioned) in LAGS {
+        let name = unique("lag_again");
+        make(&name, &rows, UNBOUND, versioned).await;
+        lag(&name, gap, true).await;
+        let opened = open(&name).await;
+        let lagged = lagged(&name).await;
+        let went = match opened {
+            Ok(db) => Ok((db.format(), rows_of(&db).await)),
+            Err(error) => Err(error),
+        };
+        if (&went, lagged) != (&Ok((BOUND, Ok(rows.clone()))), true) {
+            wrong.push(format!("{gap} {versioned}: {went:?} {lagged}"));
+        }
+        assert_eq!(open(&name).await.expect("opens").format(), BOUND, "{gap} {versioned}");
+        assert_eq!(read(&name).await, (BOUND, rows.clone()), "{gap} {versioned}");
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The same with an engine that works in the old format. It stays there.
+#[wasm_bindgen_test]
+async fn an_engine_in_the_old_format_follows_no_upgrade_that_is_taken_back() {
+    let rows = rows(&[40, 100]);
+    let mut wrong = Vec::new();
+    for (gap, versioned) in LAGS {
+        let name = unique("lag_old");
+        make(&name, &rows, UNBOUND, versioned).await;
+        let db = open_without_upgrading(&name).await;
+        lag(&name, gap, true).await;
+        let read = rows_of(&db).await;
+        let lagged = lagged(&name).await;
+        let went = (read, db.format(), save(&db, &rows[0].0, &rows[0].1).await);
+        if (&went, lagged) != (&(Ok(rows.clone()), UNBOUND, Ok(())), true) {
+            wrong.push(format!("{gap} {versioned}: {went:?} {lagged}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// If the number stays wrong, no engine works with the database, and the error says
+/// that nothing is lost. After "decrypt failed" an application might delete it.
+#[wasm_bindgen_test]
+async fn a_number_that_is_not_taken_back_is_no_other_key() {
+    let (name, rows) = (unique("lag_on"), rows(&[40, 100]));
+    make(&name, &rows, UNBOUND, true).await;
+    let before = raw(&name).await;
+    let old = open_without_upgrading(&name).await;
+    peer("hurry", &[true.into()]).await;
+    lag(&name, 1_000_000, false).await;
+    peer("fault", &[name.as_str().into(), "versionchange".into(), "throws".into(), 9.into()]).await;
+    let failed = open(&name).await;
+    peer("heal", &[name.as_str().into()]).await;
+    let (new, read) = (open(&name).await, rows_of(&old).await);
+    peer("hurry", &[false.into()]).await;
+    assert!(!lagged(&name).await);
+    for error in [failed.err(), new.err(), read.err()] {
+        let error = error.expect("a number that its entries are behind");
+        assert!(error.contains("Nothing in it has changed"), "{error}");
+    }
+
+    assert_eq!(raw(&name).await, before);
+    assert_eq!((rows_of(&old).await.as_ref(), old.format()), (Ok(&rows), UNBOUND));
+    assert_eq!(open(&name).await.expect("opens").format(), BOUND);
+    assert_eq!(self::read(&name).await, (BOUND, rows));
+}
+
 /// Without a cipher that agrees with the browser's there is no upgrade, and that is
 /// all. A new database does not need one.
 #[wasm_bindgen_test]
@@ -390,11 +521,14 @@ async fn a_version_entry_that_comes_late_counts() {
     let name = unique("late");
     open(&name).await.expect("a new one");
     let before = raw(&name).await;
-    peer("fault", &[name.as_str().into(), "readonly".into(), "misses".into(), 1.into()]).await;
-    let error = open_with_another_key(&name).await;
-    peer("heal", &[name.as_str().into()]).await;
-    assert!(error.contains("decrypt failed"), "{error}");
-    assert_eq!(raw(&name).await, before);
+    // An engine looks for it twice: for the format, and for the key.
+    for at in [1, 2] {
+        peer("fault", &[name.as_str().into(), "readonly".into(), "misses".into(), at.into()]).await;
+        let error = open_with_another_key(&name).await;
+        peer("heal", &[name.as_str().into()]).await;
+        assert!(error.contains("decrypt failed"), "{at}: {error}");
+        assert_eq!(raw(&name).await, before, "{at}");
+    }
 }
 
 /// The two tabs of a browser that starts again with both open. Without Web Locks
@@ -457,10 +591,9 @@ async fn an_upgrade_that_has_to_wait_is_given_up_and_done_later() {
     let (name, rows) = (unique("held"), rows(&[40, 100]));
     make(&name, &rows, UNBOUND, true).await;
     let before = raw(&name).await;
-    let cipher = || Ok(Cipher::new(&KEY).expect("a key"));
 
     let held = peer("hold", &[name.as_str().into()]).await;
-    let given_up = open_or_upgrade(&name, cipher(), 200).await;
+    let given_up = upgrade(&name, 2000).await;
     assert!(matches!(given_up, Err(NotOpened::Held)));
     peer("release", &[held, 0.into()]).await;
     peer("wait", &[200.into()]).await;
@@ -476,7 +609,7 @@ async fn an_upgrade_that_has_to_wait_is_given_up_and_done_later() {
     let held = peer("hold", &[name.as_str().into()]).await;
     let dropped = try_peer("drop", &[name.as_str().into()]).await;
     assert!(dropped.is_err(), "the deletion has to wait for the connection");
-    let given_up = open_or_upgrade(&name, cipher(), 200).await;
+    let given_up = request_upgrade(&name, 200).await;
     assert!(matches!(given_up, Err(NotOpened::Held)));
     peer("release", &[held, 0.into()]).await;
     peer("wait", &[200.into()]).await;
@@ -484,9 +617,26 @@ async fn an_upgrade_that_has_to_wait_is_given_up_and_done_later() {
 }
 
 async fn assert_there_is_none(name: &str) {
-    let opened = open_existing(name, BOUND, Some(1000)).await;
+    let opened = ask_for(name, None, Asked::new(false, Err(MADE_AGAIN)), Some(1000)).await;
     let error = opened.err().map(String::from).expect("there should be no database");
     assert_eq!(error, DELETED);
+}
+
+/// Other code in the page has the database open and closes it for nobody. An upgrade
+/// would have to wait for that. One that does not come about does not, and the engine
+/// works in the old format.
+#[wasm_bindgen_test]
+async fn a_connection_of_other_code_does_not_stop_the_old_format() {
+    let (name, rows) = (unique("foreign"), rows(&[40, 100]));
+    make(&name, &rows, UNBOUND, true).await;
+    let room = format!("openmls_frb_room:{name}");
+    let held = peer("hold", &[name.as_str().into()]).await;
+    peer("fault", &[room.as_str().into(), "versionchange".into(), "throws".into(), 1.into()]).await;
+    let opened = open(&name).await;
+    peer("heal", &[room.as_str().into()]).await;
+    let db = opened.expect("opens in the old format");
+    assert_eq!((db.format(), rows_of(&db).await), (UNBOUND, Ok(rows)));
+    peer("release", &[held, 0.into()]).await;
 }
 
 /// A device sleeps for longer than the limit, and the browser can answer only a
@@ -496,7 +646,7 @@ async fn a_device_that_slept_does_not_use_up_the_limit() {
     let (name, rows) = (unique("sleep"), rows(&[40, 100]));
     make(&name, &rows, UNBOUND, true).await;
     let held = peer("hold", &[name.as_str().into()]).await;
-    let opened = open_or_upgrade(&name, Ok(Cipher::new(&KEY).expect("a key")), 1000);
+    let opened = request_upgrade(&name, 1000);
     let slept = async {
         peer("stall", &[1200.into()]).await;
         peer("release", &[held, 100.into()]).await;
@@ -514,7 +664,7 @@ async fn an_upgrade_that_has_begun_is_not_given_up() {
     peer("fault", &[name.as_str().into(), "versionchange".into(), "drags".into(), 1.into()]).await;
     // The browser lets a timer in between any two answers of 40 ms, and the limit is
     // ten of them long: over after ten of the forty.
-    let opened = open_or_upgrade(&name, Ok(Cipher::new(&KEY).expect("a key")), 200).await;
+    let opened = request_upgrade(&name, 200).await;
     opened.map(drop).expect("upgraded");
     peer("heal", &[name.as_str().into()]).await;
     assert_eq!(read(&name).await, (BOUND, rows));
@@ -526,7 +676,7 @@ async fn a_failed_upgrade_names_the_browsers_reason() {
     let name = unique("reason");
     make(&name, &rows(&[40]), UNBOUND, true).await;
     peer("fault", &[name.as_str().into(), "versionchange".into(), "fails".into(), 3.into()]).await;
-    let refused = open_or_upgrade(&name, Ok(Cipher::new(&KEY).expect("a key")), 1000).await;
+    let refused = upgrade(&name, 1000).await;
     peer("heal", &[name.as_str().into()]).await;
     let error = refused.err().map(String::from).expect("no upgrade");
     assert!(error.contains("left the database as it was: ConstraintError"), "{error}");
@@ -544,9 +694,22 @@ async fn a_value_opens_in_its_own_place_only() {
         let old = unique("place_old");
         make(&old, &rows, UNBOUND, versioned).await;
         peer("copy", &[old.as_str().into(), old.as_str().into(), BOUND.into()]).await;
-        let error = open(&old).await.err().expect("values for no place");
-        assert!(error.contains("decrypt failed"), "{error}");
+        peer("hurry", &[true.into()]).await;
+        let opened = open(&old).await;
+        peer("hurry", &[false.into()]).await;
+        let error = opened.err().expect("values for no place");
+        assert!(error.contains("still be taking back an upgrade"), "{error}");
     }
+
+    // One value from before the upgrade, put back into the upgraded database.
+    let mixed = unique("place_mixed");
+    make(&mixed, &rows, UNBOUND, true).await;
+    let given = Array::of2(&bytes(WASM_META_KEY), &bytes(&rows[0].0));
+    peer("bind", &[mixed.as_str().into(), bytes(&KEY), given.into()]).await;
+    peer("copy", &[mixed.as_str().into(), mixed.as_str().into(), BOUND.into()]).await;
+    let opened = open(&mixed).await.expect("its version entry is right");
+    let error = rows_of(&opened).await.expect_err("a value for no place");
+    assert!(error.contains("decrypt failed"), "{error}");
 
     let copied = unique("place_copy");
     peer("copy", &[name.as_str().into(), copied.as_str().into(), BOUND.into()]).await;
@@ -625,6 +788,7 @@ async fn a_page_without_a_secure_context_is_told_so() {
 async fn an_engine_whose_database_was_replaced() {
     let (name, rows) = (unique("replaced"), rows(&[40, 100]));
     make(&name, &rows, UNBOUND, true).await;
+    let behind = open_without_upgrading(&name).await;
     let running = open(&name).await.expect("opens");
 
     // An earlier release's is not upgraded in passing, without the key check.
@@ -638,13 +802,20 @@ async fn an_engine_whose_database_was_replaced() {
     assert_eq!(raw(&name).await, before);
     assert_eq!(rows_of(&open(&name).await.expect("upgrades")).await.as_ref(), Ok(&rows));
 
-    // A later release's is left alone.
-    peer("copy", &[name.as_str().into(), name.as_str().into(), (BOUND + 1).into()]).await;
+    // A later release's is left alone, whose entries do not open in any format of this one.
+    let other = unique("later");
+    make(&other, &rows, BOUND, true).await;
+    peer("copy", &[other.as_str().into(), name.as_str().into(), (BOUND + 1).into()]).await;
     let before = raw(&name).await;
-    for error in [open(&name).await.err(), rows_of(&running).await.err()] {
+    for error in [
+        open(&name).await.err(),
+        rows_of(&running).await.err(),
+        rows_of(&behind).await.err(),
+    ] {
         let error = error.expect("a later release's database");
         assert!(error.contains("is newer than supported 2. Update the app"), "{error}");
     }
+    assert_eq!(behind.format(), UNBOUND);
     assert_eq!(raw(&name).await, before);
 
     // One that disappears is not made again: neither with half a group in it, when

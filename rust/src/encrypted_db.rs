@@ -866,18 +866,20 @@ impl EncryptedDb {
         let limit = crate::web_lock::WEB_MIGRATION_TIMEOUT_MS;
         let _lock = crate::web_lock::acquire(&self.lock_name(), limit).await?;
 
-        let refused = match web_upgrade::open_or_upgrade(&self.db_name, cipher, limit).await {
+        let (name, key) = (&self.db_name, &self.key.0);
+        let refused = match web_upgrade::open_or_upgrade(name, key, cipher, limit).await {
             Ok(_) => None,
             Err(NotOpened::Failed(error)) => {
-                match web_upgrade::open_existing(&self.db_name, UNBOUND, Some(limit)).await {
-                    Ok(_) => {
+                match web_upgrade::open_as_it_is(name, key, Some(limit)).await {
+                    Ok((_, UNBOUND)) => {
                         self.format.store(UNBOUND, Ordering::Relaxed);
                         Some(error)
                     }
                     // It is upgraded all the same: the browser had saved it before
                     // it failed, or another tab has done it.
-                    Err(NotOpened::Newer(_)) => None,
-                    Err(_) => return Err(error),
+                    Ok(_) => None,
+                    Err(NotOpened::Failed(_) | NotOpened::Missing) => return Err(error),
+                    Err(error) => return Err(error.into()),
                 }
             }
             // After `Held`, any other request would wait behind this one.
@@ -952,10 +954,14 @@ impl EncryptedDb {
     /// makes another: one that a running engine made would have entries in it by
     /// the time the next account's engine comes for the name, and shut it out.
     async fn connect(&self) -> Result<Connection, String> {
-        match web_upgrade::open_existing(&self.db_name, self.format(), None).await {
+        let name = &self.db_name;
+        match web_upgrade::open_existing(name, self.format()).await {
             Err(NotOpened::Newer(_)) if self.format() == UNBOUND => {
-                self.format.store(BOUND, Ordering::Relaxed);
-                Ok(web_upgrade::open_existing(&self.db_name, BOUND, None).await?)
+                // Unless that upgrade is just being taken back.
+                let opened = web_upgrade::open_as_it_is(name, &self.key.0, None).await;
+                let (opened, format) = opened?;
+                self.format.store(format, Ordering::Relaxed);
+                Ok(opened)
             }
             opened => Ok(opened?),
         }
@@ -965,7 +971,7 @@ impl EncryptedDb {
     /// If the format is another one by now, somebody was there in between, and the
     /// call has to start over.
     async fn connect_to_save(&self) -> Result<Connection, String> {
-        let opened = web_upgrade::open_existing(&self.db_name, self.format(), None).await;
+        let opened = web_upgrade::open_existing(&self.db_name, self.format()).await;
         opened.map_err(|error| match error {
             NotOpened::Newer(_) if self.format() == UNBOUND => {
                 "Another tab has upgraded the database during this call, so nothing was saved. \
@@ -1254,7 +1260,7 @@ fn wipe(buffer: &js_sys::Uint8Array) {
 
 /// Import raw key bytes as a non-extractable AES-GCM CryptoKey.
 #[cfg(target_arch = "wasm32")]
-async fn wasm_import_key(raw: &[u8]) -> Result<web_sys::CryptoKey, String> {
+pub(crate) async fn wasm_import_key(raw: &[u8]) -> Result<web_sys::CryptoKey, String> {
     use js_sys::{Array, Object, Reflect};
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
@@ -1340,7 +1346,7 @@ async fn wasm_encrypt(
 /// Decrypt ciphertext with AES-256-GCM via `crypto.subtle`.
 /// Input format: `[12-byte IV || ciphertext + 16-byte tag]`.
 #[cfg(target_arch = "wasm32")]
-async fn wasm_decrypt(
+pub(crate) async fn wasm_decrypt(
     key: &web_sys::CryptoKey,
     data: &[u8],
     place: &[u8],

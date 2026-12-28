@@ -42,9 +42,12 @@
   way back*, has the details.
 - **`schemaVersion()` returns 2 on the web** — and 1 for a database whose upgrade
   has not succeeded yet. On the other platforms it stays 1.
-- **`create` has a new error on the web** — *"The browser did not open the database
-  in time"*, when another tab or other code in the page keeps the database open
-  for longer than 30 seconds.
+- **`create` has two new errors on the web** — *"The browser did not open the
+  database in time"*, when another tab or other code in the page keeps the database
+  open for longer than 30 seconds, and *"This database has the number of an upgraded
+  one, but its entries are in the format of an earlier release"*, when an upgrade did
+  not succeed and the browser goes on giving the database the new number, as old
+  versions of Chrome do while other code keeps it open.
 - **On the web, an engine whose database is deleted has to be created again** —
   whether the application deleted it, the user or the browser. Until an engine is
   created for it, in this tab or another, every call fails and saves nothing, and
@@ -120,8 +123,9 @@
 #### Added
 
 - **Browser tests for the upgrade of a web database** — with a database that the
-  published 5.0.0 made, and with every single request of the upgrade failing in
-  five ways.
+  published 5.0.0 made, with every single request of the upgrade failing in five
+  ways, and with a browser that gives the database the new number while it is still
+  taking an upgrade back, as Chrome 109 and 113 do.
 - **The browser tests also run in Firefox and Safari** — `web-engines.yml`, and
   here `make test-web WEB_BROWSER=firefox`; in Safari in a private window, the
   only kind its driver opens. The three browsers
