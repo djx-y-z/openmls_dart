@@ -197,6 +197,13 @@ in Chrome, and `web-engines.yml` in the other two, on changes to the Rust code.
 Safari's driver opens private windows only, where storage is kept in memory and
 takes no blobs.
 
+⚠ **`web-engines.yml` runs the tests again when none of them had begun**, three
+times in all, and leaves a warning on the run: a page in Safari can stand at
+"Loading Wasm module..." until the limit. A test that failed, or did not end,
+fails the job at once, and so do a build that failed and a driver that did not
+start. To see it work, `gh workflow run web-engines.yml --ref <branch> -f
+stall=true` gives the first try no time: the run is to pass, with that warning.
+
 ⚠ **Pin the driver.** wasm-pack looks for one on `$PATH` and otherwise DOWNLOADS
 THE LATEST — an unpinned network fetch on every run. So name it, in
 `CHROMEDRIVER` or `GECKODRIVER`; Safari's comes with macOS. CI resolves the

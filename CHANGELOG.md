@@ -126,7 +126,8 @@
   here `make test-web WEB_BROWSER=firefox`; in Safari in a private window, the
   only kind its driver opens. The three browsers
   keep IndexedDB in different ways: a draft of the upgrade, never released, could
-  leave a half upgraded database in Firefox and Safari and not in Chrome.
+  leave a half upgraded database in Firefox and Safari and not in Chrome. A run in
+  which no test had begun, seen once in Safari, is started again.
 
 #### Changed
 

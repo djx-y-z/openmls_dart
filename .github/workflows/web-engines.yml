@@ -14,6 +14,11 @@ name: Web engines
 
 on:
   workflow_dispatch:
+    inputs:
+      stall:
+        description: Give the first try no time, to see that the tests are run again
+        type: boolean
+        default: false
   pull_request:
     paths:
       - 'rust/**'
@@ -86,14 +91,35 @@ jobs:
       # The limit is for all the tests together, and these two browsers take longer
       # than Chrome, which gets 120 seconds in the Makefile. The log is asked which
       # browser it was: the tests would pass in another one just as well.
+      #
+      # ⚠ Only a try in which no test had begun is followed by another, three in all,
+      # and it leaves a warning on the run. One of the first three pages opened in
+      # Safari on GitHub's runner stood at "Loading Wasm module..." until the limit. A
+      # test that failed or did not end fails the job at once, and so do a build that
+      # failed and a driver that did not start.
       - name: Run the tests
         run: |
           set -euo pipefail
-          make test-web 2>&1 | tee "$RUNNER_TEMP/test-web.log"
-          if ! grep -qi "Running headless tests in $WEB_BROWSER" "$RUNNER_TEMP/test-web.log"; then
-            echo "::error::the tests did not run in $WEB_BROWSER"
-            exit 1
-          fi
+          log="$RUNNER_TEMP/test-web.log"
+          limit=300
+          if [ "$STALL" = true ]; then limit=0; fi
+          for try in 1 2 3; do
+            ended=0
+            WASM_BINDGEN_TEST_TIMEOUT=$limit make test-web 2>&1 | tee "$log" || ended=$?
+            if ! grep -qi "Running headless tests in $WEB_BROWSER" "$log"; then
+              if [ "$ended" -eq 0 ]; then
+                echo "::error::the tests did not run in $WEB_BROWSER"
+                ended=1
+              fi
+              exit "$ended"
+            fi
+            if [ "$ended" -eq 0 ] || grep -qE '^running [0-9]+ tests?$' "$log"; then
+              exit "$ended"
+            fi
+            echo "::warning::$WEB_BROWSER, try $try of 3: no test had begun when it ended"
+            limit=300
+          done
+          exit "$ended"
         env:
           WEB_BROWSER: ${{ matrix.browser }}
-          WASM_BINDGEN_TEST_TIMEOUT: 600
+          STALL: ${{ inputs.stall }}
