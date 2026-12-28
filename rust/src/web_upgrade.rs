@@ -38,6 +38,9 @@
 //!   soon as nobody asks it for more.
 //! - **If it does not succeed, the database stays in use as it is**, and the
 //!   next engine tries again: `EncryptedDb::run_migrations`.
+//! - **The new number counts only with entries in the new format.** Chrome can give
+//!   a database the number of an upgrade that it is still taking back, see
+//!   [`open_as_it_is`].
 //! - **A database that was left between the two formats is not lost.** Nothing
 //!   known leaves one, with the above. But in one of the format [`UNBOUND`] a
 //!   value may be in either, and the upgrade completes it.
@@ -56,10 +59,10 @@ use idb::event::VersionChangeEvent;
 use idb::{DatabaseEvent, Event, ObjectStoreParams, Request};
 use js_sys::{Array, Function, Object, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
-use web_sys::{Blob, DomException, IdbObjectStore, IdbRequest, IdbTransaction};
+use web_sys::{Blob, CryptoKey, DomException, IdbObjectStore, IdbRequest, IdbTransaction};
 use zeroize::Zeroizing;
 
-use crate::encrypted_db::{WASM_META_KEY, idb_get};
+use crate::encrypted_db::{WASM_META_KEY, idb_get, wasm_decrypt};
 
 /// The format in which values are encrypted for no place in particular. One that
 /// is encrypted for its place is as good.
@@ -148,6 +151,11 @@ impl Drop for Connection {
 }
 
 impl Connection {
+    /// The number of the database, as the browser has it.
+    fn number(&self) -> u32 {
+        self.0.version() as u32
+    }
+
     /// The entries, to read.
     pub(crate) fn read(&self) -> Result<idb::ObjectStore, String> {
         idb::Database::from(self.0.clone())
@@ -183,8 +191,12 @@ impl Connection {
 /// Why the database was not opened. It is as it was, whatever the reason.
 #[derive(Debug)]
 pub(crate) enum NotOpened {
-    /// It has a higher number than the one asked for.
+    /// There is none, and the request was not to make one.
+    Missing,
+    /// It has a higher number than the one asked for, or than this release knows.
     Newer(String),
+    /// It has the number of an upgraded one, and its entries are in the old format.
+    Behind,
     /// The browser did not get to it within the limit. The request cannot be
     /// taken back, and until its turn has come every later one waits as well.
     Held,
@@ -194,9 +206,15 @@ pub(crate) enum NotOpened {
 impl From<NotOpened> for String {
     fn from(error: NotOpened) -> Self {
         match error {
+            NotOpened::Missing => DELETED.to_string(),
             NotOpened::Newer(error) => format!(
                 "Database schema version is newer than supported {BOUND}. Update the app. ({error})"
             ),
+            NotOpened::Behind => "This database has the number of an upgraded one, but its \
+                                  entries are in the format of an earlier release. The browser \
+                                  may still be taking back an upgrade that did not succeed. \
+                                  Nothing in it has changed. Close the other tabs and try again"
+                .to_string(),
             NotOpened::Held => "The browser did not open the database in time. Another tab of \
                                 this site keeps it open, or other code in this page. Nothing in \
                                 it has changed. Close the other tabs and try again"
@@ -207,14 +225,65 @@ impl From<NotOpened> for String {
 }
 
 /// Opens the database `name` in the format `number`. Makes none if there is none,
-/// and refuses one in an earlier format. Gives up after `limit_ms`, if there is a
-/// limit.
-pub(crate) async fn open_existing(
+/// and refuses one in an earlier format.
+pub(crate) async fn open_existing(name: &str, number: u32) -> Result<Connection, NotOpened> {
+    ask_for(name, Some(number), Asked::new(false, Err(MADE_AGAIN)), None).await
+}
+
+/// How long to leave the database alone before each request, as long as the browser gives
+/// it a number that its entries are behind. A millisecond or two were enough for Chrome.
+const PAUSES_MS: [u32; 7] = [0, 50, 100, 200, 400, 800, 1600];
+
+/// Opens the database `name` in the format it is in, and says which one that is. Asks for
+/// no number: for a higher one than it has, everybody else would have to close it first.
+///
+/// The number it has does not tell by itself. Chrome takes a large transaction back in the
+/// background. Before that is done, and for as long as somebody keeps the database open or
+/// goes on asking without a break, versions 109 and 113 give it the number that the upgrade
+/// was to give it (119 and later wait instead). An engine that believed it would take the
+/// old entries for those of another key. But a transaction waits until everything is taken
+/// back, so an entry tells, and once the database has been left alone for a moment, the
+/// number is right.
+pub(crate) async fn open_as_it_is(
     name: &str,
-    number: u32,
+    key: &CryptoKey,
     limit_ms: Option<u32>,
-) -> Result<Connection, NotOpened> {
-    ask_for(name, number, Asked::new(false, Err(MADE_AGAIN)), limit_ms).await
+) -> Result<(Connection, u32), NotOpened> {
+    for pause in PAUSES_MS {
+        if pause > 0 {
+            sleep(pause).await;
+        }
+        let opened = ask_for(name, None, Asked::new(false, Err(MADE_AGAIN)), limit_ms).await?;
+        let number = opened.number();
+        if number > BOUND {
+            return Err(NotOpened::Newer(format!("its number is {number}")));
+        }
+        if number < BOUND || !is_behind(&opened, key).await.map_err(NotOpened::Failed)? {
+            return Ok((opened, number));
+        }
+    }
+    Err(NotOpened::Behind)
+}
+
+/// Whether the entries of a database with the number [`BOUND`] are in the format
+/// [`UNBOUND`]. The version entry tells, and the first one in a database of a release
+/// before 1.2.0 of the package, which has no version entry: a value that was encrypted
+/// for its place does not open for none. Nor does one of another key or a damaged one,
+/// and that is for the check of the key to find.
+async fn is_behind(opened: &Connection, key: &CryptoKey) -> Result<bool, String> {
+    let store = opened.read()?;
+    let mut stored = idb_get(&store, Uint8Array::from(WASM_META_KEY).into()).await?;
+    if stored.is_none() {
+        let first = store
+            .get_all_keys(None, Some(1))
+            .map_err(|e| format!("get_all_keys failed: {e}"))?
+            .await
+            .map_err(|e| format!("get_all_keys.await failed: {e}"))?;
+        let Some(first) = first.into_iter().next() else { return Ok(false) };
+        stored = idb_get(&store, first).await?;
+    }
+    let Some(stored) = stored else { return Ok(false) };
+    Ok(wasm_decrypt(key, &stored, &[]).await.map(Zeroizing::new).is_ok())
 }
 
 /// Opens the database `name` in the format [`BOUND`]. Makes one if there is
@@ -223,28 +292,25 @@ pub(crate) async fn open_existing(
 /// than `limit_ms` to open it, but not once the upgrade has begun.
 pub(crate) async fn open_or_upgrade(
     name: &str,
+    key: &CryptoKey,
     cipher: Result<Cipher, &'static str>,
     limit_ms: u32,
 ) -> Result<Connection, NotOpened> {
     let limit = Some(limit_ms);
-    // Most of the time there is nothing to upgrade.
-    let error = match ask_for(name, BOUND, Asked::new(true, Err(OLD)), limit).await {
-        Err(NotOpened::Failed(error)) => error,
-        answered => return answered,
-    };
-    let old = match open_existing(name, UNBOUND, limit).await {
-        Ok(old) => old,
-        Err(NotOpened::Held) => return Err(NotOpened::Held),
-        Err(_) => return Err(NotOpened::Failed(error)),
+    let old = match open_as_it_is(name, key, limit).await {
+        Ok((opened, BOUND)) => return Ok(opened),
+        Ok((old, _)) => old,
+        Err(NotOpened::Missing) => {
+            return ask_for(name, Some(BOUND), Asked::new(true, Err(MADE_AGAIN)), limit).await;
+        }
+        Err(error) => return Err(error),
     };
     let cipher = cipher.map_err(|why| NotOpened::Failed(why.to_string()))?;
     let size = rehearse(old, name, &cipher).await.map_err(NotOpened::Failed)?;
     let limit_ms = limit_ms.min(ROOM_LIMIT_MS);
     make_sure_of_room(name, size, limit_ms).await.map_err(NotOpened::Failed)?;
-    ask_for(name, BOUND, Asked::new(true, Ok(cipher)), limit).await
+    ask_for(name, Some(BOUND), Asked::new(true, Ok(cipher)), limit).await
 }
-
-const OLD: &str = "the database is in the format of an earlier release";
 
 const MADE_AGAIN: &str =
     "An earlier release has made this database again. Create the engine again";
@@ -307,8 +373,8 @@ async fn make_sure_of_room(db_name: &str, bytes: u64, limit_ms: u32) -> Result<(
     // The browser does these in turn. A browser that was killed may have left one,
     // and that would open without a question.
     let _ = factory.delete(&name);
-    let asked = Asked { pieces, ..Asked::new(true, Err(OLD)) };
-    let answer = ask_for(&name, 1, asked, Some(limit_ms)).await.map(drop);
+    let asked = Asked { pieces, ..Asked::new(true, Err(MADE_AGAIN)) };
+    let answer = ask_for(&name, Some(1), asked, Some(limit_ms)).await.map(drop);
     let _ = factory.delete(&name);
     answer.map_err(|refused| {
         let why = match refused {
@@ -331,6 +397,8 @@ struct Asked {
     /// not. Kept here and not in the callbacks: those of a transaction that is
     /// rolled back are never run, and would hold on to the key.
     cipher: RefCell<Result<Cipher, &'static str>>,
+    /// There is no database, and none was made.
+    missing: Cell<bool>,
     /// The database is being made or upgraded.
     begun: Cell<bool>,
     /// Nobody waits for the answer any more.
@@ -340,16 +408,17 @@ struct Asked {
     refused: RefCell<Option<String>>,
 }
 
+/// Opens the database `name`. Without a `number` it is opened with the one it has.
 async fn ask_for(
     name: &str,
-    number: u32,
+    number: Option<u32>,
     asked: Asked,
     limit_ms: Option<u32>,
 ) -> Result<Connection, NotOpened> {
     let asked = Rc::new(asked);
     let mut request = idb::Factory::new()
         .map_err(|e| NotOpened::Failed(format!("Factory::new failed: {e}")))?
-        .open(name, Some(number))
+        .open(name, number)
         .map_err(|e| NotOpened::Failed(format!("Factory::open failed: {e}")))?;
     request.on_upgrade_needed({
         let (asked, name) = (asked.clone(), name.to_string());
@@ -384,6 +453,7 @@ async fn ask_for(
     opened.map(|database| Connection(database.into())).map_err(|e| {
         let refused = asked.refused.try_borrow_mut().ok().and_then(|mut refused| refused.take());
         match (refused, &e) {
+            _ if asked.missing.get() => NotOpened::Missing,
             (Some(refused), _) => NotOpened::Failed(refused),
             (None, idb::Error::DomException(error)) if error.name() == "VersionError" => {
                 NotOpened::Newer(error.message())
@@ -399,6 +469,7 @@ impl Asked {
             new,
             pieces: 0,
             cipher: RefCell::new(cipher),
+            missing: Cell::default(),
             begun: Cell::default(),
             given_up: Cell::default(),
             refused: RefCell::default(),
@@ -472,7 +543,10 @@ fn make_or_upgrade(
                 .map_err(|e| format!("create_object_store failed: {e}"))?;
             if asked.pieces > 0 { ask_for_room(store.into(), asked) } else { Ok(()) }
         }
-        0 => Err(DELETED.to_string()),
+        0 => {
+            asked.missing.set(true);
+            Err("there is none".to_string())
+        }
         _ => {
             asked.cipher.borrow().as_ref().map_err(|why| why.to_string())?;
             let store = transaction

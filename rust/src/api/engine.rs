@@ -1047,7 +1047,10 @@ impl MlsEngine {
     /// the database is as it was, the engine works with it as the earlier release
     /// did, and the next call of this tries again. `schemaVersion` tells which of
     /// the two it is. If another tab or other code in the page keeps the database
-    /// open for 30 seconds, the browser lets nobody have it, and this fails.
+    /// open for 30 seconds, the browser lets nobody have it, and this fails. So it
+    /// does if an upgrade did not succeed and the browser goes on giving the
+    /// database the new number, as old versions of Chrome do while other code keeps
+    /// it open.
     ///
     /// Only this makes a database. If one is deleted while an engine uses it, the
     /// engine's calls fail until it is created again.

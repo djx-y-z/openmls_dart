@@ -526,9 +526,14 @@ it should know this:
   [ask the browser to keep the database](#web-ask-the-browser-to-keep-the-database)
   before that `create`.
 - **If `create` fails, keep the database** and try again later: the groups in it are
-  as they were. One error is new: *"The browser did not open the database in time"*,
-  after 30 seconds, when another tab or other code in the page keeps the database
-  open.
+  as they were. Two errors are new. *"The browser did not open the database in
+  time"* comes when another tab or other code in the page keeps the database open,
+  and `create` has waited 30 seconds for that to end. *"This database has the number
+  of an upgraded one, but its entries are in the format of an earlier release"* comes
+  when an upgrade did not succeed and the browser goes on giving the database the new
+  number, as old versions of Chrome do while other code keeps it open. It also comes
+  when somebody has put entries from before the upgrade back into the database. Calls
+  of an engine in the old format can fail with it as well.
 - **A copy of the database under another name does not open.** The name is part
   of what the values are encrypted for.
 

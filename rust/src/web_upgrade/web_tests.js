@@ -4,6 +4,7 @@ globalThis.openmlsPeer ??= (() => {
   const STORE = 'mls_storage';
   const utf8 = (text) => new TextEncoder().encode(text);
   const VERSION = utf8('__openmls_schema_version__');
+  const NEWER = 'openmls_frb_test_newer';
 
   const ask = (request) => new Promise((ok, no) => {
     request.onsuccess = () => ok(request.result);
@@ -12,7 +13,7 @@ globalThis.openmlsPeer ??= (() => {
 
   // Runs `run` in one transaction. Without `make` the database has to exist.
   const use = async (name, run, number, make) => {
-    const request = indexedDB.open(name, number);
+    const request = open.call(indexedDB, name, number);
     request.onupgradeneeded = () => (make ? make(request.result) : request.transaction.abort());
     const db = await ask(request);
     try {
@@ -73,6 +74,7 @@ globalThis.openmlsPeer ??= (() => {
   // passes through it.
   const poison = { get length() { throw new Error('a panic, as far as Rust can tell'); } };
 
+  const { setTimeout: timer } = globalThis;
   const stall = (ms) => { for (const until = performance.now() + ms; performance.now() < until;); };
 
   const { count } = IDBObjectStore.prototype;
@@ -155,6 +157,7 @@ globalThis.openmlsPeer ??= (() => {
       const waiting = unanswered.get(transaction) ?? 0;
       const upgrade = transaction.mode === 'versionchange';
       if (upgrade) upgrades.set(name, (upgrades.get(name) ?? 0) + 1);
+      if (upgrade && method === 'put' && late.has(name)) late.get(name).written = true;
       // This side's own writes are neither.
       const theirs = upgrade || transaction.durability === 'strict';
       if (theirs && waiting && ['put', 'delete'].includes(method)) behind.set(name, (behind.get(name) ?? 0) + 1);
@@ -170,6 +173,46 @@ globalThis.openmlsPeer ??= (() => {
       return request;
     };
   }
+
+  // Chrome 109 takes a large upgrade back in the background. Before that is done, and
+  // for as long as somebody goes on asking without a break, it gives the database the
+  // number that the upgrade was to give it, and a transaction finds the old entries.
+  // This side's own requests go past this.
+  const late = new Map();
+  const { open } = IDBFactory.prototype;
+  IDBFactory.prototype.open = function (...given) {
+    const [name, number] = given;
+    const lag = late.get(name);
+    if (!lag) return open.apply(this, given);
+    if (lag.since === undefined) {
+      const request = open.apply(this, given);
+      request.addEventListener('upgradeneeded', () => {
+        const { transaction } = request;
+        transaction.addEventListener('abort', () => { if (lag.written) lag.since = -Infinity; });
+      });
+      return request;
+    }
+    const now = performance.now();
+    if (lag.asked && !lag.connections && now - lag.since >= lag.gap) {
+      late.delete(name);
+      return open.apply(this, given);
+    }
+    lag.asked = true;
+    lag.since = now;
+    if (number === 1) return open.call(this, NEWER, 1);
+    const request = open.call(this, name, 1);
+    request.addEventListener('success', () => {
+      const db = request.result;
+      Object.defineProperty(db, 'version', { value: 2 });
+      lag.connections++;
+      db.close = () => {
+        lag.connections--;
+        lag.since = performance.now();
+        IDBDatabase.prototype.close.call(db);
+      };
+    });
+    return request;
+  };
 
   const durability = new Map();
   const begin = IDBDatabase.prototype.transaction;
@@ -220,10 +263,10 @@ globalThis.openmlsPeer ??= (() => {
       const sums = rows.flat().map((bytes) => crypto.subtle.digest('SHA-256', bytes));
       return `${number}: ${(await Promise.all(sums)).map((sum) => new Uint8Array(sum).join('.'))}`;
     },
-    // Copies a database as it is, under another name or number.
+    // Copies a database as it is, under another name or number, over the one there.
     async copy(from, to, number) {
       const [, rows] = await dump(from);
-      if (from === to) await ask(indexedDB.deleteDatabase(to));
+      await ask(indexedDB.deleteDatabase(to));
       await make(to, number, rows);
     },
     // Puts what is stored under one name under another.
@@ -239,7 +282,7 @@ globalThis.openmlsPeer ??= (() => {
       request.onsuccess = () => ok();
       request.onerror = () => no(request.error);
     }),
-    hold: (name) => ask(indexedDB.open(name)),
+    hold: (name) => ask(open.call(indexedDB, name)),
     release: (db, after) => void setTimeout(() => db.close(), after),
     wait: (ms) => new Promise((ok) => setTimeout(ok, ms)),
     // What a page served over plain `http` finds.
@@ -252,6 +295,15 @@ globalThis.openmlsPeer ??= (() => {
       if (there) delete navigator.locks;
       else Object.defineProperty(navigator, 'locks', { value: undefined, configurable: true });
     },
+    // Has the browser give a database of format 1 the number 2, from now on or once an
+    // upgrade has been taken back. That ends when nobody has had it open or has asked for
+    // it for `gap` ms.
+    async lag(name, gap, now) {
+      await make(NEWER, 2, []);
+      late.set(name, { gap, since: now ? -Infinity : undefined, connections: 0 });
+    },
+    // Whether it still does, and the end of it.
+    lags: (name) => late.delete(name),
     // From now on, blobs are `stored`, `fail`, or `throw`.
     blobs: (how) => void (blobs = how),
     // Has `crypto.subtle` refuse what it is given to decrypt for the `at`th time
@@ -265,6 +317,10 @@ globalThis.openmlsPeer ??= (() => {
       return () => { prototype.decrypt = decrypt; };
     },
     stall,
+    // Has every timer run out twenty times as early, for waits that lead to nothing.
+    hurry(on) {
+      globalThis.setTimeout = on ? (run, ms, ...given) => timer(run, ms / 20, ...given) : timer;
+    },
     // How many writes of the other side's have waited behind another request since
     // the last call.
     behind(name) {
