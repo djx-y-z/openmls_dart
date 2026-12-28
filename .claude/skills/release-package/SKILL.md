@@ -208,22 +208,33 @@ git diff --quiet openmls_frb-<crate> HEAD -- rust lib/src/rust ':!rust/fuzz' ':!
 gh run list --workflow=integration.yml --event=workflow_run --limit=5
 #    And run the suite against the release in a fresh worktree, as above.
 
-# 2. Quality checks
-make analyze && make test && make format-check && make rust-check && make rust-audit
+# 2. Quality checks. The tests load the library `make build` makes: without it
+#    they run on whatever was built or downloaded last
+make build && make analyze && make test && make format-check && make rust-check && make rust-audit
 
-# 3. Bump pubspec.yaml `version:` and finalize CHANGELOG.md:
+# 3. Validate, on the clean tree: the dry-run exits non-zero on any warning, and
+#    a file changed and not committed is one. It checks pub.dev's size limits
+#    first (`make verify-pub-limits`), which the dry-run itself does not
+make publish-dry-run
+
+# 4. Bump pubspec.yaml `version:` and finalize CHANGELOG.md:
 #    - rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` in place
 #      (do NOT add a fresh empty `## [Unreleased]` — the next unreleased
 #      change recreates it)
 #    - rewrite `[Unreleased]: .../compare/vX.Y.Z...HEAD` (kept at the bottom)
 #      and add `[X.Y.Z]: .../compare/vPREV...vX.Y.Z`
 
-# 4. Validate (runs `make verify-pub-limits` first: pub.dev's size limits,
-#    which the dry-run itself does not check)
-make publish-dry-run
+# 5. Put the web module released for this crate version in wasm/, with its
+#    web_module.json. Without this the tag carries the previous crate's module,
+#    and `publish.yml` refuses it once the version is already spent
+make fetch-web
 
-# 5. Commit (signed), tag (signed, annotated), push
-git commit -am "chore: prepare release vX.Y.Z"
+# 6. Measure the files this commit holds, the finalized CHANGELOG included
+make verify-pub-limits
+
+# 7. Commit (signed), tag (signed, annotated), push
+git add pubspec.yaml CHANGELOG.md wasm web_module.json
+git commit -m "chore: prepare release vX.Y.Z"
 git tag -s vX.Y.Z -m "Release vX.Y.Z"
 git push origin main && git push origin vX.Y.Z
 ```

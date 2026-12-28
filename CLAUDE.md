@@ -137,8 +137,8 @@ build has no threads for it, so keep functions the web calls sync or async.
 
 ⚠ **`make build` stamps the host library the same way, in
 `rust/target/release/.crate-version`, and the hook refuses a local library
-whose stamp is missing or disagrees** — the same `HookException`, for the same
-reason: a library left over from an earlier crate loads silently, and once the
+whose stamp is missing or disagrees**, with a `HookException` that names what to
+do: a library left over from an earlier crate loads silently, and once the
 way values cross the bridge has moved, its calls fail in ways nothing names. A
 library built before the stamp existed, or by a bare `cargo build`, is refused:
 run `make build`, or delete `rust/target/release/` to use the released library.
@@ -177,23 +177,30 @@ library into a simulator app.
 ```bash
 make test-web                     # Browser suite: headless Chrome, real DOM APIs
 make test-web CHROMEDRIVER=/path/to/chromedriver   # pin the driver (see below)
+make test-web WEB_BROWSER=firefox GECKODRIVER=/path/to/geckodriver
+make test-web WEB_BROWSER=safari  # on a Mac, after `sudo safaridriver --enable`
 make test-web ARGS="--release"    # release profile, when the suite gets slow
 make test-web ARGS="-- --nocapture"                # show console::log output
 ```
 
-`make test-web` is the **only** check here that EXECUTES web code. `make test`
-is the Dart VM and `make build-web` builds without running, so without it every
-`cfg(target_arch = "wasm32")` branch in the crate is covered by nothing — and
-those branches are exactly the ones nothing else can reach, because a wasm32
-body is a *different implementation* of the same function rather than the same
-code on another host.
+`make test-web` runs the crate's own browser tests (`#[wasm_bindgen_test]`), and
+nothing else does. `make test` is the Dart VM, and `make build-web` builds without
+running. `make test-example-web` does run the module, called from Dart in a real
+app, so it reaches a `cfg(target_arch = "wasm32")` branch only where a bridged
+function goes through one. Such a branch is a *different implementation* of the
+same function rather than the same code on another host, so it needs a test here
+that pins what it returns.
 
-⚠ **Pin chromedriver.** wasm-pack looks for one on `$PATH`, honours
-`--chromedriver`, and otherwise DOWNLOADS THE LATEST — an unpinned network
-fetch on every run. The `CHROMEDRIVER` **environment variable is not honoured**
-— wasm-pack overwrites it with its own — hence the make variable, which becomes
-the flag. CI resolves the runner image's preinstalled driver and fails closed if
-there is none.
+⚠ **A green Chrome says nothing about Firefox or Safari.** Each brings its own
+storage, locks, cryptography and WebAssembly. `test-reusable.yml` runs the suite
+in Chrome, and `web-engines.yml` in the other two, on changes to the Rust code.
+Safari's driver opens private windows only, where storage is kept in memory and
+takes no blobs.
+
+⚠ **Pin the driver.** wasm-pack looks for one on `$PATH` and otherwise DOWNLOADS
+THE LATEST — an unpinned network fetch on every run. So name it, in
+`CHROMEDRIVER` or `GECKODRIVER`; Safari's comes with macOS. CI resolves the
+runner image's preinstalled driver and fails closed if there is none.
 
 ⚠ **That pins the DRIVER and not the BROWSER, and a green run is no evidence
 otherwise.** With no `webdriver.json` and no `WASM_BINDGEN_TEST_WEBDRIVER_JSON`,
@@ -402,7 +409,7 @@ make fuzz ARGS="mls_message -- -max_total_time=60"  # Run a fuzz target
 ### Dart Quality
 ```bash
 make test                                # Run all tests
-make test ARGS="test/example_test.dart"  # Run specific test file
+make test ARGS="test/openmls_test.dart"  # Run specific test file
 make coverage                            # Run tests with coverage report
 make analyze                             # Run static analysis
 make analyze ARGS="--fatal-infos"        # Strict analysis
@@ -447,14 +454,13 @@ for an already-published version.
 ```bash
 make get                          # Get dependencies
 make clean                        # Clean build artifacts (including rust/target)
-make version                      # Show current crate version
+make version                      # Show the package and crate versions
 make rust-update                  # Update Cargo.lock + regenerate notices
 make third-party-notices          # Regenerate THIRD_PARTY_NOTICES.txt
 make verify-third-party-notices   # Check it matches the dependency graph
 make verify-frb-pins              # Check every file names the same FRB version
 make verify-pub-limits            # Check no file is over what pub.dev accepts at upload
 make verify-feature-graph         # Check no forbidden cargo feature is enabled (GATE)
-make verify-android-alignment     # Check built Android libraries are 16 KB-aligned
 make verify-release-artifacts ARGS=<dir>  # Check release archives hold what their names say
 make actionlint                   # Lint the GitHub Actions workflows
 make check-new-openmls-version  # Check for new upstream openmls version
@@ -594,15 +600,17 @@ diff since the last frb release means the wire signature moved).
 
 ```bash
 # After the stage-1 native build has finished. Same interactive signing flow.
-make release ARGS="--version X.Y.Z"   # verify frb binary + bump + finalize
-                                      # CHANGELOG + dry-run + signed commit/tag/push
+make release ARGS="--version X.Y.Z"   # verify frb binary + dry-run + bump +
+                                      # finalize CHANGELOG + fetch the web module +
+                                      # signed commit/tag/push
 ```
 
 Verifies the stage-1 `openmls_frb-<crate>` release exists and that the
 integration tests passed on it (below), runs
 `make publish-dry-run` (on the clean, pre-bump tree), bumps `pubspec.yaml`,
 finalizes the CHANGELOG (`[Unreleased]` → `[X.Y.Z]` + compare links; no empty
-`[Unreleased]` is left behind), measures the result against pub.dev's upload
+`[Unreleased]` is left behind), installs the web module of the stage-1 release
+(`make fetch-web`), measures the result against pub.dev's upload
 limits (`make verify-pub-limits` — the dry-run does not check them, and pub.dev
 refuses the upload only after the tag), then signs a commit + tag `vX.Y.Z` and
 pushes — `publish.yml` publishes to pub.dev.
@@ -620,12 +628,13 @@ binary. It accepts two kinds of run:
   (`gh workflow run integration.yml -f library=release`). This is the way through
   for a crate built before the workflow existed.
 
-A newer run decides over an older one, and a run still going makes it wait. A run
+A newer run decides over an older one, and while a run is still going it refuses:
+start it again once the run has finished. A run
 that tested nothing does not count. `--skip-integration-check` skips this check
 (`scripts/src/release_integration.dart`).
 
 **Between the stages, `Integration Tests` runs on the released binary, and
-`make release` waits for it.** `integration.yml` starts by itself when the native
+`make release` refuses until it has passed.** `integration.yml` starts by itself when the native
 build of a `openmls_frb-*` tag succeeds. It runs the package in a real app on
 every platform, through the hook's download path, checksums included (on the
 web, the released module, attestation included).
@@ -988,9 +997,10 @@ Rules:
 - Every bullet starts with a **bold summary** + em-dash, then the detail.
 - Omit any section/subsection with no entries. Order subsections as shown
   (Highlights → Added → Changed (Breaking) → Changed → Security → Fixed →
-  Documentation). The order is the list, not a subset of it: `update_changelog`
-  anchors on the first `#### ` under `### For Users`, so a subsection filed out
-  of order moves where later entries land.
+  Documentation). The order is the list, not a subset of it: where
+  `update_changelog` has to create `#### Changed`, it puts it before the first
+  heading that the list does not place above it, so a subsection filed out of
+  order moves where the entry lands.
 - Released sections are immutable; edit the top pending version until release.
 
 ## Publishing Checklist
@@ -1008,6 +1018,7 @@ What to have green before starting stage 1:
 ```bash
 make analyze ARGS="--fatal-infos"
 make format-check
+make build                      # or the tests run the released library
 make test
 make rust-test
 make rust-clippy

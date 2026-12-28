@@ -1,21 +1,14 @@
-# The crate's browser tests in Firefox and in Safari
+# The crate's browser tests in Firefox and in Safari.
 #
-# `Tests` runs them in Chrome on every pull request. What the web build stands on
-# is not the same code in the other two: IndexedDB with its transactions, Web
-# Locks, `crypto.subtle`. The upgrade of a web database cannot be taken back, so
-# whether it leaves the old database alone when something fails has to be seen in
-# each of them.
+# `test-reusable.yml` runs them in Chrome. Every engine brings its own storage,
+# locks, cryptography and WebAssembly, and what one of them takes another one
+# refuses, so a green Chrome says nothing about the web code of the other two.
 #
-# Safari's driver opens a private window, and there IndexedDB is in memory and
-# takes no blobs. So this does not show what Safari does with its files.
+# Not everything a user's Safari does is seen here: its driver opens private
+# windows only, where storage is kept in memory and takes no blobs.
 #
-# This project's own workflow, not the template's: `make test-web` names Chrome.
-# The test runner takes the browser from the environment, and there GECKODRIVER
-# and SAFARIDRIVER come before the CHROMEDRIVER that wasm-pack sets. The last step
-# reads from the log that the browser was the one meant: a runner that chose
-# otherwise would test Chrome once more and be green.
-#
-# Not a required check.
+# Not a required check, and it cannot be one while `pull_request` is filtered by
+# path: see `.github/rulesets/README.md`.
 
 name: Web engines
 
@@ -25,34 +18,42 @@ on:
     paths:
       - 'rust/**'
       - 'Makefile'
+      - '.github/actions/**'
       - '.github/workflows/web-engines.yml'
   push:
     branches: [main]
     paths:
       - 'rust/**'
       - 'Makefile'
+      - '.github/actions/**'
       - '.github/workflows/web-engines.yml'
-
-permissions:
-  contents: read
 
 concurrency:
   group: web-engines-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  test:
-    name: Browser tests (${{ matrix.browser }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+  # ⚠ Not `test`: the Rust cache is kept under the job's id, and the job of
+  # `test-reusable.yml` has that one. Sharing it, whichever finished first saved
+  # the cache for both, and this one's holds nothing built for the host.
+  browser:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - browser: Firefox
+          - name: Firefox
+            browser: firefox
             os: ubuntu-26.04
-          - browser: Safari
+          - name: Safari
+            browser: safari
             os: macos-26
+
+    name: Browser tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -62,35 +63,37 @@ jobs:
       - name: Setup web build tools
         run: make setup-web
 
-      # Both come with the runner image, the browser and its driver, and neither
-      # is ever downloaded: see the same step for Chrome in test-reusable.yml.
-      - name: Find the driver
-        env:
-          BROWSER: ${{ matrix.browser }}
+      # The runner image's, as for Chrome: wasm-pack downloads the latest one when
+      # it finds none.
+      - name: Find geckodriver
+        if: matrix.browser == 'firefox'
         run: |
-          set -euo pipefail
-          if [ "$BROWSER" = Firefox ]; then
-            driver="${GECKOWEBDRIVER:-}/geckodriver"
-            [ -x "$driver" ] || driver="$(command -v geckodriver)"
-            firefox --version
-            echo "GECKODRIVER=$driver" >> "$GITHUB_ENV"
-          else
-            driver=/usr/bin/safaridriver
-            sudo safaridriver --enable
-            echo "SAFARIDRIVER=$driver" >> "$GITHUB_ENV"
-          fi
-          "$driver" --version
-
-      # CHROMEDRIVER keeps wasm-pack from downloading one. Nothing starts it. The
-      # limit is for all tests together, and here they take longer than in Chrome.
-      - name: Run the tests
-        env:
-          BROWSER: ${{ matrix.browser }}
-          WASM_BINDGEN_TEST_TIMEOUT: 600
-        run: |
-          set -euo pipefail
-          make test-web CHROMEDRIVER=/usr/bin/false 2>&1 | tee "$RUNNER_TEMP/web.log"
-          grep -q "Running headless tests in $BROWSER" "$RUNNER_TEMP/web.log" || {
-            echo "::error::the tests did not run in $BROWSER"
+          driver="${GECKOWEBDRIVER:-}/geckodriver"
+          if [ ! -x "$driver" ]; then
+            echo "::error::no preinstalled geckodriver on this runner; refusing to let wasm-pack fetch an unpinned one"
             exit 1
-          }
+          fi
+          "$driver" --version | head -1
+          firefox --version
+          echo "GECKODRIVER=$driver" >> "$GITHUB_ENV"
+
+      - name: Let Safari be driven
+        if: matrix.browser == 'safari'
+        run: |
+          sudo safaridriver --enable
+          safaridriver --version
+
+      # The limit is for all the tests together, and these two browsers take longer
+      # than Chrome, which gets 120 seconds in the Makefile. The log is asked which
+      # browser it was: the tests would pass in another one just as well.
+      - name: Run the tests
+        run: |
+          set -euo pipefail
+          make test-web 2>&1 | tee "$RUNNER_TEMP/test-web.log"
+          if ! grep -qi "Running headless tests in $WEB_BROWSER" "$RUNNER_TEMP/test-web.log"; then
+            echo "::error::the tests did not run in $WEB_BROWSER"
+            exit 1
+          fi
+        env:
+          WEB_BROWSER: ${{ matrix.browser }}
+          WASM_BINDGEN_TEST_TIMEOUT: 600

@@ -248,16 +248,21 @@ let group_id = GroupId::from_slice(&group_id_bytes);
 
 **FRB handles cleanup automatically via Rust's ownership system.**
 
-- No manual `dispose()` needed in Dart
-- No finalizers to register
-- No double-free concerns
-- Opaque types (MlsEngine, MlsSignatureKeyPair) are dropped when Dart GC collects them
+- Opaque types (MlsEngine, MlsSignatureKeyPair) are dropped when Dart's GC collects them
+- No finalizers to register, no double-free concerns
+- `dispose()` is never needed for correctness
+
+When the GC runs is not predictable, so dispose of what holds a secret as soon as
+it is not needed, and call `close()` on an engine:
 
 ```dart
-// Dart — no cleanup needed!
-final engine = await MlsEngine.create(dbPath: ':memory:', encryptionKey: key);
 final signer = MlsSignatureKeyPair.generate(ciphersuite: ciphersuite);
-// Both automatically cleaned up when no longer referenced
+try {
+  final bytes = signer.serialize();
+  // ...
+} finally {
+  signer.dispose(); // dropped now, not at some later collection
+}
 ```
 
 ## Regenerating Bindings

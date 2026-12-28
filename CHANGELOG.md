@@ -12,6 +12,8 @@
   *Security*.
 - **On the web, a call now waits until the browser has handed its result to the
   disk** — see *Fixed*.
+- **A desktop program no longer runs a library planted in the directory it is
+  started in** — see *Security*.
 - **A way to receive messages without losing one** — for an application that is
   killed between the decryption and its own database; see *Documentation*.
 - **openmls v0.10.0** — unchanged this release
@@ -62,6 +64,18 @@
   entry, and what was swapped before the upgrade stays swapped; `SECURITY.md`,
   Section C and known limitation 26, says what remains. The other platforms were
   not affected.
+- **A desktop program loads no library from the directory it is started in** — a
+  program built with `dart build cli`, or a Flutter desktop app in release mode,
+  looked for the native library under its working directory as well, and in
+  `.dart_tool/lib/` there before its own copy. Started in a directory where
+  somebody else had put a library under that name, an unpacked archive for
+  example, it ran that library's code. This is so in 5.0.0 and earlier, except for
+  macOS apps in the App Sandbox, which Flutter turns on by default. Such a program
+  now loads only the library it was shipped with; on Linux it asks the system
+  after that. **Action required** if yours relied on a library in the working
+  directory: pass its path as `libraryPath` to `Openmls.init`. `dart run`, tests,
+  and debug and profile builds look where they did. `SECURITY.md`, *Load-time
+  resolution is not re-verified*, lists the places.
 
 #### Fixed
 
@@ -108,8 +122,9 @@
 - **Browser tests for the upgrade of a web database** — with a database that the
   published 5.0.0 made, and with every single request of the upgrade failing in
   five ways.
-- **The browser tests also run in Firefox and Safari** — `web-engines.yml`; in
-  Safari in a private window, the only kind its driver opens. The three browsers
+- **The browser tests also run in Firefox and Safari** — `web-engines.yml`, and
+  here `make test-web WEB_BROWSER=firefox`; in Safari in a private window, the
+  only kind its driver opens. The three browsers
   keep IndexedDB in different ways: a draft of the upgrade, never released, could
   leave a half upgraded database in Firefox and Safari and not in Chrome.
 
@@ -117,7 +132,7 @@
 
 - **The migration skill describes the web as it is now** — the recipe it had could
   leave a database half migrated.
-- **Copier template v4.29.0 → v4.30.1** — `make release-frb` lists the
+- **Copier template v4.29.0 → v4.31.0** — `make release-frb` lists the
   direct dependencies and the C code that moved since the last crate release,
   and warns when the newest Rust has not been through `Tests`. The native build
   refuses a Linux library that needs a newer glibc than the README names
@@ -125,7 +140,9 @@
   touch the Actions cache. Jobs of a release that never got a runner run again,
   five times at most. `make setup-repo-protections` turns on Dependabot alerts.
   The integration job on API 24 installs the app with `--no-streaming`: adb's
-  streamed install hung in one such job of six.
+  streamed install hung in one such job of six. `make build-android` builds the
+  three ABIs the release ships. `make test-web` runs the browser it names,
+  whatever driver the environment holds.
 - **The example app builds with Xcode 27** — its targets are iOS 15.0 and macOS
   12.0, the oldest Xcode 27 accepts. The library's own, 13.0 and 10.15, do not
   change.

@@ -48,10 +48,11 @@ void main(List<String> args) {
     stderr.writeln(report);
     stderr.writeln('');
     stderr.writeln(
-      'Move them together: set `frb_version` in .copier-answers.yml and the '
-      '`=` pin in every cargo manifest that carries one, then '
-      '`make setup-frb-codegen` and `make codegen` so the installed codegen '
-      'and the committed bindings match the constraint.',
+      'Move them together: the constraint in pubspec.yaml, '
+      'FRB_CODEGEN_VERSION in the Makefile, the `=` pin in every cargo '
+      'manifest that carries one, and `frb_version` in .copier-answers.yml. '
+      'Then run `make setup-frb-codegen` and `make codegen`, which writes the '
+      'version into the bindings.',
     );
     exit(1);
   }

@@ -10,6 +10,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 /// Whether we're running on web.
 const bool kIsWeb = false;
 
+/// Whether this program was compiled to be shipped: by `dart build`, or as a
+/// Flutter app in release mode.
+const bool kIsShipped = bool.fromEnvironment('dart.vm.product');
+
 /// Get a unique identifier for the current isolate.
 int getIsolateId() => Isolate.current.hashCode;
 
@@ -46,22 +50,33 @@ ExternalLibrary? tryLoadNativeAsset(String assetId) {
 /// in probe order.
 ///
 /// [libraryName] is the platform-specific file name from [getLibraryName].
-/// The relative entries are resolved against the current directory, which is
-/// the package root for every toolchain listed below.
-List<String> nativeAssetSearchPaths(String libraryName) {
+///
+/// The entries of a toolchain that runs a program out of its project are
+/// relative to the current directory, the package root there. A [shipped]
+/// program gets neither of them. It can be started from any directory, and one
+/// that looked there would run whatever library somebody had left in it, ahead
+/// of its own.
+List<String> nativeAssetSearchPaths(
+  String libraryName, {
+  bool shipped = kIsShipped,
+}) {
   final paths = <String>[
     // 1. `dart run` / `dart test` (JIT): the SDK copies bundled code assets
     //    here and maps them in .dart_tool/native_assets.yaml.
-    '.dart_tool/lib/$libraryName',
+    if (!shipped) '.dart_tool/lib/$libraryName',
   ];
 
-  // 2. `dart build cli` (AOT): the library is bundled in lib/ next to the
-  //    executable. This is the only candidate that is not relative to the
-  //    working directory, so it is probed before the one below: a compiled
-  //    application must not be made to load whatever happens to sit in the
-  //    directory it was launched from.
+  // 2. The program's own bundle. `dart build cli` (AOT) puts the executable in
+  //    bin/ and the library in lib/ next to it. A Flutter app keeps it beside
+  //    the executable on Windows and in lib/ there on Linux; those go first,
+  //    because `../lib/` is outside such an app's directory. On macOS it is a
+  //    framework: see [shippedLibraryPath].
   try {
     final executableDir = File(Platform.resolvedExecutable).parent.path;
+    if (shipped && Platform.isWindows) paths.add('$executableDir/$libraryName');
+    if (shipped && Platform.isLinux) {
+      paths.add('$executableDir/lib/$libraryName');
+    }
     paths.add('$executableDir/../lib/$libraryName');
   } catch (_) {
     // An embedder without a resolvable executable path must not take the
@@ -79,9 +94,41 @@ List<String> nativeAssetSearchPaths(String libraryName) {
   //    is where Windows looks for a DLL. `build` is flutter_tools'
   //    default build directory; a project that moved it with
   //    `flutter config --build-dir` falls through to the FRB loader.
-  paths.add('build/native_assets/${Platform.operatingSystem}/$libraryName');
+  if (!shipped) {
+    paths.add('build/native_assets/${Platform.operatingSystem}/$libraryName');
+  }
 
   return paths;
+}
+
+/// What a [shipped] program opens once none of [nativeAssetSearchPaths] has
+/// held the library, or null where flutter_rust_bridge's loader is to ask the
+/// system for it by name.
+///
+/// macOS and Windows look for a bare name in the working directory as well:
+/// macOS before the app's own bundle, unless the program has the hardened
+/// runtime, and Windows after it. So there a shipped program names a place:
+///
+/// - macOS: the framework in the bundle of a Flutter app. By its path and not
+///   by an `@rpath`, because the run paths of Flutter's engine name
+///   `/usr/local/lib` before the bundle.
+/// - Windows: the executable's directory. It has been searched by now, and the
+///   error says where the library belongs.
+///
+/// Linux and Android do not look for a name in the working directory, and iOS
+/// runs no code that the app was not signed with.
+///
+/// [stem] is the crate's name, without a platform's prefix or extension.
+String? shippedLibraryPath(String stem, {bool shipped = kIsShipped}) {
+  if (!shipped) return null;
+  final executableDir = File(Platform.resolvedExecutable).parent;
+  if (Platform.isMacOS) {
+    return '${executableDir.parent.path}/Frameworks/$stem.framework/$stem';
+  }
+  // coverage:ignore-start
+  if (Platform.isWindows) return '${executableDir.path}/$stem.dll';
+  return null;
+  // coverage:ignore-end
 }
 
 /// Load library from a file path.

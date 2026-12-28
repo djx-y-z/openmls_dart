@@ -15,6 +15,10 @@ import 'web_asset_url.dart';
 /// Whether we're running on web.
 const bool kIsWeb = true;
 
+/// Whether this app was compiled to be shipped. Nothing asks on the web: it
+/// has no library to search for.
+const bool kIsShipped = bool.fromEnvironment('dart.vm.product');
+
 /// This package's name: Flutter serves a dependency's assets under it.
 const _packageName = 'openmls';
 
@@ -33,6 +37,9 @@ int getIsolateId() => 0;
 
 /// Native assets are not available on web.
 ExternalLibrary? tryLoadNativeAsset(String assetId) => null;
+
+/// No library to name on web.
+String? shippedLibraryPath(String stem) => null;
 
 /// Loading from path is not supported on web.
 /// Throws [UnsupportedError].

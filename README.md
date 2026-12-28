@@ -439,7 +439,7 @@ A `dependency_override` in the host app does not work around it. This package's 
 
 | Command | Status |
 |---------|--------|
-| `flutter run -d chrome` | Works (dart2js) |
+| `flutter run -d chrome` | Works (DDC in debug, dart2js with `--release`) |
 | `flutter build web` | Works (dart2js) |
 | `flutter run -d chrome --wasm` | Not supported (dart2wasm) |
 | `flutter build web --wasm` | Not supported (dart2wasm) |
@@ -669,8 +669,8 @@ The CI automatically checks for new openmls releases daily and creates PRs with:
 
 It also checks for copier template updates daily. When one is found it applies
 it with `copier update` and opens a pull request carrying the result — a draft
-when copier could not merge something, or when the update failed to record the
-new version in `.copier-answers.yml`.
+when copier could not merge something or merged the same text in twice, or when
+the update failed to record the new version in `.copier-answers.yml`.
 
 
 ## Architecture

@@ -354,10 +354,11 @@ void printUpdateSummary({
     print('');
     print('  ${Colors.colorize('Next steps:', Colors.cyan)}');
     print('    1. Run: make rust-update (to update Cargo.lock)');
-    print('    2. Run: make codegen (if API changed)');
-    print('    3. Update CHANGELOG.md');
+    print('    2. Run: make codegen (a diff means the FFI surface moved)');
+    print('    3. Run: make build (or the tests run the previous library)');
     print('    4. Run: make test');
-    print('    5. Commit and push changes');
+    print('    5. Update CHANGELOG.md');
+    print('    6. Commit and push changes');
   }
   print('');
 }
