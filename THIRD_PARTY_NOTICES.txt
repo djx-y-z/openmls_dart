@@ -120,7 +120,7 @@ byteorder 1.5.1
   License: Unlicense OR MIT
   Texts:   COPYING [T149], LICENSE-MIT [T141], UNLICENSE [T148]
 
-cc 1.15.0
+cc 1.16.0
   License: MIT OR Apache-2.0
   Texts:   LICENSE-APACHE [T17], LICENSE-MIT [T35]
 
@@ -4224,7 +4224,7 @@ Crates:
   backtrace@0.3.77
   bitflags@2.13.2
   bumpalo@3.20.4
-  cc@1.15.0
+  cc@1.16.0
   cexpr@0.6.0
   cfg-if@1.0.5
   crossbeam-deque@0.8.8
@@ -7018,7 +7018,7 @@ SOFTWARE.
 
 Crates:
   backtrace@0.3.77
-  cc@1.15.0
+  cc@1.16.0
   cfg-if@1.0.5
   find-msvc-tools@0.1.18
   js-sys@0.3.104
