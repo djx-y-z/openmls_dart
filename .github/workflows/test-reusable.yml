@@ -8,8 +8,8 @@
 # Coverage: Only collected on Linux x86_64
 # Badge: Updated only after ALL platform tests pass
 #
-# Also cross-compiles the three Android ABIs, which nothing else outside a
-# release tag does — see the `android` job for why that gap was worth closing.
+# Also cross-compiles every Android ABI, which nothing else outside a release
+# tag does — see the `android` job for why that gap was worth closing.
 #
 # Note: Since we use `dart test` (not `flutter test`), we need to manually
 # build the Rust library before running tests. FRB loads the library from
@@ -157,7 +157,7 @@ jobs:
   # Android cross-compilation
   # ============================================
   # The only place outside a release tag where this package is cross-compiled
-  # for Android at all. `make build` on the matrix legs below builds for the
+  # for every Android ABI. `make build` on the matrix legs below builds for the
   # HOST; the Android `.so` files are produced by
   # `build-openmls.yml`, which runs on `workflow_dispatch` and on
   # `openmls_frb-*` tags. Without this job an Android-only build failure is
@@ -286,7 +286,7 @@ jobs:
   # iOS type-check
   # ============================================
   # The only place outside a release tag where this package is compiled for
-  # iOS. `build-openmls.yml` builds the three iOS targets only on a release
+  # every iOS target. `build-openmls.yml` builds the three only on a release
   # tag, and its `create-release` needs every one of them, so an iOS-only
   # compile failure is invisible on main under every green gate and spends a
   # crate version when the tag finds it. Not hypothetical: `libc` 0.2.190 put

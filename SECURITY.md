@@ -241,7 +241,55 @@ Concurrent Dart calls on one `MlsEngine` are safe: each operation loads its snap
 - **Build Provenance (authenticity)**: SHA256 verifies *integrity* but not *authenticity* — the checksums file ships in the same release as the archive. To break that self-trust, every release archive is attested with [GitHub Artifact Attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations) (Sigstore, SLSA Build L2): CI signs a provenance statement proving each archive was built by this repository's tag-triggered `build-openmls.yml` workflow from a specific commit. Verify a downloaded archive with `gh attestation verify openmls_frb-<version>-<platform>.tar.gz --repo djx-y-z/openmls_dart --source-ref refs/tags/openmls_frb-<version> --signer-workflow djx-y-z/openmls_dart/.github/workflows/build-openmls.yml`: `--repo` alone accepts an attestation that any workflow of the repository made, a branch's included, while the other two hold it to the build of that version's tag; for fully offline verification use the attached `openmls_frb-<version>.sigstore.jsonl` bundle with `--bundle` and a pre-fetched `gh attestation trusted-root` with `--custom-trusted-root`, keeping `--source-ref` and `--signer-workflow`: the bundle comes from the release too.
 - **The web's WASM module ships inside the package** (`wasm/`, a Flutter web asset), so a web build downloads nothing: what an app runs is what its `pubspec.lock` pins, by the published archive's SHA256. The module in that archive is the one the release workflow built and attested, checked three times: `make release` installs it only after comparing the release archive with its checksums file **and** verifying its build attestation (bound to the release tag and `build-openmls.yml`, as above), and commits it with `web_module.json`, which records its SHA256; every CI run checks that `wasm/` holds the files that manifest records and nothing else, and that they are the module released for the crate version the manifest names, attestation included, so a pull request that swaps the module — a binary diff nobody can review — has to change the manifest as well, which is text; and publish.yml checks that the tagged files are the attested release of the crate version being published, before the upload. Unlike a release asset, a published pub.dev version cannot be replaced.
 
-> **Known limitation:** attestation verification of the native libraries is manual (the web module's, above, is not) — the build hook verifies SHA256 only (there is no Sigstore/DSSE implementation for Dart). Automatic (opt-in) verification via an installed `gh` CLI is a possible future hardening step.
+> **Known limitation:** attestation verification of the native libraries is manual (the web module's, above, is not) — the build hook verifies the SHA256 and no attestation. Checking one means X.509 path validation and transparency-log proofs. The Dart team's [`sigstore`](https://pub.dev/packages/sigstore) package has them, but in a native library of its own, which the hook would have to download and load before it could check ours. Automatic (opt-in) verification via an installed `gh` CLI is a possible future hardening step.
+
+### Load-time resolution is not re-verified
+
+The checksum and attestation guarantees above cover the **download**. The file
+that is actually `dlopen`ed is a *copy* the Dart SDK or flutter_tools placed
+somewhere for the running toolchain, and `Openmls.init()` searches for it.
+Where it looks, in this order, depends on how the program was built:
+
+| Program | Places |
+|---|---|
+| Run from its project: `dart run`, `dart test`, `flutter test`, a Flutter app in debug or profile mode | `.dart_tool/lib/`, `../lib/` relative to the executable, `build/native_assets/<os>/`, `rust/target/release/`, then the system's search by name |
+| Shipped for a desktop: built with `dart build`, or a Flutter app in release mode | its own bundle: the executable's directory (Windows) or `lib/` in it (Linux), `../lib/` relative to the executable, and the app's `Frameworks/` (macOS). On Linux, the system's search by name comes last |
+| An Android or iOS app in release mode | `../lib/` relative to the executable, then the system's search by name, which finds the copy in the app |
+
+Those copies are **not** hashed or otherwise re-verified at load time. `dlopen`
+also runs a library's initializers before any check could inspect it, so a check
+performed after opening would be too late in any case.
+
+Practical consequences:
+
+- In the first row every place but `../lib/` is relative to the current working
+  directory, so anyone who can write to the project can supply the native code it
+  runs. That is the same trust boundary as the source tree itself. A **shipped
+  program** can be started from any directory, a download folder or a shared one
+  included, so it looks at none of them. Nor does it ask macOS or Windows for the
+  library by a bare name, because both look for one in the working directory as
+  well.
+- The step that asks the system comes from flutter_rust_bridge's loader, which
+  first tries the directory named by the environment variable
+  `FRB_DART_LOAD_EXTERNAL_LIBRARY_NATIVE_LIB_DIR`, in a shipped program on Linux
+  too.
+- A stale but loadable build in one of those directories is not detected.
+  FRB's content-hash check covers only the *names* of the bridged functions —
+  not their argument, return or error types, and not the openmls version —
+  so an older binary built from the same set of function names loads silently
+  even when what crosses the bridge has changed.
+
+For a hardened deployment, pin the library explicitly and skip probing
+entirely:
+
+```dart
+await Openmls.init(libraryPath: '/opt/myapp/lib/libopenmls_frb.so');
+```
+
+A pinned library is no more checked than a probed one, so replace it whenever
+you upgrade this package, with a build of the `openmls_frb` version that
+release's build hook downloads: the `version` in the package's
+`rust/Cargo.toml`.
 
 ### Release & build-trigger protection
 
@@ -254,7 +302,7 @@ The approval gate binds only the job that names its environment, and a workflow 
 
 Setup, the exact `gh` commands to apply / verify / roll back, and residual risks are in [`.github/rulesets/README.md`](.github/rulesets/README.md).
 
-CI workflows run with a least-privilege `GITHUB_TOKEN` (`contents: read` by default; only the release-publishing jobs get the specific writes they need), third-party actions are pinned to commit SHAs, and pub.dev publishing uses OIDC — no long-lived publishing tokens exist.
+CI workflows run with a least-privilege `GITHUB_TOKEN` (`contents: read` by default; the jobs that publish a release get the writes that takes, and three that start or re-run other workflows get `actions: write`), third-party actions are pinned to commit SHAs, and pub.dev publishing uses OIDC — no long-lived publishing tokens exist.
 
 ## Build Security
 

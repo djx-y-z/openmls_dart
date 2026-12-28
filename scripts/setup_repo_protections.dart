@@ -20,7 +20,7 @@
 ///   make setup-repo-protections
 ///   make setup-repo-protections ARGS="--dry-run"         # show, change nothing
 ///   make setup-repo-protections ARGS="--update"          # overwrite existing
-///   make setup-repo-protections ARGS="--no-environment"  # rulesets only
+///   make setup-repo-protections ARGS="--no-environment"  # skip the two environments
 ///   make setup-repo-protections ARGS="--yes"             # no confirmation
 library;
 
@@ -550,7 +550,7 @@ Options:
   --dry-run          Read only: show what would change and the requests it
                      would send, and change nothing
   --update           Overwrite rulesets that already exist (PUT), not just skip
-  --no-environment   Apply rulesets only; skip the release environments
+  --no-environment   Skip the release environments, and nothing else
   --yes, -y          Skip the confirmation prompt
   --help, -h         Show this help
 
@@ -571,7 +571,7 @@ Notes:
     the same settings; a policy someone added is reported and left in place.
   - Optional/project-specific fields (e.g. a bypass actor for an automation
     GitHub App in signing-commit.json) are edited directly in the JSON files.
-    Find an App's Integration id via:
-      gh api repos/<owner>/<repo>/installations --jq '.installations[].app_id'
+    Find an App's Integration id by the name in its URL, github.com/apps/<slug>:
+      gh api apps/<slug> --jq .id
 ''');
 }

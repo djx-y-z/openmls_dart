@@ -49,6 +49,7 @@ on:
   workflow_run:
     workflows:
       - Tests
+      - Web engines
       - Integration Tests
       - Build openmls FRB Libraries
       - Publish to pub.dev

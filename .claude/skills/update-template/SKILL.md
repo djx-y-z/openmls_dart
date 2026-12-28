@@ -113,10 +113,9 @@ Copier will:
 > ```bash
 > # --org has to repeat what generation used, which is `com.` followed by the
 > # `package_name` recorded in .copier-answers.yml. Without it flutter aborts
-> # with "Ambiguous organization in existing files", because it strips the
-> # underscore out of the package name for the iOS and macOS bundle IDs and
-> # then finds two candidate orgs in the tree. Every package name this
-> # template mandates has an underscore, so this is not an edge case.
+> # with "Ambiguous organization in existing files" when the package name has an
+> # underscore, because it strips it for the iOS and macOS bundle IDs and then
+> # finds two candidate orgs in the tree.
 > cd example && flutter create . --platforms web --org com.<package_name>
 > ```
 >
@@ -212,7 +211,7 @@ _commit: vX.Y.Z  # Must match the version you updated to
 # it under a commit message claiming they came from the template.
 git status --porcelain
 git add .copier-answers.yml <files-the-update-changed>
-git commit -m "feat: adopt copier template for version vX.Y.Z"
+git commit -m "chore: adopt copier template vOLD → vX.Y.Z"
 ```
 
 ### Checklist Summary
@@ -280,7 +279,7 @@ make test
 # it under a commit message claiming they came from the template.
 git status --porcelain
 git add .copier-answers.yml <files-the-update-changed>
-git commit -m "feat: adopt copier template for version vX.Y.Z"
+git commit -m "chore: adopt copier template vOLD → vX.Y.Z"
 ```
 
 ## What copier update Does

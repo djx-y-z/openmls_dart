@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:openmls/src/platform/platform_io.dart';
@@ -56,10 +57,72 @@ void main() {
         'build/native_assets/${hostAssetDir()}/libx.so',
         reason:
             'This entry is relative to the working directory, so it must stay '
-            'behind the AOT bundle: a compiled application launched from an '
-            'arbitrary directory has to load the library it shipped with, not '
-            'one that happens to sit in that directory.',
+            'behind the AOT bundle.',
       );
+    });
+
+    test('a shipped program looks only in its own bundle', () async {
+      final paths = nativeAssetSearchPaths(_library, shipped: true);
+      final executableDir = File(Platform.resolvedExecutable).parent.path;
+
+      expect(
+        paths,
+        [
+          if (Platform.isWindows) '$executableDir/$_library',
+          if (Platform.isLinux) '$executableDir/lib/$_library',
+          '$executableDir/../lib/$_library',
+        ],
+        reason:
+            'A compiled application can be started from any directory. One '
+            'that looked there would run the code of whoever can write to it, '
+            'instead of the library it shipped with. `../lib/` is outside the '
+            'directory of a Flutter app, so the places of one go first.',
+      );
+      expect(
+        paths.every((path) => File(path).isAbsolute),
+        isTrue,
+        reason: 'A relative path is one under the working directory.',
+      );
+
+      // What it opens after those: a place in its bundle, wherever the system
+      // would look for a bare name in the working directory too.
+      expect(shippedLibraryPath('x'), isNull);
+      final then = shippedLibraryPath('x', shipped: true);
+      if (Platform.isMacOS) {
+        final contents = File(executableDir).parent.path;
+        expect(then, '$contents/Frameworks/x.framework/x');
+      } else if (Platform.isWindows) {
+        expect(then, '$executableDir/x.dll');
+      } else {
+        expect(then, isNull);
+      }
+
+      // And a shipped program is recognized as one: the flag is a constant of
+      // the compiler, so it takes a program compiled with it to see that the
+      // search follows it. The bare VM (`--disable-dart-dev`) runs no hooks.
+      final script = File.fromUri(
+        Directory.current.uri.resolve(
+          'test/platform/shipped_search_paths.dart',
+        ),
+      );
+      for (final shipped in [true, false]) {
+        final run = await Process.run(Platform.resolvedExecutable, [
+          '--disable-dart-dev',
+          if (shipped) '-Ddart.vm.product=true',
+          script.path,
+          _library,
+        ]);
+        expect(run.exitCode, 0, reason: '${run.stderr}');
+        final last = shippedLibraryPath('x', shipped: shipped);
+        expect(
+          const LineSplitter().convert(run.stdout as String),
+          [
+            ...nativeAssetSearchPaths(_library, shipped: shipped),
+            'then ${last ?? 'the default loader'}',
+          ],
+          reason: 'with dart.vm.product ${shipped ? 'set' : 'unset'}',
+        );
+      }
     });
   });
 }

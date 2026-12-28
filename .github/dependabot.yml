@@ -36,10 +36,10 @@ updates:
   # request to review either. The constraint is exact now, which stops the
   # silent half; this is the half that says a new version exists.
   #
-  # Only the package root. example/, example_cli/ and rust/fuzz/ are not
-  # published and their drift cannot reach a consumer, while each extra
-  # directory multiplies the weekly pull requests against a repository whose
-  # four-platform matrix is the scarce resource.
+  # Only the package root. What example/, example_cli/ and rust/fuzz/ depend on
+  # never reaches a consumer's resolver, while each extra directory multiplies
+  # the weekly pull requests against a repository whose four-platform matrix is
+  # the scarce resource.
   - package-ecosystem: "pub"
     directory: "/"
     # Without this, pub's default strategy is `widen` — "extend only the upper

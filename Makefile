@@ -128,7 +128,7 @@ help:
 	@echo "    make rust-check                   - Check Rust code compiles"
 	@echo "    make rust-check-ios               - Type-check the iOS targets"
 	@echo "    make rust-test                    - Run Rust unit tests"
-	@echo "    make test-web                     - Run the crate's browser tests (headless Chrome)"
+	@echo "    make test-web                     - Run the crate's browser tests (Chrome, or WEB_BROWSER=firefox|safari)"
 	@echo "                                        Example: make test-web CHROMEDRIVER=/path/to/chromedriver"
 	@echo "    make rust-clippy                  - Lint Rust code with clippy (warnings = errors)"
 	@echo "    make rust-clippy-web              - The same lint over the wasm32 half of the crate"
@@ -145,7 +145,7 @@ help:
 	@echo ""
 	@echo "  DART QUALITY"
 	@echo "    make test                         - Run tests"
-	@echo "                                        Example: make test ARGS=\"test/example_test.dart\""
+	@echo "                                        Example: make test ARGS=\"test/openmls_test.dart\""
 	@echo "    make coverage                     - Run tests with coverage report"
 	@echo "    make analyze                      - Run static analysis"
 	@echo "                                        Example: make analyze ARGS=\"--fatal-infos\""
@@ -459,11 +459,17 @@ build:
 # not: move ARGS before `build` and `make build-android ARGS="--features x"`
 # dies on `error: unexpected argument '--features' found`. This position
 # accepts both kinds; the other accepts only one.
+#
+# With no target in ARGS it builds ANDROID_ABIS, the three the release ships.
+# They are named because cargo-ndk's own default leaves out x86_64: an x86_64
+# library from another day stayed where it was and got this build's stamp.
+ANDROID_ABIS = arm64-v8a armeabi-v7a x86_64
 build-android:
 	@echo "Building Rust library for Android..."
-	@PLATFORM=$$(dart scripts/get_android_min_sdk.dart) && \
-		cd rust && cargo ndk --platform $$PLATFORM build --release $(ARGS)
-	@$(call stamp_build,aarch64-linux-android/release armv7-linux-androideabi/release i686-linux-android/release x86_64-linux-android/release,rust)
+	@TARGETS="$(if $(filter --target --target=% -t%,$(ARGS))$(CARGO_NDK_TARGET),,$(foreach a,$(ANDROID_ABIS),--target $(a)))"; \
+		PLATFORM=$$(dart scripts/get_android_min_sdk.dart) && \
+		cd rust && cargo ndk --platform $$PLATFORM $$TARGETS build --release $(ARGS)
+	@$(call stamp_build,aarch64-linux-android/release armv7-linux-androideabi/release x86_64-linux-android/release,rust)
 	@$(forget_hook_results)
 	@echo ""
 	@echo "Build complete! Library at: rust/target/<arch>/release/"
@@ -607,30 +613,31 @@ run-example-web: build-web
 # the slow one, and then SIGKILLs the driver with every other test already
 # green, so it reads as a hang in an unrelated test.
 #
-# Unlike CHROMEDRIVER below, this variable IS honoured from the environment, so
-# `?=` lets a caller override it.
+# `?=` lets a caller override it from the environment.
 WASM_BINDGEN_TEST_TIMEOUT ?= 120
 export WASM_BINDGEN_TEST_TIMEOUT
 
-# Run the crate's #[wasm_bindgen_test] tests in a real headless browser.
+# Run the crate's #[wasm_bindgen_test] tests in a real headless browser: Chrome,
+# or the one WEB_BROWSER names, firefox or (on a Mac) safari.
 #
-# THE ONLY TARGET HERE THAT EXECUTES WEB CODE. `make test` is the Dart VM and
-# `make build-web` builds without running, so without this every
-# `cfg(target_arch = "wasm32")` branch in the crate is reachable by no check at
-# all. Those branches are precisely the ones nothing else can cover: a wasm32
-# body is a *different implementation* of the same function rather than the
-# same code running on another host, so a green native suite says nothing about
-# it. `current_time()` in rust/src/utils.rs is the scaffold's example — native
-# reads the system clock, wasm32 calls into JavaScript.
+# NOTHING ELSE RUNS THEM. `make test` is the Dart VM and `make build-web`
+# builds without running. `make test-example-web` runs the module, called from
+# Dart, so it reaches a `cfg(target_arch = "wasm32")` branch only where a
+# bridged function goes through one. A wasm32 body is a *different
+# implementation* of the same function rather than the same code running on
+# another host, so a green native suite says nothing about it. `current_time()`
+# in rust/src/utils.rs is the scaffold's example — native reads the system
+# clock, wasm32 calls into JavaScript.
 #
-# ⚠ Pass a chromedriver. wasm-pack looks for one on $$PATH, honours
-# `--chromedriver`, and otherwise DOWNLOADS THE LATEST — an unpinned network
-# fetch on every run. That, and not a version mismatch, is the reason to pin:
-# a mismatched driver is not known to fail loudly, so a green run is no
-# evidence the driver matched the browser. The CHROMEDRIVER *environment*
-# variable is NOT honoured — wasm-pack overwrites it with its own — which is
-# why this is a make variable that becomes the flag:
+# ⚠ Pass the browser's driver. wasm-pack looks for one on $$PATH and otherwise
+# DOWNLOADS THE LATEST — an unpinned network fetch on every run. That, and not a
+# version mismatch, is the reason to pin: a mismatched driver is not known to fail
+# loudly, so a green run is no evidence the driver matched the browser.
 #   make test-web CHROMEDRIVER=/path/to/chromedriver
+#   make test-web WEB_BROWSER=firefox GECKODRIVER=/path/to/geckodriver
+# Safari's comes with macOS and has to be allowed once, with
+# `sudo safaridriver --enable`:
+#   make test-web WEB_BROWSER=safari
 #
 # ⚠ And that pins the DRIVER, not the BROWSER. With no `webdriver.json` and no
 # WASM_BINDGEN_TEST_WEBDRIVER_JSON, the runner sends empty capabilities and
@@ -646,9 +653,23 @@ export WASM_BINDGEN_TEST_TIMEOUT
 #   make test-web ARGS="-- --nocapture"
 # Debug wasm is far slower than a native debug build; ARGS="--release" is the
 # lever when the suite gets slow.
+#
+# The variables are taken out of the recipe's environment because the test runner
+# does not know what wasm-pack was asked for. It takes the first it finds of
+# GECKODRIVER, SAFARIDRIVER, CHROMEDRIVER and MSEDGEDRIVER, and before them of the
+# same names with _REMOTE, while wasm-pack only adds the one it was asked for: with
+# a GECKODRIVER in the environment, or given to this target, the tests for Chrome
+# ran in Firefox and passed.
+WEB_BROWSER ?= chrome
+web_driver_chrome = $(if $(CHROMEDRIVER),--chromedriver "$(CHROMEDRIVER)")
+web_driver_firefox = $(if $(GECKODRIVER),--geckodriver "$(GECKODRIVER)")
+web_driver_variables = GECKODRIVER SAFARIDRIVER CHROMEDRIVER MSEDGEDRIVER
+
 test-web:
-	cd rust && wasm-pack test --headless --chrome \
-		$(if $(CHROMEDRIVER),--chromedriver "$(CHROMEDRIVER)",) --lib $(ARGS)
+	@case "$(WEB_BROWSER)" in chrome|firefox|safari) ;; \
+		*) echo "WEB_BROWSER is chrome, firefox or safari, not '$(WEB_BROWSER)'"; exit 1 ;; esac
+	cd rust && unset $(web_driver_variables) $(web_driver_variables:=_REMOTE) && \
+		wasm-pack test --headless --$(WEB_BROWSER) $(web_driver_$(WEB_BROWSER)) --lib $(ARGS)
 
 # =============================================================================
 # The example app: the package inside a real Flutter app

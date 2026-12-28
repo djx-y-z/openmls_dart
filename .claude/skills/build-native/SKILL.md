@@ -25,8 +25,10 @@ cd rust && cargo build --release
 |---------|----------------|--------|
 | `make build` | Current host platform (release) | `rust/target/release/` |
 | `make build ARGS="--target <rust-target>"` | Specific Rust target | `rust/target/<target>/release/` |
-| `make build-android` | All Android ABIs via cargo-ndk | `rust/target/<target>/release/` |
+| `make build-android` | Every Android ABI the package ships, via cargo-ndk | `rust/target/<target>/release/` |
 | `make build-android ARGS="--target arm64-v8a"` | One Android ABI | `rust/target/<target>/release/` |
+| `make build-ios` | iOS device and both simulators | `rust/target/<target>/release/` |
+| `make build-ios ARGS="--target aarch64-apple-ios-sim"` | One iOS target | `rust/target/<target>/release/` |
 | `make build-web` | WASM via wasm-pack | `rust/target/wasm32/`, installed in `wasm/` (`make restore-web` undoes it) |
 
 The library artifact is `libopenmls_frb.{dylib,so}` / `openmls_frb.dll`
@@ -34,9 +36,14 @@ The library artifact is `libopenmls_frb.{dylib,so}` / `openmls_frb.dll`
 
 There is no per-platform packaging step in this repo: consumers get precompiled
 binaries from the GitHub Release `openmls_frb-<version>` via `hook/build.dart`
-(see `build-openmls.yml` for the CI build matrix). To make a local build
-visible to the hook, create a `.skip_openmls_hook` marker (see the header of
-`hook/build.dart`).
+(see `build-openmls.yml` for the CI build matrix).
+
+A local build needs no marker: the targets above stamp what they build with the
+crate version and the lock file, and the hook takes a stamped build over the
+download. It refuses one from a bare `cargo build`, or from another crate version
+or lock file: build again, or delete the directory to get the released library.
+`.skip_openmls_hook` is not for this. With that file present the hook registers
+no library at all.
 
 ## Deployment Targets
 

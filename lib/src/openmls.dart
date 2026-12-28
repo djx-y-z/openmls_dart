@@ -8,11 +8,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'platform/platform.dart' as platform;
 import 'rust/frb_generated.dart';
 
-/// Native asset ID for the openmls library.
-/// Format: package:openmls/openmls
+/// The ID the build hook registers the openmls library under:
+/// package:openmls/openmls
 ///
-/// When the build hook registers a CodeAsset with this ID,
-/// Dart allows loading it via DynamicLibrary.open() with this ID.
+/// Nothing opens a library by its ID: see `tryLoadNativeAsset`.
 const _nativeAssetId = 'package:openmls/openmls';
 
 /// Main API class for openmls.
@@ -37,7 +36,12 @@ const _nativeAssetId = 'package:openmls/openmls';
 /// 2. **Build hook locations**, in order: `.dart_tool/lib/`
 ///    (`dart run`/`dart test`), `../lib/` next to the executable (AOT
 ///    bundle), `build/native_assets/<os>/` (`flutter test`)
-/// 3. **FRB default**: flutter_rust_bridge's default loader
+/// 3. **FRB default**: flutter_rust_bridge's default loader, which looks in
+///    `rust/target/release/` and then asks the system for the library by name
+///
+/// A program built with `dart build`, or a Flutter app in release mode, looks
+/// only in its own bundle, and on Linux then where the system keeps its
+/// libraries. It takes none from the directory it was started from.
 ///
 /// ### For Web
 ///
@@ -106,7 +110,10 @@ class Openmls {
   /// Loading order:
   /// 1. Custom path (if provided via [libraryPath] parameter)
   /// 2. Build hook locations (see `nativeAssetSearchPaths`)
-  /// 3. FRB default (flutter_rust_bridge's default loader)
+  /// 3. FRB default (flutter_rust_bridge's default loader), or the place
+  ///    `shippedLibraryPath` names in a shipped program
+  ///
+  /// None of them is under the working directory in a shipped program.
   static Future<ExternalLibrary> _loadLibrary(String? customPath) async {
     // coverage:ignore-start
     // On web, the WASM module this package ships as a Flutter asset; see
@@ -133,9 +140,25 @@ class Openmls {
     }
 
     // coverage:ignore-start
-    // 3. Fall back to FRB's default loading
+    // 3. A shipped program names the place where the system would look for a
+    // bare name in the working directory too: see shippedLibraryPath.
+    const config = RustLib.kDefaultExternalLibraryLoaderConfig;
+    final shippedLibrary = platform.shippedLibraryPath(config.stem);
+    if (shippedLibrary != null) {
+      return platform.openLibraryFromPath(shippedLibrary);
+    }
+
+    // Everything else falls back to FRB's default loading. Its `ioDirectory`
+    // is a build directory under the working directory, tried before the
+    // library's name, so a shipped program goes without it: see
+    // nativeAssetSearchPaths.
     return await loadExternalLibrary(
-      RustLib.kDefaultExternalLibraryLoaderConfig,
+      ExternalLibraryLoaderConfig(
+        stem: config.stem,
+        ioDirectory: platform.kIsShipped ? null : config.ioDirectory,
+        webPrefix: config.webPrefix,
+        wasmBindgenName: config.wasmBindgenName,
+      ),
     );
     // coverage:ignore-end
   }

@@ -398,23 +398,26 @@ it, and only then process it:
 // `messages` stands for your application's own encrypted storage, and `id` for
 // what the server calls the message.
 Future<void> receive(String id, Uint8List groupId, Uint8List bytes) async {
-  try {
+  final savedBefore = await messages.contains(id);
+  if (!savedBefore) {
     final message = await engine.inspectMessage(
       groupIdBytes: groupId,
       messageBytes: bytes,
     );
     await messages.save(id, message.applicationMessage!);
+  }
+  try {
     await engine.processMessage(groupIdBytes: groupId, messageBytes: bytes);
   } catch (_) {
-    // It is saved: an earlier run came this far and may have used up the key.
-    if (!await messages.contains(id)) rethrow;
+    // The run that saved the message may have used up its key as well.
+    if (!savedBefore) rethrow;
   }
 }
 ```
 
-Tell the server that the message has arrived after that, not before, so that it
-sends the message again if the application was killed on the way. The price is a
-second decryption of every message.
+Tell the server that the message has arrived when `receive` has returned, not
+before, so that it sends the message again if the application was killed on the
+way or a call failed. The price is a second decryption of every message.
 
 This is for application messages (`mlsMessageContentType` tells them apart). A
 proposal or a commit cannot get lost in this way, because `processMessage` saves
@@ -439,7 +442,7 @@ A `dependency_override` in the host app does not work around it. This package's 
 
 | Command | Status |
 |---------|--------|
-| `flutter run -d chrome` | Works (dart2js) |
+| `flutter run -d chrome` | Works (DDC in debug, dart2js with `--release`) |
 | `flutter build web` | Works (dart2js) |
 | `flutter run -d chrome --wasm` | Not supported (dart2wasm) |
 | `flutter build web --wasm` | Not supported (dart2wasm) |
@@ -669,8 +672,8 @@ The CI automatically checks for new openmls releases daily and creates PRs with:
 
 It also checks for copier template updates daily. When one is found it applies
 it with `copier update` and opens a pull request carrying the result — a draft
-when copier could not merge something, or when the update failed to record the
-new version in `.copier-answers.yml`.
+when copier could not merge something or merged the same text in twice, or when
+the update failed to record the new version in `.copier-answers.yml`.
 
 
 ## Architecture

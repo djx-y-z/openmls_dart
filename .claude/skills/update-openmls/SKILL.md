@@ -51,14 +51,25 @@ gh api "repos/openmls/openmls/compare/$OLD...$NEW" --paginate \
   --jq '.commits[].commit.message | split("\n")[0]'
 ```
 
-**1c. Which files changed, scoped to the crates we bind:**
+**1c. What changed in the crates we build, as patches.** The update workflow
+attaches them to its run, and the pull request links it. For an update made by
+hand, gather the same locally:
 
 ```bash
-gh api "repos/openmls/openmls/compare/$OLD...$NEW" --paginate --jq '.files[].filename' \
-  | grep -E 'openmls|openmls_rust_crypto|openmls_basic_credential|openmls_traits|openmls_libcrux_crypto'
+gh run download <run-id> --name update-evidence --dir /tmp/evidence
+make update-evidence ARGS="--base origin/main --out /tmp/evidence"
 ```
 
-For large ranges the compare API truncates `files` — fall back to a shallow clone:
+- `upstream-patches.md` holds the patches of the upstream crates this package
+  builds, `upstream-files.md` every file of the range.
+- `other-git-deps/` holds the range of each git dependency from another
+  repository: in upstream's own diff its bump is only a version number.
+- `lockfile.md` lists every other crate that moved, and that is all it can say
+  about a crate from crates.io. Read the changelog and the source of one that
+  does cryptography: a fix there reaches this package, and upstream's notes need
+  not mention it.
+
+For the crates' full source, clone upstream:
 
 ```bash
 git clone --filter=blob:none https://github.com/openmls/openmls /tmp/upstream
@@ -135,6 +146,7 @@ rather than the manifest — the manifest is where the mistake looks harmless:
 make build && make build-web
 # 0 hits required, on the native library AND the wasm module
 strings <built artifact> | grep -c '<a string the feature introduces>'
+make restore-web   # put the committed module back
 ```
 
 ### Step 3: Fix Rust Code (if needed)
@@ -164,8 +176,10 @@ make analyze
 
 ### Step 7: Update CHANGELOG.md
 
-Verify the AI-generated entry against YOUR findings from Step 1 — the AI only
-sees the release notes and commit subjects, not the diffs:
+Verify the AI-generated entry against YOUR findings from Step 1. The model read
+the release notes, the commit subjects and the patches of the crates this package
+builds, cut to a size limit. Another crate from crates.io reached it only as a version
+number, so what changed inside one is yours to add:
 - Fix incorrect descriptions
 - Add breaking changes, workarounds, and security fixes you found in the diff
 - Leave the `openmls_frb` line out of Highlights: `make release-frb` stamps
@@ -182,18 +196,22 @@ What this review contributes to that choice is the codegen diff (see *Binding
 Regeneration* below), and, if adapting to upstream forced a breaking change in
 `rust/src/api/`, a CHANGELOG entry that says so.
 
-### Step 9: Sync Cargo.lock
+### Step 9: Sync Cargo.lock and the notices
 
 ```bash
-make rust-check
+make rust-update
 ```
+
+It also regenerates `THIRD_PARTY_NOTICES.txt`, which CI compares with the
+dependency graph.
 
 ### Step 9b: Re-validate the advisory ignores
 
-`.cargo/audit.toml` and `rust/deny.toml` carry ignores that were justified
-against the dependency graph as it stood when each was added. A bump moves that
-graph: an advisory can become unreachable, or a new one can arrive in the same
-crate an old entry silently covers.
+An ignore in `rust/deny.toml`, or in `.cargo/audit.toml` when there is one, was
+justified against the dependency graph as it stood when it was added. A bump
+moves that graph: an advisory can become unreachable, or a new one can arrive in
+the same crate an old entry silently covers. With no ignore in either, there is
+nothing to do here.
 
 Empty both lists, run `make rust-audit` and `make rust-deny`, and re-add only
 what fires again — each with a reason written for the graph as it is now. An
@@ -220,7 +238,8 @@ declaration says what an older SQLCipher does.
 ### Step 10: Commit Changes
 
 ```bash
-git add rust/Cargo.toml rust/Cargo.lock rust/src/api/ lib/src/rust/ CHANGELOG.md
+git add rust/Cargo.toml rust/Cargo.lock rust/src/ lib/src/rust/ \
+  THIRD_PARTY_NOTICES.txt CHANGELOG.md
 git commit -m "fix: adapt for openmls vX.Y.Z breaking changes"
 ```
 
@@ -241,7 +260,7 @@ git commit -m "fix: adapt for openmls vX.Y.Z breaking changes"
 - [ ] Advisory ignores emptied and re-added from what still fires
 - [ ] The stand-in for `openmls_sqlite_storage` still fits (Step 9c)
 - [ ] MSRV: `make check-msrv` passes (`--update` raises every copy together)
-- [ ] `make rust-check` — sync Cargo.lock
+- [ ] `make rust-update` — sync Cargo.lock and `THIRD_PARTY_NOTICES.txt`
 - [ ] Commit all changes
 
 ### X-Wing / RustSec checklist (extra steps on every upstream bump)
@@ -359,7 +378,8 @@ make test
 ### Step 6: Commit Changes
 
 ```bash
-git add rust/Cargo.toml rust/Cargo.lock
+git add rust/Cargo.toml rust/Cargo.lock rust/src/ lib/src/rust/ \
+  THIRD_PARTY_NOTICES.txt .copier-answers.yml README.md CLAUDE.md CHANGELOG.md
 git commit -m "chore(deps): update openmls to vX.Y.Z"
 git push
 ```

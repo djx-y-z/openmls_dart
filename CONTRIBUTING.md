@@ -313,7 +313,8 @@ Before pushing, run what CI will run: `make test`, `make format-check`,
 `cfg(target_arch = "wasm32")` branch, add `make rust-clippy-web` and
 `make test-web`: the first is the only lint that reads those bodies and the
 second the only check that executes them, and `make test-web` needs a driver
-(`make test-web CHROMEDRIVER=/path/to/chromedriver`).
+(`make test-web CHROMEDRIVER=/path/to/chromedriver`). CI runs them in Firefox and
+Safari too, and so does `WEB_BROWSER=firefox` or `WEB_BROWSER=safari` here.
 
 ### PR Checklist
 
@@ -412,7 +413,7 @@ All development tasks should be done via Makefile:
 | `make build-android` | Build for Android |
 | `make run-example-web` | Build the WASM and run `example/` in Chrome |
 | `make test` | Run all tests |
-| `make test-web` | Run the crate's browser tests (headless Chrome; needs a chromedriver) |
+| `make test-web` | Run the crate's browser tests (headless Chrome, or `WEB_BROWSER=firefox` or `safari`; needs the browser's driver) |
 | `make test-example` | Run the integration tests in the example app, on a device — see [Testing in a real app](#testing-in-a-real-app) |
 | `make test-example-web` | The same in a real browser (headless Chrome) |
 | `make drive-example` | The same under `flutter drive`, for profile mode (AOT) |
@@ -509,12 +510,15 @@ make rust-update
 # 4. Regenerate bindings (if API changed)
 make codegen
 
-# 5. Update CHANGELOG with AI (see "Setting up AI Changelog" below)
+# 5. Build the library, then test. Without the build the tests stop at a library
+#    built before the update, or load the released one, which is still the
+#    previous openmls
+make build
+make test
+
+# 6. Update CHANGELOG with AI (see "Setting up AI Changelog" below)
 AI_MODELS=anthropic/claude-opus-5 ANTHROPIC_API_KEY=xxx \
   make update-changelog ARGS="--version 1.0.0"
-
-# 6. Test
-make test
 ```
 
 ### Setting up AI Changelog
@@ -632,12 +636,12 @@ never appears on the default branch and nothing watching `main` would ever see
 it. The workflow therefore also looks at open, bot-authored pull requests and
 repairs them **by committing to their own branch**.
 
-Most of those never reach a model. The commonest reason such a pull request is
-red is that the update workflow could not RUN the binding generator and left the
-branch labelled `codegen-failed`; the repair simply runs it, commits whatever it
-writes, and removes the label. A model is asked only when the generator itself
-fails against the new pin, which is what an upstream change of shape looks like
-from the inside.
+Not every repair needs a model. When the update workflow could not RUN the
+binding generator, it leaves the branch labelled `codegen-failed`; the repair
+then simply runs it, commits whatever it writes, and removes the label. A model
+is asked about such a branch only when the generator itself fails against the new
+pin, which is what an upstream change of shape looks like from the inside. A
+branch without the label, red for any other reason, goes to the model at once.
 
 The repair does not wait for its schedule when an update breaks the build: the
 update workflow's `repair-on-red` job waits for the new pull request's Tests
@@ -702,16 +706,11 @@ publish the first version by hand: `make publish-dry-run`, then
 
 See [dart.dev/tools/pub/automated-publishing](https://dart.dev/tools/pub/automated-publishing) for details.
 
-**On GitHub (create environment):**
-
-1. Go to your repository → **Settings → Environments**
-2. Click **New environment** → name it exactly `pub.dev`
-3. Under **Deployment protection rules**:
-   - Check **Required reviewers** → add yourself (and/or your team) as reviewer
-   - Uncheck **Allow administrators to bypass configured protection rules**
-4. Click **Save protection rules**
-
-> The `pub.dev` environment is required by the publish workflow. Its protection rules make the publish job wait for manual approval, preventing accidental releases.
+**On GitHub:** `make setup-repo-protections` creates the `pub.dev` environment
+the publish workflow names, with you as its required reviewer, no bypass for
+administrators, and entry only from `v*` tags. The publish job then waits for
+your approval. [`.github/rulesets/README.md`](.github/rulesets/README.md) says
+what else the command sets.
 
 ## Third-party notices
 
@@ -784,12 +783,16 @@ read is not a source that agrees.
 
 `make verify-frb-pins` checks that every one of them that has something to say
 agrees, and that the constraint is written in that form. It runs in CI on the
-Linux leg and costs six file reads at most — no build, no network. Moving the
-version means moving `frb_version` in `.copier-answers.yml` and the `=` pin in
-every cargo manifest that carries one, then `make setup-frb-codegen` and
-`make codegen` so the installed generator and the committed bindings match; a
-pull request that edits one of them is wrong by construction, which is why
-Dependabot is told to leave `flutter_rust_bridge` alone.
+Linux leg and costs six file reads at most — no build, no network.
+
+Moving the version means moving every copy that is written by hand — the range in
+`pubspec.yaml`, `FRB_CODEGEN_VERSION` in the `Makefile`, the `=` pin in every
+cargo manifest that carries one and `frb_version` in `.copier-answers.yml` — then
+`make setup-frb-codegen` and `make codegen`, which writes the last, the bindings.
+A pull request that edits one of them is wrong by construction, which is why
+Dependabot is told to leave `flutter_rust_bridge` alone. Read `loadWebModule` in
+`lib/src/platform/platform_web.dart` against the new version's own loader too, as
+its comment asks.
 
 ## Releasing (two stages)
 
@@ -812,14 +815,16 @@ are versioned and released separately.
    ```bash
    make release ARGS="--version X.Y.Z"
    ```
-   Verifies the stage-1 `openmls_frb-<crate>` release exists and that the
-   integration tests passed on it, validates with a publish dry-run (on the
-   clean, pre-bump tree), bumps `pubspec.yaml`,
+   Verifies that the stage-1 `openmls_frb-<crate>` release exists, was built
+   from this tree, and passed the integration tests, validates with a publish
+   dry-run (on the clean, pre-bump tree), bumps `pubspec.yaml`,
    finalizes the CHANGELOG (`[Unreleased]` → `[X.Y.Z]` + compare links; no empty
    `[Unreleased]` is left behind — the next unreleased change recreates it),
    installs the web module the native build released for the crate version
    (`make fetch-web`: checksum and build attestation verified) with its
-   `web_module.json`, then creates a **signed** commit + tag `vX.Y.Z` and pushes.
+   `web_module.json`, checks the result against pub.dev's upload limits, which the
+   dry run does not check, then creates a **signed** commit + tag `vX.Y.Z` and
+   pushes.
    `publish.yml` publishes to pub.dev, after checking the tagged module
    against the release again.
 
