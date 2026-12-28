@@ -532,8 +532,8 @@ it should know this:
   of an upgraded one, but its entries are in the format of an earlier release"* comes
   when an upgrade did not succeed and the browser goes on giving the database the new
   number, as old versions of Chrome do while other code keeps it open. It also comes
-  when somebody has put entries from before the upgrade back into the database. Calls
-  of an engine in the old format can fail with it as well.
+  when somebody has put all the entries from before the upgrade back into the
+  database. Calls of an engine in the old format can fail with it as well.
 - **A copy of the database under another name does not open.** The name is part
   of what the values are encrypted for.
 
