@@ -26,6 +26,9 @@ scripts/
 # Rust build artifacts
 rust/target/
 
+# A recorded database, for the crate's own browser tests
+rust/src/web_upgrade/made_by_5_0_0.json
+
 # IDE and editor files
 .vscode/
 .idea/

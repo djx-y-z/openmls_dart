@@ -23,6 +23,7 @@ void main() {
   late MlsEngine bob;
   late TestIdentity aliceId;
   late TestIdentity bobId;
+  late Uint8List bobKey;
   late Uint8List groupIdBytes;
 
   /// Alice's group with Bob in it. Bob keeps his state in a database file, so
@@ -30,9 +31,10 @@ void main() {
   setUp(() async {
     dir = Directory.systemTemp.createTempSync('openmls_inspect_');
     alice = await createTestEngine();
+    bobKey = testEncryptionKey();
     bob = await MlsEngine.create(
       dbPath: '${dir.path}/bob.db',
-      encryptionKey: testEncryptionKey(),
+      encryptionKey: bobKey,
     );
     aliceId = TestIdentity.create('alice');
     bobId = TestIdentity.create('bob');
@@ -189,6 +191,91 @@ void main() {
         );
       },
     );
+  });
+
+  /// The order README.md gives under *Receiving a message without losing it*,
+  /// with the application killed after each of its steps. The server sends a
+  /// message again until it hears that it has arrived.
+  group('a message is not lost', () {
+    late Map<String, String> saved;
+
+    Future<void> receive(
+      String id,
+      Uint8List bytes, {
+      String? killedAfter,
+    }) async {
+      void step(String name) {
+        if (name == killedAfter) throw _Killed();
+      }
+
+      try {
+        final message = await bob.inspectMessage(
+          groupIdBytes: groupIdBytes,
+          messageBytes: bytes,
+        );
+        step('inspectMessage');
+        saved[id] = utf8.decode(message.applicationMessage!);
+        step('saving');
+        await bob.processMessage(
+          groupIdBytes: groupIdBytes,
+          messageBytes: bytes,
+        );
+        step('processMessage');
+      } on _Killed {
+        rethrow;
+      } catch (_) {
+        if (!saved.containsKey(id)) rethrow;
+      }
+    }
+
+    setUp(() => saved = {});
+
+    for (final step in ['inspectMessage', 'saving', 'processMessage']) {
+      test('when the application is killed after $step', () async {
+        final [first, second] = [
+          for (final text in ['first', 'second'])
+            (await alice.createMessage(
+              groupIdBytes: groupIdBytes,
+              signerBytes: aliceId.signerBytes,
+              message: utf8.encode(text),
+            )).ciphertext,
+        ];
+        await expectLater(
+          receive('1', first, killedAfter: step),
+          throwsA(isA<_Killed>()),
+        );
+        await bob.close();
+        bob = await MlsEngine.create(
+          dbPath: '${dir.path}/bob.db',
+          encryptionKey: bobKey,
+        );
+
+        await receive('1', first);
+        await receive('2', second);
+        expect(saved, {'1': 'first', '2': 'second'});
+        // Each key is used up in the end, whichever run did it.
+        for (final bytes in [first, second]) {
+          await expectLater(
+            bob.inspectMessage(groupIdBytes: groupIdBytes, messageBytes: bytes),
+            throwsA(anything),
+          );
+        }
+      });
+    }
+
+    test('and one that cannot be read is not taken for a saved one', () async {
+      final message = await alice.createMessage(
+        groupIdBytes: groupIdBytes,
+        signerBytes: aliceId.signerBytes,
+        message: utf8.encode('first'),
+      );
+      await bob.processMessage(
+        groupIdBytes: groupIdBytes,
+        messageBytes: message.ciphertext,
+      );
+      await expectLater(receive('1', message.ciphertext), throwsA(anything));
+      expect(saved, isEmpty);
+    });
   });
 
   group('decodeExternalSenders', () {
@@ -408,3 +495,6 @@ void main() {
     expect(applied.extensions.map((e) => e.extensionType), contains(0x0005));
   });
 }
+
+/// Stands for the end of the process.
+class _Killed implements Exception {}

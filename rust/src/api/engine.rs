@@ -1028,17 +1028,36 @@ impl MlsEngine {
     /// exclusive Web Lock named after the IndexedDB database instead, which
     /// serializes the load → operate → save cycles of every tab on the origin.
     /// One that cannot get in within five seconds fails with "Database is busy"
-    /// rather than waiting behind a wedged tab forever. An engine cannot be
-    /// created in a web worker.
-    ///
-    /// That guarantee needs a secure context, which is where `navigator.locks`
-    /// exists at all: `https`, or `http` on `localhost`. Served over plain
-    /// `http` from any other host the API is absent, and operations run exactly
-    /// as they did before it was used — without the cross-tab guarantee, never
-    /// with an error.
+    /// rather than waiting behind a wedged tab forever. A browser older than Web
+    /// Locks (Chrome 69, Firefox 96, Safari 15.4) runs the operations without
+    /// that guarantee.
     ///
     /// Calls on one engine are safe to make concurrently: each runs its
     /// load → operate → save cycle under an engine-wide lock.
+    ///
+    /// # On the web
+    ///
+    /// The page has to be served over `https`, or from `localhost`: on any other
+    /// the browser offers no `crypto.subtle`, and this fails. An engine cannot be
+    /// created in a web worker.
+    ///
+    /// A database that openmls 5.0.0 or an earlier release made is upgraded here,
+    /// once: every value is encrypted again, for the entry it is stored under. No
+    /// earlier release can open it after that. If the upgrade does not succeed,
+    /// the database is as it was, the engine works with it as the earlier release
+    /// did, and the next call of this tries again. `schemaVersion` tells which of
+    /// the two it is. If another tab or other code in the page keeps the database
+    /// open for 30 seconds, the browser lets nobody have it, and this fails.
+    ///
+    /// Only this makes a database. If one is deleted while an engine uses it, the
+    /// engine's calls fail until it is created again.
+    ///
+    /// A browser may delete everything a site has stored, this database included,
+    /// when the disk runs full. Ask it not to before you call this: README.md
+    /// shows how.
+    ///
+    /// Whatever this fails with, it leaves the groups in the database as they
+    /// were. Do not delete a database because of an error: try again later.
     pub async fn create(db_path: String, encryption_key: Vec<u8>) -> Result<MlsEngine, String> {
         let db = crate::encrypted_db::EncryptedDb::open(db_path, encryption_key).await?;
         Ok(MlsEngine {
@@ -3190,7 +3209,11 @@ impl MlsEngine {
     /// once.
     ///
     /// To judge a proposal or a commit first, pass the same bytes to
-    /// `inspectMessage`, which changes nothing. A commit that is applied here
+    /// `inspectMessage`, which changes nothing. Do the same with an application
+    /// message that must not be lost, and save its text before you call this:
+    /// once this has returned, nobody can decrypt the message again, and an
+    /// application killed at that moment has no text and no key. README.md shows
+    /// the order. A commit that is applied here
     /// replaces one this member has pending. An encrypted message of this
     /// member's own cannot be read; its own pending commit is applied with
     /// `mergePendingCommit`.
@@ -3339,7 +3362,9 @@ impl MlsEngine {
     ///
     /// An application message inspected here is decrypted without being
     /// consumed: its key stays in storage and the same bytes can be processed
-    /// (or inspected) again. A successful inspection advances no ratchet —
+    /// (or inspected) again, also after a restart. Save the text you get here
+    /// before you process the message, and it cannot get lost in between. A
+    /// successful inspection advances no ratchet —
     /// forward secrecy for that message only begins once it is processed —
     /// and is not a delivery or replay record.
     ///
@@ -3822,12 +3847,18 @@ impl MlsEngine {
     // LIFECYCLE
     // ═══════════════════════════════════════════════════════════
 
-    /// Return the database schema version.
+    /// The version of the database's format. Useful for diagnostics.
     ///
-    /// After a successful `create()`, this is always `LATEST_SCHEMA_VERSION`.
-    /// Useful for diagnostics and debugging migration issues.
+    /// 1 on native. On the web it is 2, in which every value is encrypted for
+    /// the entry it is stored under. `create` upgrades a database that openmls
+    /// 5.0.0 or an earlier release made. If that does not succeed, it changes
+    /// nothing, the engine works in the old format and this returns 1. The next
+    /// `create` tries again.
     #[flutter_rust_bridge::frb(sync)]
     pub fn schema_version(&self) -> u32 {
+        #[cfg(target_arch = "wasm32")]
+        return self.db().map_or(crate::web_upgrade::BOUND, |db| db.format());
+        #[cfg(not(target_arch = "wasm32"))]
         crate::encrypted_db::LATEST_SCHEMA_VERSION
     }
 

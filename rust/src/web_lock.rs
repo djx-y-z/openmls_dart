@@ -32,12 +32,12 @@
 //! "Database is busy", and the escape is a reload, not a retry. Native has no
 //! counterpart: there a panic unwinds, `Drop` runs, and the lock is released.
 //!
-//! ⚠ **Web Locks need a secure context.** `navigator.locks` is undefined on a
-//! plain-`http` origin that is not `localhost`, and in that case this module
-//! degrades to no cross-tab lock at all rather than failing the operation —
-//! which is exactly where the Web build stood before it existed. The engine is
-//! unchanged on every other axis, so this is a missing guarantee, never a
-//! regression.
+//! ⚠ **A browser without Web Locks gets no cross-tab lock at all**, rather than
+//! an engine that fails: that is where the Web build stood before this module
+//! existed. It takes a browser older than Chrome 69, Firefox 96 or Safari 15.4.
+//! A page served over plain `http` from anywhere but `localhost` has no
+//! `navigator.locks` either, but it does not get this far: it has no
+//! `crypto.subtle`, and without that no engine can be created.
 
 use js_sys::{Array, Function, Object, Promise, Reflect};
 use wasm_bindgen::prelude::*;
@@ -74,8 +74,8 @@ impl WebLockGuard {
     /// A guard that holds no lock, for contexts where the API is absent.
     ///
     /// Returned instead of an error on purpose: the alternative is failing
-    /// every MLS operation on an insecure origin, where the Web build worked
-    /// before this module existed.
+    /// every MLS operation in a browser that is too old for the API, where the
+    /// Web build worked before this module existed.
     fn unheld() -> Self {
         Self { release: None }
     }
@@ -101,16 +101,17 @@ impl Drop for WebLockGuard {
 
 /// Take the exclusive Web Lock called `name`, waiting at most `timeout_ms`.
 pub(crate) async fn acquire(name: &str, timeout_ms: u32) -> Result<WebLockGuard, String> {
-    acquire_with(lock_manager(), name, abort_after(timeout_ms)).await
+    acquire_with(lock_manager(), name, abort_after(timeout_ms), timeout_ms).await
 }
 
 /// [`acquire`] against an explicit `LockManager` and an explicit signal, so the
 /// absent-API path and each way of building the timeout can be exercised by a
-/// test instead of argued about.
+/// test instead of argued about. `timeout_ms` is only what the error says.
 async fn acquire_with(
     manager: JsValue,
     name: &str,
     signal: Option<JsValue>,
+    timeout_ms: u32,
 ) -> Result<WebLockGuard, String> {
     if manager.is_undefined() || manager.is_null() {
         return Ok(WebLockGuard::unheld());
@@ -161,7 +162,7 @@ async fn acquire_with(
     // signal aborted while queued. `pending` cannot resolve before the grant —
     // it settles with the callback's promise, which this guard holds open.
     let race = Promise::race(&Array::of2(&granted, &pending));
-    JsFuture::from(race).await.map_err(|e| lock_error(name, &e))?;
+    JsFuture::from(race).await.map_err(|e| lock_error(name, &e, timeout_ms))?;
 
     Ok(WebLockGuard { release: Some(release) })
 }
@@ -261,7 +262,7 @@ fn set(target: &Object, key: &str, value: &JsValue) -> Result<(), String> {
 /// The timeout is the one a caller can act on — another context is holding the
 /// database — so it reads like the native "already open" error rather than
 /// like a JavaScript failure.
-fn lock_error(name: &str, err: &JsValue) -> String {
+fn lock_error(name: &str, err: &JsValue, timeout_ms: u32) -> String {
     let kind = Reflect::get(err, &JsValue::from_str("name"))
         .ok()
         .and_then(|value| value.as_string())
@@ -270,7 +271,7 @@ fn lock_error(name: &str, err: &JsValue) -> String {
         format!(
             "Database is busy: another browser tab or worker is running an MLS \
              operation on \"{name}\". It did not finish within \
-             {WEB_LOCK_TIMEOUT_MS} ms."
+             {timeout_ms} ms."
         )
     } else {
         format!("Failed to take the Web Lock \"{name}\": {err:?}")
@@ -308,8 +309,8 @@ mod web_tests {
         let blocked = acquire(&name, 150).await;
         let message = blocked.err().expect("the lock must not be handed out twice");
         assert!(
-            message.contains("Database is busy"),
-            "a contended lock must say so, got: {message}"
+            message.contains("Database is busy") && message.contains("within 150 ms"),
+            "a contended lock must say so, and for how long it waited, got: {message}"
         );
 
         drop(first);
@@ -344,7 +345,7 @@ mod web_tests {
 
         let signal = signal_from_controller(150)
             .expect("AbortController and setTimeout exist wherever this test runs");
-        let blocked = acquire_with(lock_manager(), &name, Some(signal)).await;
+        let blocked = acquire_with(lock_manager(), &name, Some(signal), 150).await;
 
         let message = blocked.err().expect("the fallback signal must abort the queued request");
         assert!(
@@ -358,7 +359,7 @@ mod web_tests {
     /// tested is "no LockManager", which a browser that has one cannot show.
     #[wasm_bindgen_test]
     async fn an_absent_lock_manager_degrades_instead_of_failing() {
-        let guard = acquire_with(JsValue::UNDEFINED, "openmls_frb_test:absent", None)
+        let guard = acquire_with(JsValue::UNDEFINED, "openmls_frb_test:absent", None, 150)
             .await
             .expect("an absent API must not fail the operation");
         assert!(!guard.is_held(), "nothing is held when there is no LockManager");

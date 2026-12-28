@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openmls/openmls.dart';
 
@@ -650,7 +651,7 @@ void groupCapabilities() {
     capability('a closed engine refuses work, and says why', () async {
       final alice = await Party.create('alice');
       final group = await alice.createGroup();
-      expect(alice.engine.schemaVersion(), 1);
+      expect(alice.engine.schemaVersion(), kIsWeb ? 2 : 1);
       expect(alice.engine.isClosed(), isFalse);
 
       await alice.engine.close();

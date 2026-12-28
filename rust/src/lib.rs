@@ -19,6 +19,10 @@ mod utils;
 // lock file instead (`encrypted_db::acquire_single_writer_lock`).
 #[cfg(target_arch = "wasm32")]
 mod web_lock;
+// Opens the web database and upgrades one of an earlier release. Web-only: the
+// native build has SQLCipher and its own migrations.
+#[cfg(target_arch = "wasm32")]
+mod web_upgrade;
 mod wire_decode;
 
 pub mod api;

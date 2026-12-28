@@ -1,10 +1,123 @@
 ## [Unreleased]
 
-### For Contributors
+### For Users
+
+#### ✨ Highlights
+
+- **⚠ On the web there is no way back to 5.0.0 or earlier** — `MlsEngine.create`
+  upgrades the database of a web application, and no earlier release can open it
+  after that. Read *Changed* before you deploy. Databases on the other platforms
+  stay as they are.
+- **On the web, one entry's value can no longer be put in another's place** — see
+  *Security*.
+- **On the web, a call now waits until the browser has handed its result to the
+  disk** — see *Fixed*.
+- **A way to receive messages without losing one** — for an application that is
+  killed between the decryption and its own database; see *Documentation*.
+- **openmls v0.10.0** — unchanged this release
 
 #### Changed
 
-- **copier template adopted: v4.29.0 → v4.30.1** — `make release-frb` lists the
+- **A web database is upgraded once, when `MlsEngine.create` opens it** — every
+  value is encrypted again, for the entry it is stored under. That happens as a
+  whole or not at all. If the tab is closed, there is no room or an entry does
+  not decrypt, the database stays as it was, the engine works with it as 5.0.0
+  did, and the next `create` tries again. **Action required** for web
+  applications:
+  - Look at what the build that is out now does when `create` fails. If it deletes
+    the database and starts over, a tab that still runs it does that to an
+    upgraded one, and the groups are gone. Then ship a build that does not, and
+    upgrade only once no page runs the old one any more.
+  - Deploy this release to every page of the site that uses the database. Code
+    that is still running with an earlier one, in an open tab for example, gets a
+    `VersionError` from every call until the page is reloaded. It changes nothing.
+  - To take the site back to an earlier state, build that state with this release.
+  - Do not delete a database because `create` failed. The groups in it are as they
+    were.
+  - Do not copy a database under another name: the copy no longer opens.
+
+  README.md, *Web: databases of 5.0.0 and earlier are upgraded, and there is no
+  way back*, has the details.
+- **`schemaVersion()` returns 2 on the web** — and 1 for a database whose upgrade
+  has not succeeded yet. On the other platforms it stays 1.
+- **`create` has a new error on the web** — *"The browser did not open the database
+  in time"*, when another tab or other code in the page keeps the database open
+  for longer than 30 seconds.
+- **On the web, an engine whose database is deleted has to be created again** —
+  whether the application deleted it, the user or the browser. Until an engine is
+  created for it, in this tab or another, every call fails and saves nothing, and
+  `isClosed()` still returns `false`. Up to 5.0.0 the next call made an empty
+  database, as if there had never been a group.
+
+#### Security
+
+- **On the web, one entry's value could be put in another's place** — each value
+  in IndexedDB was encrypted, but not for the entry it is stored under. Whoever
+  can write to the site's IndexedDB, a script on the same origin for example,
+  could swap values between groups without the encryption key: a group's messages
+  then went out encrypted with keys that the members of another group have,
+  `exportSecret` returned another group's secret, or a group's commits and
+  proposals went out unencrypted. Each value now opens only in the entry and the
+  database it was encrypted for. An older value can still be put back in its own
+  entry, and what was swapped before the upgrade stays swapped; `SECURITY.md`,
+  Section C and known limitation 26, says what remains. The other platforms were
+  not affected.
+
+#### Fixed
+
+- **On the web, a call waits until the browser has handed its result to the disk**
+  — the browser could report a write as saved earlier than that, and a power cut
+  then took it back after the application had sent the message or the commit. Every
+  write now asks for `durability: "strict"`, which took under 2 ms more per call in
+  Chrome on a laptop. Browsers know it since Chrome 83, Firefox 126 and Safari 15; an
+  older one goes on as before.
+- **A write the browser refuses halfway leaves nothing behind** — if it threw on
+  one entry, the entries before it were saved.
+- **On the web, an engine keeps out of a database that is no longer its own** — an
+  application may delete the database of one account and make another's under the
+  same name while an engine of the first still runs in another tab. A value that
+  engine then stored made every call for a group of the second account fail. Now
+  the engine's own calls fail and change nothing.
+- **A call that fails on the web closes its connection to the database** — it
+  stayed open until the garbage collector found it, and kept the database from
+  being deleted.
+- **On a page without a secure context, `create` says so** — *"crypto.subtle
+  requires a secure context (HTTPS or localhost)"* instead of a `TypeError` of
+  the browser's.
+- **The error for a busy web database names the time it waited** — it said 5000 ms
+  after `create` had waited for 30 seconds.
+
+#### Documentation
+
+- **How to receive a message without losing it** — `processMessage` deletes the
+  key of a message, so an application that is killed before it has saved the text
+  has lost it. README.md shows the order that avoids this: `inspectMessage`, save,
+  `processMessage`.
+- **Ask the browser to keep the database** — a browser may delete everything a site
+  has stored, the groups included, when the disk runs full. That is so with every
+  release of this package. README.md shows how to ask it not to, and it is best
+  done before the upgrade.
+- **On the web every engine needs a secure context** — README.md, `SECURITY.md`
+  and the API reference said that over plain `http` only the protection against a
+  second tab is missing. No engine can be created there.
+
+### For Contributors
+
+#### Added
+
+- **Browser tests for the upgrade of a web database** — with a database that the
+  published 5.0.0 made, and with every single request of the upgrade failing in
+  five ways.
+- **The browser tests also run in Firefox and Safari** — `web-engines.yml`; in
+  Safari in a private window, the only kind its driver opens. The three browsers
+  keep IndexedDB in different ways: a draft of the upgrade, never released, could
+  leave a half upgraded database in Firefox and Safari and not in Chrome.
+
+#### Changed
+
+- **The migration skill describes the web as it is now** — the recipe it had could
+  leave a database half migrated.
+- **Copier template v4.29.0 → v4.30.1** — `make release-frb` lists the
   direct dependencies and the C code that moved since the last crate release,
   and warns when the newest Rust has not been through `Tests`. The native build
   refuses a Linux library that needs a newer glibc than the README names
