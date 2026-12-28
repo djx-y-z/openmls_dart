@@ -203,12 +203,14 @@ void main() {
       String id,
       Uint8List bytes, {
       String? killedAfter,
+      Future<void> Function()? afterSaving,
     }) async {
       void step(String name) {
         if (name == killedAfter) throw _Killed();
       }
 
-      try {
+      final savedBefore = saved.containsKey(id);
+      if (!savedBefore) {
         final message = await bob.inspectMessage(
           groupIdBytes: groupIdBytes,
           messageBytes: bytes,
@@ -216,16 +218,25 @@ void main() {
         step('inspectMessage');
         saved[id] = utf8.decode(message.applicationMessage!);
         step('saving');
+        await afterSaving?.call();
+      }
+      try {
         await bob.processMessage(
           groupIdBytes: groupIdBytes,
           messageBytes: bytes,
         );
         step('processMessage');
-      } on _Killed {
-        rethrow;
       } catch (_) {
-        if (!saved.containsKey(id)) rethrow;
+        if (!savedBefore) rethrow;
       }
+    }
+
+    Future<void> reopen() async {
+      await bob.close();
+      bob = await MlsEngine.create(
+        dbPath: '${dir.path}/bob.db',
+        encryptionKey: bobKey,
+      );
     }
 
     setUp(() => saved = {});
@@ -244,11 +255,7 @@ void main() {
           receive('1', first, killedAfter: step),
           throwsA(isA<_Killed>()),
         );
-        await bob.close();
-        bob = await MlsEngine.create(
-          dbPath: '${dir.path}/bob.db',
-          encryptionKey: bobKey,
-        );
+        await reopen();
 
         await receive('1', first);
         await receive('2', second);
@@ -262,6 +269,31 @@ void main() {
         }
       });
     }
+
+    test(
+      'and an error after the saving is reported, the key still there',
+      () async {
+        final message = await alice.createMessage(
+          groupIdBytes: groupIdBytes,
+          signerBytes: aliceId.signerBytes,
+          message: utf8.encode('first'),
+        );
+        await expectLater(
+          receive('1', message.ciphertext, afterSaving: () => bob.close()),
+          throwsA(anything),
+        );
+        await reopen();
+        Future<Object?> inspect() => bob.inspectMessage(
+          groupIdBytes: groupIdBytes,
+          messageBytes: message.ciphertext,
+        );
+        await expectLater(inspect(), completes);
+
+        await receive('1', message.ciphertext);
+        expect(saved, {'1': 'first'});
+        await expectLater(inspect(), throwsA(anything));
+      },
+    );
 
     test('and one that cannot be read is not taken for a saved one', () async {
       final message = await alice.createMessage(
