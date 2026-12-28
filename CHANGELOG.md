@@ -136,6 +136,29 @@
 
 #### Changed
 
+- **copier template adopted: v4.31.0 → v4.33.0** — update evidence and review
+  now include registry-crate changelogs. `scripts/src/update_changelog.dart`
+  gathers changelogs for moved registry crates compiled into shipped libraries;
+  the generated entry and `crate-changelogs.md` can use them. The update review
+  fetches the linked evidence artifact and gives the reviewer its Markdown
+  files, so claims about upstream changes can be checked against the same
+  material. `scripts/src/update_changelog.dart` also raises upstream patch
+  limits to 24,000 characters per file and 80,000 total, and omits files such as
+  workflows, lockfiles, licences and proofs that builds do not read.
+
+  Template-update pull requests now identify changed files the package ships and
+  name patches the model could only partly read. Conflict notes are kept
+  separate from the changelog entry, so the entry describes the settled diff
+  rather than unresolved conflicts. The update script shows every patch, cutting
+  long ones to fit the shared 200,000-character limit. It also inserts a missing
+  `#### Changed` subsection in the documented order, before `#### Fixed` when
+  present.
+
+  `repair-build.yml` now labels a repair `needs-decision` when the agent's API
+  assessment disagrees with the generated-binding measurement, leaving that
+  disagreement for a person to resolve. The update workflows check again before
+  opening a pull request so an update merged while a run is working is not
+  proposed a second time.
 - **The migration skill describes the web as it is now** — the recipe it had could
   leave a database half migrated.
 - **Copier template v4.29.0 → v4.31.0** — `make release-frb` lists the

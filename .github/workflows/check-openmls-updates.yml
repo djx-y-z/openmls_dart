@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       force_update:
-        description: 'Force update even if version is the same'
+        description: 'Regenerate even if an update PR is already open (force-pushes its branch)'
         required: false
         default: false
         type: boolean
@@ -138,17 +138,33 @@ jobs:
       # (cargo update + AI changelog are not byte-deterministic) and
       # force-pushes the PR branch — adding daily noise commits and wiping any
       # manual commits pushed to the PR. force_update bypasses the gate.
+      #
+      # The branch this run works on is asked too, and after the pull requests.
+      # The run has the commit it checked out, and a pull request merged since is
+      # neither in that commit nor open: one merged 19 seconds after a checkout
+      # was opened a second time.
       - name: Check for existing update PR
         id: existing
         if: steps.check.outputs.needs_update == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
           LATEST_VERSION: ${{ steps.check.outputs.latest_version }}
           FORCE_UPDATE: ${{ inputs.force_update }}
         run: |
           BRANCH="update-openmls-${LATEST_VERSION}"
           OPEN_PRS=$(gh pr list --head "$BRANCH" --state open --json number --jq 'length')
-          if [ "$OPEN_PRS" != "0" ] && [ "$FORCE_UPDATE" != "true" ]; then
+          # The file as it is now. Where it cannot be read, the update goes on.
+          ANSWERS=$(gh api "repos/${GH_REPO}/contents/.copier-answers.yml?ref=${REF}" \
+            -H 'Accept: application/vnd.github.raw') \
+            || echo "::warning::Could not read which version ${REF} has by now. An update merged since the checkout would be opened again."
+          PINNED=$(sed -nE "s/^upstream_version:[[:space:]]*['\"]?([^'\"[:space:]]+).*/\1/p" <<< "$ANSWERS")
+          if [ "$PINNED" = "$LATEST_VERSION" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${REF} got ${LATEST_VERSION} after this run checked it out — nothing to do."
+          elif [ "$OPEN_PRS" != "0" ] && [ "$FORCE_UPDATE" != "true" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Open update PR for branch $BRANCH already exists — skipping to avoid force-pushing over it."
           else
@@ -231,9 +247,10 @@ jobs:
 
       # What the update changed, written down for the reviewer of this pull
       # request: the release notes, the upstream range with the patches to the
-      # crates this package builds, the lockfile diff, and the range of every
-      # git dependency from another repository that moved — the one nothing
-      # else fetches. The build repair writes the same, with the same target,
+      # crates this package builds, the lockfile diff, the range of every git
+      # dependency from another repository that moved — the one nothing else
+      # fetches — and what the registry crates that moved say in their own
+      # changelogs. The build repair writes the same, with the same target,
       # for its agent. Into the runner's temp directory, never the checkout:
       # the pull request step commits untracked files. Evidence, not a gate,
       # and not gated on the lock either: the index says what is missing.
@@ -383,9 +400,29 @@ jobs:
             echo "::warning::AI changelog update failed. Please update CHANGELOG.md manually."
           fi
 
+      # Asked once more, minutes later: the same update may have been merged from
+      # another branch while this run was making its own.
+      - name: Check that it was not merged meanwhile
+        id: still
+        if: steps.check.outputs.needs_update == 'true' && steps.existing.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          REF: ${{ github.ref_name }}
+          LATEST_VERSION: ${{ steps.check.outputs.latest_version }}
+        run: |
+          ANSWERS=$(gh api "repos/${GH_REPO}/contents/.copier-answers.yml?ref=${REF}" \
+            -H 'Accept: application/vnd.github.raw') \
+            || echo "::warning::Could not read which version ${REF} has by now."
+          PINNED=$(sed -nE "s/^upstream_version:[[:space:]]*['\"]?([^'\"[:space:]]+).*/\1/p" <<< "$ANSWERS")
+          if [ "$PINNED" = "$LATEST_VERSION" ]; then
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::${REF} got ${LATEST_VERSION} while this run was updating — no pull request to open."
+          fi
+
       - name: Create Pull Request
         id: cpr
-        if: steps.check.outputs.needs_update == 'true' && steps.existing.outputs.skip != 'true'
+        if: steps.check.outputs.needs_update == 'true' && steps.existing.outputs.skip != 'true' && steps.still.outputs.merged != 'true'
         uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           token: ${{ steps.app-token.outputs.token }}
@@ -433,7 +470,7 @@ jobs:
             - `CLAUDE.md` — ${{ steps.cargo-toml.outputs.success == 'true' && 'example in documentation' || '**NOT UPDATED**' }}
             ${{ steps.msrv.outputs.msrv_moved == 'true' && format('- **Minimum Rust version** — raised from {0} to {1} in `rust/Cargo.toml`, the `rust_version` answer and the docs that state it: the highest floor a crate of the new graph declares', steps.msrv.outputs.msrv_from, steps.msrv.outputs.msrv_to) || '' }}
 
-            ${{ steps.evidence-upload.outcome == 'success' && format('**Evidence**: the `update-evidence` artifact of [this run]({0}/{1}/actions/runs/{2}) holds the release notes, the upstream range with its patches to the crates this package builds, the lockfile diff, and the range of every other git dependency that moved.', github.server_url, github.repository, github.run_id) || '' }}
+            ${{ steps.evidence-upload.outcome == 'success' && format('**Evidence**: the `update-evidence` artifact of [this run]({0}/{1}/actions/runs/{2}) holds the release notes, the upstream range with its patches to the crates this package builds, the lockfile diff, the range of every other git dependency that moved, and what the registry crates that moved say in their own changelogs.', github.server_url, github.repository, github.run_id) || '' }}
 
             ### Merge without review?
 
@@ -497,23 +534,30 @@ jobs:
       #
       # Deliberately ORTHOGONAL to the idempotency gate above. That one asks
       # "does a pull request for THIS version already exist" and is keyed on the
-      # branch name; this one asks "which OLDER ones are now pointless". So it
-      # runs on that gate's skip path too: an open pull request for the newest
-      # version supersedes the older ones whether this run opened it or an
-      # earlier one did. It runs only while that pull request is open, so an
-      # older one is never closed in favour of a version nothing proposes, and
-      # only while it carries none of the labels that say its update failed
-      # (`cargo-toml-failed`, `cargo-lock-failed`, `codegen-failed`,
-      # `compile-failed`): until a
-      # repair clears them, an older pull request may be the update that works.
+      # branch name; this one asks "which ones are now pointless". So it runs on
+      # that gate's skip path too, and on a day with nothing to update. It looks at
+      # the default branch and the pull requests into it, whatever branch the run
+      # itself works on: one started by hand on another branch opens its pull
+      # request into that branch, and what the default branch has does not make it
+      # pointless. The rule:
+      #
+      #   - An open pull request proposes the newest version: every older one is
+      #     pointless, whether this run opened the new one or an earlier run did.
+      #     Not while it carries a label that says its update failed
+      #     (`cargo-toml-failed`, `cargo-lock-failed`, `codegen-failed`,
+      #     `compile-failed`): until a repair clears it, an older pull request
+      #     may be the update that works.
+      #   - Otherwise every one up to the version the default branch has. One for
+      #     that very version counts too: a duplicate, opened seconds after the
+      #     merge.
       #
       # Four vetoes, and every one of them fails toward leaving the pull request
       # open:
       #
       #   1. the branch is not `update-openmls-<version>`, its version is not
-      #      a plain X.Y.Z with the same prefix as this run's, or it is not
-      #      strictly older — not this job's business. A pre-release on either
-      #      side is left to a person;
+      #      a plain X.Y.Z with the same prefix as the one measured against, or
+      #      it is newer — not this job's business. A pre-release on either side
+      #      is left to a person;
       #   2. it carries the `agent-repaired` label;
       #   3. one of its commits carries a `repair-build:` trailer;
       #   4. any commit on it has an author that is not a bot.
@@ -527,11 +571,10 @@ jobs:
       #
       # Closing is reversible — `gh pr reopen` — and the branch is left as it is.
       - name: Close superseded update pull requests
-        if: steps.check.outputs.needs_update == 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           GH_REPO: ${{ github.repository }}
-          REFERENCE: ${{ steps.check.outputs.latest_version }}
+          LATEST_VERSION: ${{ steps.check.outputs.latest_version }}
           BRANCH_PREFIX: update-openmls-
           # Null on a schedule, so a scheduled run closes for real; true by
           # default on the manual path. See the input's description.
@@ -539,25 +582,36 @@ jobs:
         run: |
           set -euo pipefail
 
-          # `--head` matches a fork's branch of the same name too, and only this
-          # repository's own branches are the bot's.
-          gh pr list --repo "$GH_REPO" --head "${BRANCH_PREFIX}${REFERENCE}" \
-            --state open --json number,labels,isCrossRepository \
-            --jq '[.[] | select(.isCrossRepository | not)]' > "$RUNNER_TEMP/reference-pr.json"
-          if [ "$(jq 'length' "$RUNNER_TEMP/reference-pr.json")" = "0" ]; then
-            echo "::notice::No open pull request proposes ${REFERENCE}; closing nothing."
+          if ! DEFAULT=$(gh api "repos/${GH_REPO}" --jq .default_branch) \
+            || ! ANSWERS=$(gh api "repos/${GH_REPO}/contents/.copier-answers.yml?ref=${DEFAULT}" \
+                 -H 'Accept: application/vnd.github.raw'); then
+            echo "::warning::Could not read which version the default branch has; closing nothing."
             exit 0
           fi
-          FAILED=$(jq -r '[.[].labels[].name
-                           | select(. == "cargo-toml-failed" or . == "cargo-lock-failed"
-                                    or . == "codegen-failed" or . == "compile-failed")] | unique | join(", ")' \
-            "$RUNNER_TEMP/reference-pr.json")
-          if [ -n "$FAILED" ]; then
-            echo "::notice::The pull request for ${REFERENCE} is labelled ${FAILED}; older ones stay open until a repair clears it."
-            exit 0
+          REFERENCE=$(sed -nE "s/^upstream_version:[[:space:]]*['\"]?([^'\"[:space:]]+).*/\1/p" <<< "$ANSWERS")
+          ON_DEFAULT=true
+          if [ "$LATEST_VERSION" != "$REFERENCE" ]; then
+            # `--head` matches a fork's branch of the same name too, and only this
+            # repository's own branches are the bot's.
+            gh pr list --repo "$GH_REPO" --base "$DEFAULT" \
+              --head "${BRANCH_PREFIX}${LATEST_VERSION}" \
+              --state open --json number,labels,isCrossRepository \
+              --jq '[.[] | select(.isCrossRepository | not)]' > "$RUNNER_TEMP/reference-pr.json"
+            FAILED=$(jq -r '[.[].labels[].name
+                             | select(. == "cargo-toml-failed" or . == "cargo-lock-failed"
+                                      or . == "codegen-failed" or . == "compile-failed")] | unique | join(", ")' \
+              "$RUNNER_TEMP/reference-pr.json")
+            if [ "$(jq 'length' "$RUNNER_TEMP/reference-pr.json")" = "0" ]; then
+              echo "No open pull request proposes ${LATEST_VERSION}."
+            elif [ -n "$FAILED" ]; then
+              echo "::notice::The pull request for ${LATEST_VERSION} is labelled ${FAILED}; it replaces none until a repair clears it."
+            else
+              REFERENCE=$LATEST_VERSION
+              ON_DEFAULT=false
+            fi
           fi
 
-          gh pr list --repo "$GH_REPO" --state open --limit 100 \
+          gh pr list --repo "$GH_REPO" --base "$DEFAULT" --state open --limit 100 \
             --json number,headRefName,labels,isCrossRepository \
             --jq '[.[] | select(.isCrossRepository | not)]' > "$RUNNER_TEMP/open-prs.json"
 
@@ -565,11 +619,11 @@ jobs:
           # this heredoc reads a file; everything inside it only reads GitHub.
           # That is what makes the rule testable against real pull requests
           # without any of them being closed to find out.
-          python3 - "$REFERENCE" "$BRANCH_PREFIX" "$RUNNER_TEMP/open-prs.json" \
-            "$RUNNER_TEMP/supersede.json" <<'PY'
+          python3 - "$REFERENCE" "$ON_DEFAULT" "$BRANCH_PREFIX" \
+            "$RUNNER_TEMP/open-prs.json" "$RUNNER_TEMP/supersede.json" <<'PY'
           import json, os, re, subprocess, sys
 
-          REFERENCE, PREFIX, PR_LIST, OUT = sys.argv[1:5]
+          REFERENCE, ON_DEFAULT, PREFIX, PR_LIST, OUT = sys.argv[1:6]
 
           # A prefix, then a plain X.Y.Z and nothing after it: `v0.106.2`,
           # `0.12.0`, `release-v1.2.3`. A pre-release suffix does not match, so
@@ -603,7 +657,9 @@ jobs:
               if not branch.startswith(PREFIX):
                   continue
               version = parse(branch[len(PREFIX):])
-              if not version or version[0] != ref[0] or version[1] >= ref[1]:
+              if not version or version[0] != ref[0]:
+                  continue
+              if version[1] > ref[1] or (version[1] == ref[1] and ON_DEFAULT != 'true'):
                   continue
 
               entry = {'number': pr['number'], 'branch': branch}
@@ -653,12 +709,15 @@ jobs:
           print(f"{len(close)} superseded by {REFERENCE}, {len(kept)} held back")
           PY
 
+          if [ "$(jq '(.close + .kept) | length' "$RUNNER_TEMP/supersede.json")" = "0" ]; then
+            exit 0
+          fi
           {
             echo "## Superseded update pull requests"
             echo
             jq -r '
               (if (.close | length) == 0
-                 then "Nothing older than `" + .reference + "` is open."
+                 then "None to close for `" + .reference + "`."
                  else "Superseded by `" + .reference + "`:\n\n"
                       + (.close | map("- #" + (.number|tostring) + " (`" + .branch + "`)") | join("\n"))
                end),
@@ -675,10 +734,14 @@ jobs:
             exit 0
           fi
 
+          WHY="Superseded by the update to \`${REFERENCE}\`, which is cumulative: it updates from the version pinned on the default branch, so the newer branch carries everything this one did, and its CHANGELOG entry covers the whole range."
+          if [ "$ON_DEFAULT" = "true" ]; then
+            WHY="The default branch is at \`${REFERENCE}\`, which carries everything this one did."
+          fi
           jq -r '.close[] | "\(.number)\t\(.branch)"' "$RUNNER_TEMP/supersede.json" \
           | while IFS=$'\t' read -r NUMBER BRANCH; do
               gh pr close "$NUMBER" --repo "$GH_REPO" --comment \
-                "Superseded by the update to \`${REFERENCE}\`, which is cumulative: it updates from the version pinned on the default branch, so the newer branch carries everything this one did, and its CHANGELOG entry covers the whole range. Closed automatically because every commit here is the update bot's and nothing had been repaired or resolved on top. Reopen it if that reads wrong — the branch is untouched."
+                "$WHY Closed automatically because every commit here is the update bot's and nothing had been repaired or resolved on top. Reopen it if that reads wrong — the branch is untouched."
               echo "::notice::Closed #${NUMBER} (${BRANCH}) as superseded by ${REFERENCE}."
             done
 
@@ -689,6 +752,7 @@ jobs:
           IS_PRERELEASE: ${{ steps.check.outputs.is_prerelease }}
           NEEDS_UPDATE: ${{ steps.check.outputs.needs_update }}
           SKIP_EXISTING: ${{ steps.existing.outputs.skip }}
+          MERGED: ${{ steps.existing.outputs.merged || steps.still.outputs.merged }}
           CARGO_TOML_OK: ${{ steps.cargo-toml.outputs.success }}
           CARGO_LOCK_OK: ${{ steps.cargo-lock.outputs.success }}
           CODEGEN_OK: ${{ steps.codegen.outputs.success }}
@@ -701,7 +765,11 @@ jobs:
           # of the step. Style only — the quoting rule that actually matters
           # here (SC2086) is enforced.
           # shellcheck disable=SC2129
-          if [ "$SKIP_EXISTING" = "true" ]; then
+          if [ "$MERGED" = "true" ]; then
+            echo "## Already Merged" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
+            echo "**${LATEST_VERSION}** was merged while this run was at work — nothing to do." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$SKIP_EXISTING" = "true" ]; then
             echo "## Update PR Already Open" >> "$GITHUB_STEP_SUMMARY"
             echo "" >> "$GITHUB_STEP_SUMMARY"
             echo "An open PR for **${LATEST_VERSION}** already exists — nothing to do." >> "$GITHUB_STEP_SUMMARY"

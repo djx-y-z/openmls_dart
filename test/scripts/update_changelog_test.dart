@@ -1373,15 +1373,15 @@ void _breakingContradictionTests() {
     });
 
     test('cuts a long patch on a line boundary and says so', () {
-      final long = [for (var i = 0; i < 2000; i++) '+line $i'].join('\n');
+      final long = [for (var i = 0; i < 4000; i++) '+line $i'].join('\n');
       final out = upstreamPatchesFrom(
         compare([
           {'filename': 'rust/core/src/big.rs', 'patch': long},
         ]),
         crates: _crates,
       );
-      expect(out, contains('(cut at 6000 characters'));
-      expect(out, isNot(contains('+line 1999')));
+      expect(out, contains('(cut at 24000 characters'));
+      expect(out, isNot(contains('+line 3999')));
     });
 
     test('is empty with no crates or no bound file', () {
@@ -1529,34 +1529,45 @@ void _breakingContradictionTests() {
       expect(isTestPath('rust/protocol/src/testing_mode.rs'), isFalse);
     });
 
-    test('ranks source, then the rest, then tests, then housekeeping', () {
+    test('ranks source, then the rest, then tests, then documentation', () {
       expect(patchRank('rust/protocol/src/session.rs'), 0);
       expect(patchRank('src/encoding.rs'), 0);
       expect(patchRank('rust/protocol/Cargo.toml'), 1);
-      expect(patchRank('proofs/extracted/Makefile'), 1);
+      expect(patchRank('build.rs'), 1);
       expect(patchRank('rust/protocol/tests/session.rs'), 2);
-      expect(patchRank('.github/workflows/test.yml'), 3);
-      expect(patchRank('.gitignore'), 3);
-      expect(patchRank('Cargo.lock'), 3);
-      expect(patchRank('README.md'), 3);
+      expect(patchRank('CHANGELOG.md'), 3);
+      expect(patchRank('src/proofs.rs'), 0);
+      expect(patchRank('rust/zk/src/proofs/range.rs'), 0);
+      for (final unread in [
+        '.github/workflows/test.yml',
+        '.gitignore',
+        'Cargo.lock',
+        'LICENSE-MIT',
+        'proofs/fstar/models/Spec.fst',
+        'proofs/README.md',
+      ]) {
+        expect(patchRank(unread), isNull, reason: unread);
+      }
     });
 
     // A git dependency's own range is ranged over the whole repository: its
-    // workflows must not take the budget its code needs.
-    test('puts the source of a whole repository before its housekeeping', () {
-      final big = [for (var i = 0; i < 700; i++) '+ci line $i'].join('\n');
+    // workflows must not take the budget its code needs, nor the reader's eye.
+    test('leaves out what no build of a whole repository reads', () {
       final out = upstreamPatchesFrom(
         {
           'files': [
-            for (var i = 0; i < 5; i++)
-              {'filename': '.github/workflows/w$i.yml', 'patch': big},
+            {'filename': '.github/workflows/test.yml', 'patch': '+ci'},
+            {'filename': 'Cargo.lock', 'patch': '+locked'},
             {'filename': 'src/v1/chunked.rs', 'patch': '+refuse_downgrade()'},
           ],
         },
         crates: const [(name: 'ratchet', version: '1.7.0', dir: '')],
       );
       expect(out, startsWith('### src/v1/chunked.rs'));
-      expect(out, contains('not shown'));
+      expect(out, isNot(contains('+ci')));
+      expect(out, isNot(contains('+locked')));
+      expect(out, contains('(2 changed file(s) that no build of those crates'));
+      expect(out, isNot(contains('more changed file(s)')));
     });
 
     test('shows the crate root first, then the smallest patches', () {
@@ -1583,7 +1594,7 @@ void _breakingContradictionTests() {
 
     // In file order the budget ran out on `src/` while tests were shown.
     test('shows the code before its tests when the budget runs out', () {
-      final big = [for (var i = 0; i < 700; i++) '+test line $i'].join('\n');
+      final big = [for (var i = 0; i < 2000; i++) '+test line $i'].join('\n');
       final out = upstreamPatchesFrom({
         'files': [
           for (var i = 0; i < 5; i++)
@@ -2663,6 +2674,239 @@ void _updateEvidenceTests() {
       );
       expect(index, contains('no earlier pin to compare from'));
       expect(index, isNot(contains('## Not here')));
+    });
+  });
+
+  group('changelogBetween', () {
+    String between(String changelog, String was, String now) =>
+        changelogBetween(changelog, was: was, now: now)!;
+
+    test('takes the sections after the old version up to the new one', () {
+      const changelog =
+          '# Changelog\n\nIntro to 0.0.12.\n\n## [Unreleased]\n\n- later\n\n'
+          '## [0.0.13] (2026-12-09)\n\n### Fixed\n\n- wipes the key\n\n'
+          '## [0.0.12]\n\n- refuses it\n\n## [0.0.1]\n\n- first\n';
+      expect(
+        between(changelog, '0.0.1', '0.0.13'),
+        '## [0.0.13] (2026-12-09)\n\n### Fixed\n\n- wipes the key\n\n'
+        '## [0.0.12]\n\n- refuses it',
+      );
+      expect(
+        between(changelog, '0.0.12', '0.0.13'),
+        isNot(contains('[0.0.12]')),
+      );
+      expect(between(changelog, '0.0.1', '0.0.12'), startsWith('## [0.0.12]'));
+    });
+
+    // The three shapes a survey of 655 packed changelogs turned up beside it.
+    test('reads an underlined heading, words before it, and uneven levels', () {
+      const underlined =
+          '1.2.0 (2026-11-17)\n=========\nNew engine.\n\n'
+          'Bug fixes:\n\n* a\n\n1.1.0 (2026-01-01)\n=====\nOld.\n';
+      expect(
+        between(underlined, '1.1.0', '1.2.0'),
+        '1.2.0 (2026-11-17)\n=========\nNew engine.\n\nBug fixes:\n\n* a',
+      );
+      const worded =
+          '## CHANGES WITH 7.2.0:\n\n* x\n\n## CHANGES WITH 7.1.0:\n';
+      expect(between(worded, '7.1.0', '7.2.0'), endsWith('* x'));
+      const generated =
+          '### [1.1.1](link) (2026-02-01)\n\n### Bug Fixes\n\n* patch\n\n'
+          '## [1.1.0](link) (2026-01-01)\n\n### Features\n\n* minor\n\n'
+          '# 1.0.0\n\n* major\n';
+      expect(
+        between(generated, '1.0.0', '1.1.1'),
+        allOf(
+          contains('* patch'),
+          contains('* minor'),
+          isNot(contains('major')),
+        ),
+      );
+    });
+
+    test('ends a section at a heading above it', () {
+      const changelog =
+          '## 2.0.0\n\n- new\n\n# Before the rewrite\n\nHistory.\n\n'
+          '## 1.0.0\n';
+      expect(between(changelog, '1.0.0', '2.0.0'), '## 2.0.0\n\n- new');
+    });
+
+    test('takes no comment in a code block for a heading', () {
+      const changelog =
+          '## 2.0.0\n\n```toml\n# 1.0.0 had this\nx = 1\n```\n\n- after\n\n'
+          '## 1.0.0\n';
+      expect(between(changelog, '1.0.0', '2.0.0'), endsWith('- after'));
+    });
+
+    test('orders pre-releases and ignores build metadata', () {
+      const changelog =
+          '## 1.0.0\n\n- final\n\n## 1.0.0-rc.1\n\n- candidate\n\n'
+          '## 0.9.0+spec-1.1.0\n\n- before\n';
+      expect(between(changelog, '1.0.0-rc.1', '1.0.0'), '## 1.0.0\n\n- final');
+      expect(
+        between(changelog, '0.8.0', '0.9.0+spec-1.1.0'),
+        endsWith('- before'),
+      );
+    });
+
+    // Another release's notes would be wrong rather than missing.
+    test('is null when no heading names the new version', () {
+      const changelog = '## 1.2.30\n\n- x\n\n## 1.1.0\n\nFixed in 1.2.3.\n';
+      expect(changelogBetween(changelog, was: '1.0.0', now: '1.2.3'), isNull);
+    });
+  });
+
+  group('crateChangelogsFrom', () {
+    const source = 'registry+https://github.com/rust-lang/crates.io-index';
+    String entry(String name, String version) =>
+        '[[package]]\nname = "$name"\nversion = "$version"\n'
+        'source = "$source"\n';
+    String lock(Map<String, List<String>> versions) => [
+      for (final MapEntry(key: name, value: all) in versions.entries)
+        for (final version in all) entry(name, version),
+    ].join('\n');
+
+    List<CrateChangelog> read(
+      Map<String, List<String>> before,
+      Map<String, List<String>> after, {
+      Set<String> shipped = const {'kem@0.0.3'},
+      Set<String> upstream = const {},
+      String? changelog = '## 0.0.3\n\n- c\n\n## 0.0.2\n\n- b\n\n## 0.0.1\n',
+    }) => crateChangelogsFrom(
+      lock(before),
+      lock(after),
+      shipped: shipped,
+      upstream: upstream,
+      read: (id) => changelog,
+    );
+
+    test('reads what is compiled in, and nothing else that moved', () {
+      final found = read(
+        {
+          'kem': ['0.0.1'],
+          'bindgen': ['1.0.0'],
+          'engine': ['1.0.0'],
+          'still': ['1.0.0'],
+        },
+        {
+          'kem': ['0.0.3'],
+          'bindgen': ['2.0.0'],
+          'engine': ['2.0.0'],
+          'still': ['1.0.0'],
+          'fresh': ['1.0.0'],
+        },
+        shipped: {'kem@0.0.3', 'engine@2.0.0', 'still@1.0.0', 'fresh@1.0.0'},
+        upstream: {'engine'},
+      );
+      expect(found, [
+        (
+          name: 'kem',
+          was: '0.0.1',
+          now: '0.0.3',
+          text: '## 0.0.3\n\n- c\n\n## 0.0.2\n\n- b',
+          error: null,
+        ),
+      ]);
+    });
+
+    // It stands in the lock file and in no build, as one behind a feature
+    // nothing turns on: its changelog is no news of what this package ships.
+    test('leaves out a crate that carries C sources nobody builds', () {
+      final found = read(
+        {
+          'ssl-src': ['0.0.2'],
+        },
+        {
+          'ssl-src': ['0.0.3'],
+        },
+        shipped: const {},
+      );
+      expect(found, isEmpty);
+    });
+
+    test('takes C sources from the build scripts, and no build tool', () {
+      expect(
+        shippedCratesFrom(
+          linked: 'ours v1.0.0 (/x)\nssl-sys v0.9.1\n',
+          built:
+              'ours v1.0.0 (/x)\nssl-sys v0.9.1\nssl-src v3.5.4+3.5.4\n'
+              'cc v1.2.0\npkg-config v0.3.0\n',
+        ),
+        {'ours@1.0.0', 'ssl-sys@0.9.1', 'ssl-src@3.5.4+3.5.4'},
+      );
+    });
+
+    test('measures a version from the nearest one before it', () {
+      final found = read(
+        {
+          'kem': ['0.0.1', '0.0.2', '0.0.9'],
+        },
+        {
+          'kem': ['0.0.2', '0.0.3', '0.0.9'],
+        },
+      );
+      expect(found.single.was, '0.0.2');
+      expect(found.single.text, '## 0.0.3\n\n- c');
+    });
+
+    test('says why there is nothing to read', () {
+      List<CrateChangelog> moved(String was, {String? changelog}) => read(
+        {
+          'kem': [was],
+        },
+        {
+          'kem': ['0.0.3'],
+        },
+        changelog: changelog,
+      );
+      expect(moved('0.0.1').single.error, 'it packs none');
+      expect(
+        moved('0.0.1', changelog: '## 0.0.2\n').single.error,
+        'the one it packs does not name 0.0.3',
+      );
+      final back = moved('0.0.4', changelog: '## 0.0.3\n').single;
+      expect((back.was, back.text), (null, null));
+      expect(back.error, 'it went back from 0.0.4 to 0.0.3');
+    });
+
+    test('finds the changelog by the names crates give it', () {
+      expect(
+        changelogNameAmong(['NEWS.md', 'src', 'Changes.md', 'README.md']),
+        'Changes.md',
+      );
+      expect(changelogNameAmong(['CHANGELOG', 'RELEASES.md']), 'CHANGELOG');
+      expect(changelogNameAmong(['CHANGELOG.md.orig', 'release.sh']), isNull);
+    });
+  });
+
+  group('crateChangelogsTextFrom', () {
+    CrateChangelog said(String name, String? text) =>
+        (name: name, was: '1.0.0', now: '1.1.0', text: text, error: null);
+
+    test('quotes each crate and skips the ones with nothing to say', () {
+      final out = crateChangelogsTextFrom([
+        said('kem', '## 1.1.0\n\n```rust\nx();\n```'),
+        said('silent', null),
+      ]);
+      expect(
+        out,
+        '### `kem` 1.0.0 → 1.1.0\n\n'
+        '````markdown\n## 1.1.0\n\n```rust\nx();\n```\n````',
+      );
+      expect(crateChangelogsTextFrom([said('silent', null)]), isEmpty);
+    });
+
+    test('cuts a long one, and drops the longest first when it must', () {
+      final long = [for (var i = 0; i < 2000; i++) '- item $i'].join('\n');
+      final out = crateChangelogsTextFrom([
+        for (var i = 0; i < 8; i++) said('long$i', long),
+        said('short', '- wipes the key'),
+      ]);
+      expect(out, contains('(cut at 6000 characters; the rest is not shown)'));
+      expect(out, isNot(contains('- item 1999')));
+      expect(out, contains('- wipes the key'));
+      expect(out, contains('(not shown, for length: `long7` 1.1.0)'));
+      expect(out.length, lessThan(45000));
     });
   });
 

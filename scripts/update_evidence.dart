@@ -4,12 +4,14 @@
 ///
 /// One directory: the release notes, the upstream range (its commits, its
 /// files, and the patches to the crates this package builds), how the
-/// lockfile moved, and the range of every git dependency from another
-/// repository that moved with it — the one range nothing else fetches. The
-/// CHANGELOG script gathers the same facts through the same code
+/// lockfile moved, the range of every git dependency from another repository
+/// that moved with it — the one range nothing else fetches — and what the
+/// registry crates that moved say of themselves in the changelogs they pack.
+/// The CHANGELOG script gathers the same facts through the same code
 /// (`gatherUpdateEvidence`) before it asks a model; this writes them down for
 /// the build repair, which reads them from `.agent-scratch/evidence/`, and for
-/// a person reviewing the update, who gets them as a workflow artifact.
+/// the review of the update, a person's and the AI's, which gets them as a
+/// workflow artifact.
 ///
 /// Evidence, not a gate: what cannot be had is named in the index and left
 /// out, and the exit code is 0. It is 2 only when no range can be named or
@@ -189,6 +191,38 @@ Future<void> main(List<String> args) async {
       }
     }
 
+    final changelogs = evidence.crateChangelogs;
+    final text = crateChangelogsTextFrom(changelogs ?? const []);
+    if (text.isNotEmpty) {
+      write(
+        'crate-changelogs.md',
+        '# What the crates that moved say of themselves\n\n'
+            'From the changelog each release packs, the part after the old '
+            'version up to the new one. Only the registry crates that are '
+            'compiled into a library this package ships: `lockfile.md` names '
+            'the others that moved.\n\n$text',
+        'what the registry crates that moved, and are compiled into a shipped '
+            'library, say in their own changelogs',
+      );
+    }
+    if (changelogs == null) {
+      missing.add(
+        'The changelogs of the registry crates that moved: which of them are '
+        'compiled into a shipped library could not be read.',
+      );
+    } else if (changelogs.isEmpty) {
+      missing.add(
+        'The changelogs of registry crates: none that is compiled into a '
+        'shipped library moved.',
+      );
+    } else {
+      for (final c in changelogs) {
+        if (c.error == null) continue;
+        final move = c.was == null ? c.now : '${c.was} → ${c.now}';
+        missing.add('The changelog of `${c.name}` $move: ${c.error}.');
+      }
+    }
+
     write(
       'README.md',
       evidenceIndexFrom(
@@ -233,6 +267,7 @@ Options:
 
 Writes release-notes.md, upstream-commits.md, upstream-files.md,
 upstream-patches.md, upstream-compare.json, lockfile.md,
-other-git-deps/<crate>.md and an index, README.md, that names what is missing.
+other-git-deps/<crate>.md, crate-changelogs.md and an index, README.md, that
+names what is missing.
 ''');
 }

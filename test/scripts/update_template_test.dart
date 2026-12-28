@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math';
 
 import 'package:test/test.dart';
 
@@ -237,11 +238,15 @@ void main() {
       expect(result, contains('#### Changed\n\n$entry\n\n## [2.0.0]'));
     });
 
-    test('creates a missing Changed subsection inside For Contributors', () {
+    test('creates a missing Changed where the order puts it', () {
       final result = insertContributorChangelogEntry(
         currentChangelog: changelog(
           unreleasedBody: '''
 ### For Contributors
+
+#### Added
+
+- **A tool** — stays.
 
 #### Fixed
 
@@ -251,16 +256,40 @@ void main() {
         ),
         entry: entry,
       );
-
-      expect(result, contains('#### Changed'));
       expect(
-        lineOf(result, entry),
-        greaterThan(lineOf(result, '#### Changed')),
+        result,
+        contains(
+          '- **A tool** — stays.\n\n#### Changed\n\n$entry\n\n'
+          '#### Fixed\n\n- **A fix** — stays.\n',
+        ),
       );
-      // Appended after the existing subsection rather than reordering it.
+    });
+
+    test('creates a missing Changed last where nothing follows it', () {
+      final result = insertContributorChangelogEntry(
+        currentChangelog: changelog(
+          unreleasedBody: '''
+### For Contributors
+
+#### Added
+
+- **A tool** — stays.
+
+#### Changed (Breaking)
+
+- **A script is gone** — stays.
+
+''',
+        ),
+        entry: entry,
+      );
+      expect(
+        result,
+        contains('- **A script is gone** — stays.\n\n#### Changed\n\n$entry\n'),
+      );
       expect(
         lineOf(result, entry),
-        greaterThan(lineOf(result, '- **A fix** — stays.')),
+        lessThan(lineOf(result, '## [2.0.0] - 2026-07-30')),
       );
     });
 
@@ -687,6 +716,32 @@ void main() {
     });
   });
 
+  test('pathsThatShip leaves out what no app is built from', () {
+    const ship = [
+      'hook/build.dart',
+      'lib/a.dart',
+      'pubspec.yaml',
+      'rust/.cargo/config.toml',
+      'rust/Cargo.lock',
+      'rust/fuzzy.rs',
+      'rust/src/api/keys.rs',
+    ];
+    expect(
+      pathsThatShip([
+        '.github/workflows/test.yml',
+        'CHANGELOG.md',
+        'README.md',
+        'example/pubspec.yaml',
+        'library.md',
+        'rust/deny.toml',
+        'rust/fuzz/Cargo.toml',
+        'scripts/src/lib/a.dart',
+        ...ship,
+      ]),
+      ship,
+    );
+  });
+
   group('describeUpdateDiff', () {
     test('the paths, then each patch, the conflicted ones first', () {
       final text = describeUpdateDiff(
@@ -697,7 +752,7 @@ void main() {
           'NEW.md': newFilePatch('NEW.md', 'brand new\n'),
         },
         conflicts: ['ci.yml'],
-      );
+      ).text;
       expect(
         text,
         startsWith(
@@ -718,35 +773,89 @@ void main() {
     });
 
     test('cuts a long patch at a line, and says so', () {
-      final text = describeUpdateDiff(
+      final diff = describeUpdateDiff(
         status: ' M big.dart',
         patches: {'big.dart': List.generate(10, (i) => '+line $i').join('\n')},
-        perFile: 30,
+        total: 30,
       );
-      expect(text, contains('+line 0\n+line 1\n+line 2\n```'));
-      expect(text, isNot(contains('+line 4')));
-      expect(text, contains('(cut at 30 characters; the rest is not shown)'));
+      expect(diff.text, contains('+line 0\n+line 1\n+line 2\n```'));
+      expect(diff.text, isNot(contains('+line 4')));
+      expect(
+        diff.text,
+        contains('(cut at 30 characters; the rest is not shown)'),
+      );
+      expect(diff.partlyShown, ['big.dart']);
     });
 
-    test('shows the shortest first, and names the longest past the total', () {
-      final text = describeUpdateDiff(
-        status: ' M a\n M b\n M c\n M d',
+    test('shows every file, the shortest first, and cuts the longest', () {
+      final diff = describeUpdateDiff(
+        status: ' M z\n M b\n M c\n M d',
         patches: {
-          'a': '+${'a' * 30}',
+          'z': '+${'z' * 30}',
           'b': '+${'b' * 50}',
           'c': '+ccc',
           'd': '+ddd',
         },
-        total: 20,
+        total: 40,
       );
       // Equal lengths keep git's order.
-      expect(text.indexOf('### c\n'), lessThan(text.indexOf('### d\n')));
-      expect(text.indexOf('### d\n'), lessThan(text.indexOf('### a\n')));
-      expect(text, isNot(contains('### b')));
-      expect(
-        text,
-        endsWith('(1 more changed file(s), their patches not shown: b)'),
+      final order = [
+        for (final file in ['c', 'd', 'z', 'b'])
+          diff.text.indexOf('### $file\n```diff\n+$file'),
+      ];
+      expect(order, everyElement(greaterThan(0)));
+      expect(order, [...order]..sort());
+      // 40 less the two short ones leaves 16 for each of the long ones.
+      expect(diff.text, contains('+ccc\n```\n'));
+      expect(diff.text, contains('+${'z' * 15}\n```\n(cut at 16 '));
+      expect(diff.text, contains('+${'b' * 15}\n```\n(cut at 16 '));
+      expect(diff.partlyShown, ['b', 'z']);
+    });
+
+    test('cuts nothing in an update of the usual size', () {
+      // Two large files among small ones, as in the update that had its news
+      // in the two and was shown neither.
+      final sizes = [
+        25279, 20909, 14617, 11684, 10876, 9534, //
+        for (var i = 0; i < 21; i++) 2300,
+      ];
+      final diff = describeUpdateDiff(
+        status: '',
+        patches: {
+          for (final (i, size) in sizes.indexed) 'file$i': '+${'x' * size}',
+        },
       );
+      expect(diff.partlyShown, isEmpty);
+      expect(diff.text, isNot(contains('not shown')));
+      expect('### file'.allMatches(diff.text), hasLength(sizes.length));
+    });
+  });
+
+  group('evenLimit', () {
+    test('is the longest length when all of them fit', () {
+      expect(evenLimit([3, 10, 7], 20), 10);
+      expect(evenLimit([], 20), 20);
+    });
+
+    test('gives the long ones what the short ones leave', () {
+      // A third of 30 each, and the first needs 4 of its 10.
+      expect(evenLimit([4, 40, 50], 30), 13);
+      expect(evenLimit([50, 4, 12, 40], 40), 12);
+    });
+
+    test('never lets them come to more than the total', () {
+      for (final lengths in [
+        [1, 2, 3, 1000],
+        [500, 500, 500],
+        [7],
+        [1, 1, 1, 1, 1, 90, 91],
+      ]) {
+        for (final total in [1, 10, 99, 100, 1003, 5000]) {
+          final limit = evenLimit(lengths, total);
+          final shown = lengths.fold(0, (sum, l) => sum + min(l, limit));
+          expect(shown, lessThanOrEqualTo(total), reason: '$lengths, $total');
+        }
+      }
     });
   });
 
@@ -808,6 +917,16 @@ void main() {
 
     tearDown(() => repo.deleteSync(recursive: true));
 
+    // Git names the files it does not know yet last.
+    test('changedPaths has a deleted file, and a name with a space', () async {
+      File('${repo.path}/README.md').deleteSync();
+      write('A new one.md', 'new\n');
+      expect(await changedPaths(workingDirectory: repo.path), [
+        'A new one.md',
+        'README.md',
+      ]);
+    });
+
     test(
       'a change, both sides of a conflict and an added file whole',
       () async {
@@ -824,10 +943,17 @@ void main() {
         write('Makefile', 'a\nb2\nc\n');
         write('docs/NEW.md', 'brand new\n');
 
-        final text = await collectUpdateDiff(
+        final diff = await collectUpdateDiff(
           workingDirectory: repo.path,
           conflicts: ['README.md'],
         );
+        final text = diff.text;
+        expect(diff.partlyShown, isEmpty);
+        expect(await changedPaths(workingDirectory: repo.path), [
+          'Makefile',
+          'README.md',
+          'docs/NEW.md',
+        ]);
         expect(text, contains('UU README.md'));
         expect(text, contains('?? docs/NEW.md'));
         final readme = text.indexOf('### README.md (conflicted');
@@ -861,6 +987,94 @@ void main() {
       expect(prompt, contains('THE TEMPLATE CHANGELOG'));
       expect(prompt, contains('"<<<<<<< before updating"'));
     });
+
+    test('keeps the conflicts out of the entry, in a field of their own', () {
+      final prompt = templateEntryPrompt(
+        fromVersion: 'v1',
+        toVersion: 'v2',
+        templateChangelog: '',
+        updateDiff: '',
+        currentChangelog: '',
+      );
+      expect(prompt, contains('EXACTLY TWO string fields'));
+      expect(prompt, contains('- "conflicts": '));
+      expect(prompt, contains('does not say that a file was conflicted'));
+      expect(prompt, isNot(contains('Name it as')));
+    });
+  });
+
+  group('templateEntryFrom', () {
+    test('the entry, and what it says of the conflicts', () {
+      expect(
+        templateEntryFrom(
+          r'{"entry": "- **adopted** — x\n", "conflicts": "- `a`: b"}',
+          fallback: 'FALLBACK',
+        ),
+        (entry: '- **adopted** — x', conflicts: '- `a`: b'),
+      );
+    });
+
+    test('the fallback, and never the raw answer', () {
+      for (final answer in [
+        'no JSON at all',
+        '{"entry": "  "}',
+        '{"entry": 1, "conflicts": 2}',
+        '{"changed": "- x"}',
+      ]) {
+        expect(templateEntryFrom(answer, fallback: 'FALLBACK'), (
+          entry: 'FALLBACK',
+          conflicts: '',
+        ), reason: answer);
+      }
+    });
+  });
+
+  group('conflictNotesFrom', () {
+    test('a note for each conflicted file, a wrapped one on one line', () {
+      expect(
+        conflictNotesFrom(
+          '- `CLAUDE.md`: adds the browsers of `make test-web`\n'
+          '  and how to pin a driver.\n'
+          '\n'
+          '- `lib/a.dart` — renames the class.\n'
+          '* `Makefile` - pins a tool.\n',
+          ['CLAUDE.md', 'Makefile', 'lib/a.dart'],
+        ),
+        {
+          'CLAUDE.md':
+              'adds the browsers of `make test-web` and how to pin a driver.',
+          'lib/a.dart': 'renames the class.',
+          'Makefile': 'pins a tool.',
+        },
+      );
+    });
+
+    test('nothing about a file that is not conflicted', () {
+      expect(
+        conflictNotesFrom(
+          'Two files are conflicted.\n'
+          '- `other.yml`: this one is not,\n'
+          '  whatever the next line says.\n'
+          '- `Makefile`:\n',
+          ['Makefile'],
+        ),
+        isEmpty,
+      );
+      expect(conflictNotesFrom('', ['Makefile']), isEmpty);
+    });
+  });
+
+  test('inertMarkdown leaves prose that does nothing on GitHub', () {
+    expect(
+      inertMarkdown('<details> & <!-- @someone closes #12, `<a> @b #3` & #x'),
+      '&lt;details> &amp; &lt;!-- &#64;someone closes &#35;12, '
+      '`<a> @b #3` &amp; #x',
+    );
+    expect(inertMarkdown('mail@example.com'), 'mail&#64;example.com');
+    // No code span on GitHub: runs of another length, and an escaped one.
+    expect(inertMarkdown('```x #1`` y`'), '```x &#35;1`` y`');
+    expect(inertMarkdown(r'\`#1`'), r'\`&#35;1`');
+    expect(inertMarkdown('``a ``` #1`` #2'), '``a ``` #1`` &#35;2');
   });
 
   group('writeUpdateGitHubOutputs', () {
@@ -878,15 +1092,79 @@ void main() {
     TemplateUpdateResult result({
       List<DuplicatedText> duplicates = const [],
       String duplicatesError = '',
+      List<String> partlyShown = const [],
+      List<String> conflicts = const [],
+      Map<String, String> conflictNotes = const {},
+      List<String> shippedPaths = const [],
     }) => TemplateUpdateResult(
       fromVersion: 'v1.0.0',
       toVersion: 'v1.1.0',
       commitLanded: true,
-      conflicts: const [],
+      aiProvider: 'some/model',
+      conflicts: conflicts,
+      conflictNotes: conflictNotes,
       changelogUpdated: false,
       duplicates: duplicates,
       duplicatesError: duplicatesError,
+      partlyShown: partlyShown,
+      shippedPaths: shippedPaths,
     );
+
+    test('lists the conflicted files, with what the template offers', () {
+      expect(outputsFor(result()), contains('conflict_files=\n'));
+      expect(
+        outputsFor(result(conflicts: ['Makefile', 'a.yml'])),
+        contains(
+          'conflict_files<<CONFLICTS_EOF\n- `Makefile`\n- `a.yml`\n'
+          'CONFLICTS_EOF\n',
+        ),
+      );
+      expect(
+        outputsFor(
+          result(
+            conflicts: ['Makefile', 'a.yml'],
+            conflictNotes: {'a.yml': 'closes #1, <b>'},
+          ),
+        ),
+        contains(
+          'conflict_files<<CONFLICTS_EOF\n'
+          '- `Makefile`\n'
+          '- `a.yml`: closes &#35;1, &lt;b>\n'
+          '\n'
+          'After a path: what the template offers there, in the words of '
+          '`some/model`. The CHANGELOG entry leaves it out.\n'
+          'CONFLICTS_EOF\n',
+        ),
+      );
+    });
+
+    test('names the files the model read the beginning of', () {
+      expect(outputsFor(result()), contains('partly_shown=\n'));
+      expect(
+        outputsFor(result(partlyShown: ['a.yml', 'b.dart'])),
+        contains('partly_shown=`a.yml`, `b.dart`\n'),
+      );
+    });
+
+    test('names the changed files the package ships', () {
+      expect(outputsFor(result()), contains('shipped_paths=\n'));
+      expect(
+        outputsFor(result(shippedPaths: ['lib/a.dart', 'pubspec.yaml'])),
+        contains('shipped_paths=`lib/a.dart`, `pubspec.yaml`\n'),
+      );
+    });
+
+    test('the JSON holds the same', () {
+      final json = result(
+        partlyShown: ['a.yml'],
+        conflicts: ['Makefile'],
+        conflictNotes: {'Makefile': 'pins a tool'},
+        shippedPaths: ['lib/a.dart'],
+      ).toJson();
+      expect(json['partly_shown'], ['a.yml']);
+      expect(json['conflict_notes'], {'Makefile': 'pins a tool'});
+      expect(json['shipped_paths'], ['lib/a.dart']);
+    });
 
     test('reports the duplicate keys when nothing was found', () {
       // Present on both outcomes: a key that appears only when true cannot be

@@ -478,10 +478,12 @@ The CI automatically checks for new openmls releases daily and creates PRs. The 
   `rust_version` answer and the docs, and saying so in the entry
 - Attaching what upstream changed to the run, as the `update-evidence`
   artifact the PR links: the release notes, the range with its patches to the
-  crates this package builds, the lockfile diff, and the range of every git
+  crates this package builds, the lockfile diff, the range of every git
   dependency from another repository that moved — which the upstream diff
-  shows only as a version. `make update-evidence ARGS="--out <dir>"` writes the
-  same locally, and the build repair gives it to its agent
+  shows only as a version — and what the registry crates that moved and ship
+  say in their own changelogs. `make update-evidence ARGS="--out <dir>"` writes the
+  same locally. The build repair gives it to its agent, and the review of the
+  PR to its own, whose comment says which of these files it opened
 - Generating an AI-written CHANGELOG entry, when `AI_MODELS` names a model that
   has a key — see [Setting up AI Changelog](#setting-up-ai-changelog) below.
   Without one the PR is still opened and labelled `changelog-needed`, and the
@@ -659,8 +661,9 @@ decision, and choosing the version number at release time. Nothing it writes
 sets a version.
 
 Whether the API moved is **measured** from the generated bindings rather than
-taken from the agent's own account of it; a disagreement between the two is
-reported on the pull request rather than resolved quietly.
+taken from the agent's own account of it. The bindings are only half of the API,
+though, so where the two disagree the pull request says so and waits for a
+person.
 
 Four labels carry state here, and one of them is a contract:
 
@@ -669,7 +672,7 @@ Four labels carry state here, and one of them is a contract:
 | `codegen-failed` | the bindings do not correspond to this branch's pin. A required check refuses the pull request while it is present, and this workflow is the only thing that removes it. |
 | `compile-failed` | the update workflow's `make rust-check` failed against the new pin before the pull request opened. Older update pull requests stay open while it stands; an agent's commit removes it. |
 | `agent-repaired` | an agent has committed to this branch. |
-| `needs-decision` | the repair widened the public API. Waiting on a person, not on more work. |
+| `needs-decision` | the repair widened the public API, by the bindings or by its own account. Waiting on a person, not on more work. |
 
 `agent-repaired` exists because of something that is not obvious: the repair
 commits with the App token, so its commits are authored by the same bot as the
