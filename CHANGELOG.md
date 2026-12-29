@@ -83,6 +83,10 @@
 
 #### Fixed
 
+- **`Openmls.init()` may be called again while it is still running** — the second
+  call now waits for the first, and tries itself if that one fails. Up to 5.0.0 one of
+  the two failed, on every platform. Two widgets that are built together make two such
+  calls when each calls `init()`.
 - **On the web, a call waits until the browser has handed its result to the disk**
   — the browser could report a write as saved earlier than that, and a power cut
   then took it back after the application had sent the message or the commit. Every

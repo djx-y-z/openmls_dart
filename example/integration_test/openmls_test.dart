@@ -37,7 +37,9 @@ import 'capabilities/storage.dart';
 import 'support/harness.dart';
 
 void main() => declareCapabilities(
-  initialize: Openmls.init,
+  // Two calls at once, as two widgets make them that are built together and both
+  // call it.
+  initialize: () => Future.wait([Openmls.init(), Openmls.init()]),
   capabilities: () {
     initCapabilities();
     keyCapabilities();

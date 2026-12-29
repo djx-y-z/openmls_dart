@@ -3,6 +3,8 @@
 /// Provides initialization, version information, and high-level API access.
 library;
 
+import 'dart:async';
+
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'platform/platform.dart' as platform;
@@ -73,10 +75,15 @@ class Openmls {
   /// are per isolate in Dart, so every isolate initializes it once.
   static bool _frbInitialized = false;
 
+  /// The call of [init] that is loading the library now, or null.
+  static Completer<void>? _initializing;
+
   /// Initialize the openmls library.
   ///
   /// This should be called once before using any openmls operations.
-  /// It's safe to call multiple times - subsequent calls are no-ops.
+  /// It's safe to call multiple times - subsequent calls are no-ops. One that
+  /// comes while another is still running waits for it, and if that one fails,
+  /// it tries itself.
   ///
   /// The [libraryPath] parameter allows specifying a custom absolute path
   /// to the native library. If not provided, the library will be searched
@@ -91,15 +98,29 @@ class Openmls {
       return;
     }
 
+    // One call at a time: flutter_rust_bridge refuses to be initialized twice,
+    // and on the web a second module would take the place of the first. A call
+    // that waits is not told how the other one ended: an error does not reach
+    // another error zone, and a caller there would wait for good.
+    while (_initializing != null) {
+      await _initializing!.future;
+    }
+
     // Initialize FRB (Flutter Rust Bridge) once in this isolate
     if (!_frbInitialized) {
-      final library = await _loadLibrary(libraryPath);
-      // Before RustLib.init, not after: an isolate the library does not count
-      // loses every async answer once the last counted isolate shuts down, and
-      // RustLib.init can leave this one out. See the function.
-      platform.countIsolateInLibrary(library);
-      await RustLib.init(externalLibrary: library);
-      _frbInitialized = true;
+      final running = _initializing = Completer<void>();
+      try {
+        final library = await _loadLibrary(libraryPath);
+        // Before RustLib.init, not after: an isolate the library does not count
+        // loses every async answer once the last counted isolate shuts down, and
+        // RustLib.init can leave this one out. See the function.
+        platform.countIsolateInLibrary(library);
+        await RustLib.init(externalLibrary: library);
+        _frbInitialized = true;
+      } finally {
+        _initializing = null;
+        running.complete();
+      }
     }
 
     _initializedIsolates.add(isolateId);
