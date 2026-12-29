@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 import 'platform/platform.dart' as platform;
+import 'platform/rust_api.dart';
 import 'rust/frb_generated.dart';
 
 /// The ID the build hook registers the openmls library under:
@@ -115,7 +116,7 @@ class Openmls {
         // loses every async answer once the last counted isolate shuts down, and
         // RustLib.init can leave this one out. See the function.
         platform.countIsolateInLibrary(library);
-        await RustLib.init(externalLibrary: library);
+        await RustLib.init(externalLibrary: library, api: rustApi(library));
         _frbInitialized = true;
       } finally {
         _initializing = null;

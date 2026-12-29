@@ -34,6 +34,7 @@ import 'capabilities/proposals.dart';
 import 'capabilities/secure_bytes.dart';
 import 'capabilities/state.dart';
 import 'capabilities/storage.dart';
+import 'capabilities/web_module.dart';
 import 'support/harness.dart';
 
 void main() => declareCapabilities(
@@ -54,6 +55,7 @@ void main() => declareCapabilities(
     storageCapabilities();
     ciphersuiteCapabilities();
     secureBytesCapabilities();
+    webModuleCapabilities();
     // Last: the app's `dispose` calls `Openmls.cleanup()`.
     appCapabilities();
   },

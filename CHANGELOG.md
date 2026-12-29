@@ -10,6 +10,8 @@
   stay as they are.
 - **On the web, one entry's value can no longer be put in another's place** — see
   *Security*.
+- **On the web, a page that was reloaded no longer damages the memory of the new
+  one** — in Chrome it could; see *Fixed*.
 - **On the web, a call now waits until the browser has handed its result to the
   disk** — see *Fixed*.
 - **A desktop program no longer runs a library planted in the directory it is
@@ -83,6 +85,18 @@
 
 #### Fixed
 
+- **On the web, a page frees only its own objects** — when a page was reloaded, or
+  another page of the site followed it in the same tab, Chrome went on freeing what
+  the old page had left: engines, key pairs, credentials. It did that in the memory
+  of the new page, where other things lie at those addresses, and changed them. Calls
+  could then fail, with *"decrypt failed"* or as if the engine had been closed, and
+  what was being saved at that moment could be stored damaged. This is so in 5.0.0 and
+  earlier, in Chrome 113 as in Chrome 159, and so presumably in the browsers that are
+  built on it; in the same tests Firefox and WebKit, the engine of Safari, did not do
+  it. A page that still runs an earlier release cannot do it to one that runs this. An
+  application has nothing to change. An entry that is already damaged stays so: none
+  was seen in the tests, and README.md, *Web: databases of 5.0.0 and earlier are
+  upgraded, and there is no way back*, says how one shows and what to do.
 - **`Openmls.init()` may be called again while it is still running** — the second
   call now waits for the first, and tries itself if that one fails. Up to 5.0.0 one of
   the two failed, on every platform. Two widgets that are built together make two such
@@ -131,6 +145,9 @@
   published 5.0.0 made, with every single request of the upgrade failing in five
   ways, and with a browser that gives the database the new number while it is still
   taking an upgrade back, as Chrome 109 and 113 do.
+- **Tests that a page of the web frees only its own objects** — in the browser, and
+  one on the VM that fails when the bindings hand out a type whose function
+  `lib/src/platform/rust_api_web.dart` does not take over.
 - **The browser tests also run in Firefox and Safari** — `web-engines.yml`, and
   here `make test-web WEB_BROWSER=firefox`; in Safari in a private window, the
   only kind its driver opens. The three browsers
