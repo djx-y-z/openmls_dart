@@ -534,6 +534,18 @@ it should know this:
   number, as old versions of Chrome do while other code keeps it open. It also comes
   when somebody has put all the entries from before the upgrade back into the
   database. Calls of an engine in the old format can fail with it as well.
+- **An entry that is already damaged stays damaged.** Up to 5.0.0, Chrome could change
+  what a page was saving, if the page before it in the same tab had used the library
+  too ([CHANGELOG.md](CHANGELOG.md), 5.1.0, *Fixed*). No damaged entry was seen, but
+  it cannot be ruled out, and this release does not repair one. There are two kinds:
+  - One that still decrypts. The database is upgraded and the other groups go on. The
+    group it belongs to may no longer load (*"Failed to load group"*), only some of its
+    calls may fail, or nothing may show at first. If calls about a group keep failing,
+    delete it with `deleteGroup` and join it again.
+  - One that no longer decrypts. `create` succeeds, but the database is not upgraded:
+    the browser's console says what kind of entry it is, and `schemaVersion()` stays 1.
+    Every call about a group fails with *"decrypt failed"*, in a new tab as well. Then
+    the groups can only be joined again, with a new database.
 - **A copy of the database under another name does not open.** The name is part
   of what the values are encrypted for.
 

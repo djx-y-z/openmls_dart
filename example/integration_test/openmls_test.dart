@@ -34,10 +34,13 @@ import 'capabilities/proposals.dart';
 import 'capabilities/secure_bytes.dart';
 import 'capabilities/state.dart';
 import 'capabilities/storage.dart';
+import 'capabilities/web_module.dart';
 import 'support/harness.dart';
 
 void main() => declareCapabilities(
-  initialize: Openmls.init,
+  // Two calls at once, as two widgets make them that are built together and both
+  // call it.
+  initialize: () => Future.wait([Openmls.init(), Openmls.init()]),
   capabilities: () {
     initCapabilities();
     keyCapabilities();
@@ -52,6 +55,7 @@ void main() => declareCapabilities(
     storageCapabilities();
     ciphersuiteCapabilities();
     secureBytesCapabilities();
+    webModuleCapabilities();
     // Last: the app's `dispose` calls `Openmls.cleanup()`.
     appCapabilities();
   },
