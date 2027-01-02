@@ -27,6 +27,14 @@
   here, what a conflict left open. `repair-build.yml` leaves a repair that widens the
   API to a person.
 
+#### Fixed
+
+- **`make fuzz-seed` ends with an error when a seed is missing**
+  (`rust/fuzz/examples/gen_corpus.rs`) — it said "skip" and ended well, so the warning
+  that the `Fuzz` workflow has for this never came. A target without its seeds runs all
+  the same, and may never get past the first public key of an input. The other seeds
+  are still written.
+
 ## [5.1.0] - 2026-12-29
 
 ### For Users
