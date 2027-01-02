@@ -11,15 +11,16 @@
 //! API. For example, for a `keys` target that deserializes key material:
 //!
 //! ```ignore
-//! if let Ok(key_pair) = KeyPair::generate() {
-//!     if let Ok(bytes) = key_pair.serialize() {
-//!         write_seed(&base.join("keys"), "key_pair", &bytes);
-//!     }
-//! }
+//! let key_pair = KeyPair::generate()?;
+//! write_seed(&base.join("keys"), "key_pair", &key_pair.serialize()?)?;
 //! ```
 //!
 //! If a target dispatches on a selector byte (`match data[0] % N`), prefix
 //! each seed with the selector the payload corresponds to.
+//!
+//! The fuzzers run without a seed too, but may then never get past the first
+//! public key of an input. So a seed that was not written fails the run, once the
+//! others have been written, and the Fuzz CI workflow turns that into a warning.
 
 use openmls_frb::api::config::MlsGroupConfig;
 use openmls_frb::api::credential::MlsCredential;
@@ -30,20 +31,17 @@ use std::fs;
 use std::future::Future;
 use std::path::Path;
 use std::pin::pin;
+use std::process::ExitCode;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 
-fn write_seed(dir: &Path, name: &str, bytes: &[u8]) {
-    if let Err(e) = fs::create_dir_all(dir) {
-        eprintln!("skip {}: {}", dir.display(), e);
-        return;
-    }
+fn write_seed(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     let path = dir.join(name);
-    if let Err(e) = fs::write(&path, bytes) {
-        eprintln!("skip {}: {}", path.display(), e);
-    } else {
-        println!("wrote {} ({} bytes)", path.display(), bytes.len());
-    }
+    fs::create_dir_all(dir)
+        .and_then(|()| fs::write(&path, bytes))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    println!("wrote {} ({} bytes)", path.display(), bytes.len());
+    Ok(())
 }
 
 /// Runs one of the engine's calls to completion.
@@ -178,34 +176,64 @@ fn group_objects(
     ])
 }
 
-fn main() {
+/// The credential target (fuzz_targets/credential.rs).
+///
+/// A BasicCredential serialization is a valid seed: MlsCredential::deserialize
+/// round-trips it. Cheap to produce via the public sync API (no provider init
+/// required), so libFuzzer starts from a structurally-correct TLS credential.
+fn credential_seeds(base: &Path) -> Result<(), String> {
+    let dir = base.join("credential");
+    let basic = MlsCredential::basic(b"alice@example.com".to_vec())?;
+    write_seed(&dir, "basic", &basic.serialize()?)?;
+    let empty_identity = MlsCredential::basic(Vec::new())?;
+    write_seed(&dir, "empty_identity", &empty_identity.serialize()?)
+}
+
+/// The mls_message and wire_decode targets (fuzz_targets/mls_message.rs,
+/// wire_decode.rs), from one group: `mls_message` parses MLSMessages, and
+/// `wire_decode` tries each input as an MLSMessage, a ratchet tree and a key
+/// package, so it gets everything.
+fn group_seeds(
+    base: &Path,
+    suite_name: &str,
+    suite: fn() -> MlsCiphersuite,
+    plaintext: bool,
+) -> Result<(), String> {
+    let wire = if plaintext { "public" } else { "private" };
+    for (name, bytes, is_message) in group_objects(suite, plaintext)? {
+        let seed = format!("{suite_name}_{wire}_{name}");
+        if is_message {
+            write_seed(&base.join("mls_message"), &seed, &bytes)?;
+        }
+        write_seed(&base.join("wire_decode"), &seed, &bytes)?;
+    }
+    Ok(())
+}
+
+fn main() -> ExitCode {
     let base = std::env::args().nth(1).unwrap_or_else(|| "corpus".to_string());
     let base = Path::new(&base);
-
-    // --- credential target (fuzz_targets/credential.rs) ---
-    // A BasicCredential serialization is a valid seed: MlsCredential::deserialize
-    // round-trips it. Cheap to produce via the public sync API (no provider init
-    // required), so libFuzzer starts from a structurally-correct TLS credential.
-    if let Ok(cred) = MlsCredential::basic(b"alice@example.com".to_vec()) {
-        if let Ok(bytes) = cred.serialize() {
-            write_seed(&base.join("credential"), "basic", &bytes);
+    let mut missing = Vec::new();
+    let mut family = |name: String, written: Result<(), String>| {
+        if let Err(e) = written {
+            missing.push(format!("{name}: {e}"));
         }
-    }
-    if let Ok(cred) = MlsCredential::basic(Vec::new()) {
-        if let Ok(bytes) = cred.serialize() {
-            write_seed(&base.join("credential"), "empty_identity", &bytes);
-        }
+    };
+
+    family("credentials".to_string(), credential_seeds(base));
+
+    // An empty input stays as a seed of each target that parses messages.
+    for target in ["mls_message", "wire_decode"] {
+        family(
+            format!("empty {target}"),
+            write_seed(&base.join(target), "empty", b""),
+        );
     }
 
-    // --- mls_message and wire_decode (fuzz_targets/mls_message.rs, wire_decode.rs) ---
     // What a real group sends, made by the engine itself: two members on an
     // in-memory database, on three suites (the mandatory one, P-256, and the
     // post-quantum X-Wing, whose keys are much larger), with handshakes sent
-    // encrypted and in the clear. `mls_message` parses MLSMessages;
-    // `wire_decode` tries each input as an MLSMessage, a ratchet tree and a key
-    // package, so it gets everything. An empty input stays as a seed of each.
-    write_seed(&base.join("mls_message"), "empty", b"");
-    write_seed(&base.join("wire_decode"), "empty", b"");
+    // encrypted and in the clear.
     let suites: [(&str, fn() -> MlsCiphersuite); 3] = [
         ("x25519", || MlsCiphersuite::Mls128DhkemX25519Aes128gcmSha256Ed25519),
         ("p256", || MlsCiphersuite::Mls128DhkemP256Aes128gcmSha256P256),
@@ -213,28 +241,25 @@ fn main() {
     ];
     for (suite_name, suite) in suites {
         for plaintext in [false, true] {
-            let wire = if plaintext { "public" } else { "private" };
-            // A panic skips its group as an error does, and the other groups
-            // still write their seeds. This crate turns debug assertions on
-            // for every dependency, so an assertion upstream can fire here.
-            let made = std::panic::catch_unwind(|| group_objects(suite, plaintext))
-                .unwrap_or_else(|_| Err("it panicked".to_string()));
-            match made {
-                Ok(objects) => {
-                    for (name, bytes, is_message) in objects {
-                        let seed = format!("{suite_name}_{wire}_{name}");
-                        if is_message {
-                            write_seed(&base.join("mls_message"), &seed, &bytes);
-                        }
-                        write_seed(&base.join("wire_decode"), &seed, &bytes);
-                    }
-                }
-                // A seed is a head start, never a requirement: the fuzzers
-                // still run from what was written.
-                Err(e) => eprintln!("skip the {suite_name} {wire} group: {e}"),
-            }
+            // A panic counts as an error, and the other groups still write their
+            // seeds. This crate turns debug assertions on for every dependency,
+            // so an assertion upstream can fire here.
+            let written =
+                std::panic::catch_unwind(|| group_seeds(base, suite_name, suite, plaintext))
+                    .unwrap_or_else(|_| Err("it panicked".to_string()));
+            family(
+                format!("{suite_name} group, plaintext {plaintext}"),
+                written,
+            );
         }
     }
 
-    println!("Seed corpus generation complete.");
+    if missing.is_empty() {
+        println!("Seed corpus generation complete.");
+        return ExitCode::SUCCESS;
+    }
+    for reason in missing {
+        eprintln!("no seeds from the {reason}");
+    }
+    ExitCode::FAILURE
 }

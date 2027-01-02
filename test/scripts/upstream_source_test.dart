@@ -1188,6 +1188,32 @@ void main() {
     });
   });
 
+  group('registryCrateDirsIn', () {
+    test('is where cargo unpacked each registry crate, and no other', () {
+      Map<String, Object?> package(String name, String? source, String dir) => {
+        'name': name,
+        'version': '1.2.3',
+        'source': source,
+        'manifest_path': '${dir}Cargo.toml',
+      };
+      const registry = 'registry+https://github.com/rust-lang/crates.io-index';
+      expect(
+        registryCrateDirsIn({
+          'packages': [
+            package('kem', registry, '/home/registry/src/x/kem-1.2.3/'),
+            package('win', registry, r'C:\\registry\\src\\x\\win-1.2.3\\'),
+            package('ratchet', 'git+https://github.com/o/r#abc', '/git/'),
+            package('mine', null, '/work/rust/'),
+          ],
+        }),
+        {
+          'kem@1.2.3': '/home/registry/src/x/kem-1.2.3/',
+          'win@1.2.3': r'C:\\registry\\src\\x\\win-1.2.3\\',
+        },
+      );
+    });
+  });
+
   test('the active source is the one the answers name', () {
     expect(upstreamSource.kind, upstreamSourceKind);
   });

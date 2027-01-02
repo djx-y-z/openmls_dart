@@ -72,19 +72,19 @@ class Openmls {
   /// Track initialization per isolate (or single instance on web).
   static final Set<int> _initializedIsolates = {};
 
-  /// Whether flutter_rust_bridge is initialized in this isolate. Static fields
-  /// are per isolate in Dart, so every isolate initializes it once.
-  static bool _frbInitialized = false;
+  /// Completes when flutter_rust_bridge is initialized in this isolate. Static
+  /// fields are per isolate in Dart, so every isolate initializes it once.
+  static final _ready = Completer<void>();
 
-  /// The call of [init] that is loading the library now, or null.
+  /// The call of [init] that is setting up flutter_rust_bridge now, or null.
   static Completer<void>? _initializing;
 
   /// Initialize the openmls library.
   ///
   /// This should be called once before using any openmls operations.
-  /// It's safe to call multiple times - subsequent calls are no-ops. One that
-  /// comes while another is still running waits for it, and if that one fails,
-  /// it tries itself.
+  /// It's safe to call multiple times, also while another call is still running:
+  /// each one then loads the library for itself, and all of them are done as soon
+  /// as one has succeeded.
   ///
   /// The [libraryPath] parameter allows specifying a custom absolute path
   /// to the native library. If not provided, the library will be searched
@@ -99,32 +99,40 @@ class Openmls {
       return;
     }
 
-    // One call at a time: flutter_rust_bridge refuses to be initialized twice,
-    // and on the web a second module would take the place of the first. A call
-    // that waits is not told how the other one ended: an error does not reach
-    // another error zone, and a caller there would wait for good.
-    while (_initializing != null) {
-      await _initializing!.future;
-    }
-
-    // Initialize FRB (Flutter Rust Bridge) once in this isolate
-    if (!_frbInitialized) {
-      final running = _initializing = Completer<void>();
-      try {
-        final library = await _loadLibrary(libraryPath);
-        // Before RustLib.init, not after: an isolate the library does not count
-        // loses every async answer once the last counted isolate shuts down, and
-        // RustLib.init can leave this one out. See the function.
-        platform.countIsolateInLibrary(library);
-        await RustLib.init(externalLibrary: library, api: rustApi(library));
-        _frbInitialized = true;
-      } finally {
-        _initializing = null;
-        running.complete();
-      }
+    if (!_ready.isCompleted) {
+      // Each call loads the library for itself. On the web that is a download,
+      // which can hang or fail, and one that has succeeded is enough for all.
+      await Future.any([_ready.future, _setUp(libraryPath)]);
     }
 
     _initializedIsolates.add(isolateId);
+  }
+
+  /// Loads the library and initializes FRB (Flutter Rust Bridge) with it, unless
+  /// another call of [init] has been faster.
+  static Future<void> _setUp(String? libraryPath) async {
+    final library = await _loadLibrary(libraryPath);
+
+    // One call at a time: FRB refuses to be initialized twice. A call that waits
+    // is not told how the other one ended: an error does not reach another error
+    // zone, and a caller there would wait for good.
+    while (_initializing != null) {
+      await _initializing!.future;
+    }
+    if (_ready.isCompleted) return;
+
+    final running = _initializing = Completer<void>();
+    try {
+      // Before RustLib.init, not after: an isolate the library does not count
+      // loses every async answer once the last counted isolate shuts down, and
+      // RustLib.init can leave this one out. See the function.
+      platform.countIsolateInLibrary(library);
+      await RustLib.init(externalLibrary: library, api: rustApi(library));
+      _ready.complete();
+    } finally {
+      _initializing = null;
+      running.complete();
+    }
   }
 
   /// Load the native library from the best available location.

@@ -54,7 +54,30 @@ ExternalLibrary openLibraryFromPath(String path) {
 /// nor an isolate count there, and its init steps for both are no-ops.
 void countIsolateInLibrary(ExternalLibrary library) {}
 
-/// Loads this package's WASM module and returns what `RustLib.init` takes.
+/// A WASM module that [loadWebModule] has loaded, as `RustLib.init` takes it.
+class WebModule extends ExternalLibrary {
+  const WebModule(
+    this.module, {
+    required super.debugInfo,
+    required super.wasmBindgenName,
+  });
+
+  /// What the module's script declares: wasm-bindgen's init function, which has
+  /// the functions of the module as its properties.
+  final JSFunction module;
+
+  /// Puts it on `window`, where the bindings look the module up at every call.
+  void putOnWindow() => globalContext[wasmBindgenName] =
+      globalContext[_inUse(wasmBindgenName)] = module;
+}
+
+/// The property of `window` that keeps the module in use, for [_loadScript] to put
+/// it back. A variable would not do: a script that a program had begun to load can
+/// arrive after a hot restart, and that program's variables know no other module.
+String _inUse(String wasmBindgenName) => '${wasmBindgenName}_in_use';
+
+/// Loads this package's WASM module and returns what `RustLib.init` takes, a
+/// [WebModule].
 ///
 /// The module ships inside the package as a Flutter web asset, so Flutter
 /// bundles it into every web app that depends on the package — directly,
@@ -76,7 +99,7 @@ void countIsolateInLibrary(ExternalLibrary library) {}
 /// the asset manager knows, and the asset base an app sets applies to both.
 /// Otherwise this does what `initializeWasmModule` of flutter_rust_bridge
 /// 2.13.0 does, and has to be read against it again at every
-/// flutter_rust_bridge upgrade. Four differences are deliberate:
+/// flutter_rust_bridge upgrade. Five differences are deliberate:
 ///
 /// - The module's URL is handed to wasm-bindgen's init function. That loader
 ///   calls the function through `Function.prototype.call`, which passes the
@@ -88,18 +111,18 @@ void countIsolateInLibrary(ExternalLibrary library) {}
 ///   a property of `window`.
 /// - A file that does not load is an error, rather than a wait that never
 ///   ends.
+/// - The module is not on `window` yet: [WebModule.putOnWindow] puts it there.
+///   Each call of `init` loads a module of its own, and one that comes late,
+///   after a download that had hung, say, must not take the place of the one in
+///   use.
 /// - No warning about cross-origin isolation, which flutter_rust_bridge only
 ///   logs.
 Future<ExternalLibrary> loadWebModule(String wasmBindgenName) async {
   final scriptUrl = webAssetUrl('$_moduleAssetDir/$_moduleScript');
   final wasmUrl = webAssetUrl('$_moduleAssetDir/$_moduleWasm');
   await _ensureServed(scriptUrl);
-  await _loadScript(scriptUrl);
-  // `make build-web` declares the script's global with `var` at the top level
-  // of a classic script, which makes it a property of `window`, where the
-  // bindings look for it.
-  final global = globalContext.getProperty<JSAny?>(wasmBindgenName.toJS);
-  if (global == null || !global.isA<JSFunction>()) {
+  final module = await _loadScript(scriptUrl, wasmBindgenName);
+  if (module == null || !module.isA<JSFunction>()) {
     throw StateError(
       '$scriptUrl loaded, but put no `$wasmBindgenName` on window: what is '
       "served there is not this package's module loader script, or one that "
@@ -108,7 +131,7 @@ Future<ExternalLibrary> loadWebModule(String wasmBindgenName) async {
       'need `make codegen`, then `make build-web`.',
     );
   }
-  final init = globalContext.getProperty<JSFunction>(wasmBindgenName.toJS);
+  final init = module as JSFunction;
   // One object, as wasm-bindgen's init function takes it from 0.2.93 on
   // (rust/Cargo.toml asks for no older): positional arguments log a
   // deprecation warning there.
@@ -119,7 +142,8 @@ Future<ExternalLibrary> loadWebModule(String wasmBindgenName) async {
     await _ensureServed(wasmUrl);
     throw StateError('The WASM module $wasmUrl did not load: $e');
   }
-  return ExternalLibrary(
+  return WebModule(
+    init,
     debugInfo: 'script=$scriptUrl wasm=$wasmUrl',
     wasmBindgenName: wasmBindgenName,
   );
@@ -157,16 +181,28 @@ Future<void> _ensureServed(String url) async {
   );
 }
 
-/// Adds a `<script>` for [url] and completes once it has run, or throws when
-/// it does not load.
-Future<void> _loadScript(String url) {
+/// Adds a `<script>` for [url] and completes once it has run, with what it has
+/// declared as [name], or throws when it does not load.
+///
+/// `make build-web` declares that with `var` at the top level of a classic script,
+/// which makes it a property of `window`. It is taken off again, and a module that
+/// is in use put back: the browser fires the load event in the task that runs the
+/// script, so nothing can come in between and find the wrong one.
+Future<JSAny?> _loadScript(String url, String name) {
   final document = globalContext['document']! as JSObject;
   final script = document.callMethod<JSObject>(
     'createElement'.toJS,
     'script'.toJS,
   );
-  final loaded = Completer<void>();
-  script['onload'] = ((JSAny? _) => loaded.complete()).toJS;
+  final loaded = Completer<JSAny?>();
+  script['onload'] = ((JSAny? _) {
+    final declared = globalContext[name];
+    final inUse = globalContext[_inUse(name)];
+    // When the script declares nothing, what is there is the one in use, which can be
+    // that of the program before a hot restart.
+    loaded.complete(declared.strictEquals(inUse).toDart ? null : declared);
+    globalContext[name] = inUse;
+  }).toJS;
   script['onerror'] = ((JSAny? _) => loaded.completeError(
     StateError('The WASM module loader script $url did not load.'),
   )).toJS;

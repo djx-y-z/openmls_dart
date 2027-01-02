@@ -64,10 +64,10 @@ make update-evidence ARGS="--base origin/main --out /tmp/evidence"
   builds, `upstream-files.md` every file of the range.
 - `other-git-deps/` holds the range of each git dependency from another
   repository: in upstream's own diff its bump is only a version number.
-- `lockfile.md` lists every other crate that moved, and that is all it can say
-  about a crate from crates.io. Read the changelog and the source of one that
-  does cryptography: a fix there reaches this package, and upstream's notes need
-  not mention it.
+- `lockfile.md` lists every other crate that moved, and `crate-changelogs.md`
+  holds what those compiled into a shipped library say of themselves. For one
+  that does cryptography read the source as well: a fix there reaches this
+  package, and upstream's notes need not mention it.
 
 For the crates' full source, clone upstream:
 
@@ -178,8 +178,9 @@ make analyze
 
 Verify the AI-generated entry against YOUR findings from Step 1. The model read
 the release notes, the commit subjects and the patches of the crates this package
-builds, cut to a size limit. Another crate from crates.io reached it only as a version
-number, so what changed inside one is yours to add:
+builds, cut to a size limit. Of another crate from crates.io that moved and ships, it read
+the changelog the crate packs and none of the source, and where there is no
+changelog only the version number, so what changed inside one is yours to add:
 - Fix incorrect descriptions
 - Add breaking changes, workarounds, and security fixes you found in the diff
 - Leave the `openmls_frb` line out of Highlights: `make release-frb` stamps
@@ -238,7 +239,7 @@ declaration says what an older SQLCipher does.
 ### Step 10: Commit Changes
 
 ```bash
-git add rust/Cargo.toml rust/Cargo.lock rust/src/ lib/src/rust/ \
+git add rust/Cargo.toml rust/Cargo.lock rust/src/ lib/src/ \
   THIRD_PARTY_NOTICES.txt CHANGELOG.md
 git commit -m "fix: adapt for openmls vX.Y.Z breaking changes"
 ```
@@ -378,7 +379,7 @@ make test
 ### Step 6: Commit Changes
 
 ```bash
-git add rust/Cargo.toml rust/Cargo.lock rust/src/ lib/src/rust/ \
+git add rust/Cargo.toml rust/Cargo.lock rust/src/ lib/src/ \
   THIRD_PARTY_NOTICES.txt .copier-answers.yml README.md CLAUDE.md CHANGELOG.md
 git commit -m "chore(deps): update openmls to vX.Y.Z"
 git push

@@ -461,7 +461,10 @@ signature, a type, an enum variant, or a doc comment, which flutter_rust_bridge
 copies into the Dart output verbatim — and after an OpenMLS bump that moves the
 API this crate calls. Commit the result: the bindings are checked in, CI
 compares them against what codegen produces, and the runtime asserts that its
-own flutter_rust_bridge version equals the one recorded in them.
+own flutter_rust_bridge version equals the one recorded in them. `make codegen`
+also writes one file outside of that folder,
+`lib/src/platform/rust_api_web_generated.dart`, a list taken from the web
+bindings. Commit it with them: `make test` compares the two.
 
 Never hand-edit a generated file to fix a build. The next `make codegen`
 reverts it, which turns a red build into a red build nobody can reproduce.
@@ -478,10 +481,12 @@ The CI automatically checks for new openmls releases daily and creates PRs. The 
   `rust_version` answer and the docs, and saying so in the entry
 - Attaching what upstream changed to the run, as the `update-evidence`
   artifact the PR links: the release notes, the range with its patches to the
-  crates this package builds, the lockfile diff, and the range of every git
+  crates this package builds, the lockfile diff, the range of every git
   dependency from another repository that moved — which the upstream diff
-  shows only as a version. `make update-evidence ARGS="--out <dir>"` writes the
-  same locally, and the build repair gives it to its agent
+  shows only as a version — and what the registry crates that moved and ship
+  say in their own changelogs. `make update-evidence ARGS="--out <dir>"` writes the
+  same locally. The build repair gives it to its agent, and the review of the
+  PR to its own, whose comment says which of these files it opened
 - Generating an AI-written CHANGELOG entry, when `AI_MODELS` names a model that
   has a key — see [Setting up AI Changelog](#setting-up-ai-changelog) below.
   Without one the PR is still opened and labelled `changelog-needed`, and the
@@ -659,8 +664,9 @@ decision, and choosing the version number at release time. Nothing it writes
 sets a version.
 
 Whether the API moved is **measured** from the generated bindings rather than
-taken from the agent's own account of it; a disagreement between the two is
-reported on the pull request rather than resolved quietly.
+taken from the agent's own account of it. The bindings are only half of the API,
+though, so where the two disagree the pull request says so and waits for a
+person.
 
 Four labels carry state here, and one of them is a contract:
 
@@ -669,7 +675,7 @@ Four labels carry state here, and one of them is a contract:
 | `codegen-failed` | the bindings do not correspond to this branch's pin. A required check refuses the pull request while it is present, and this workflow is the only thing that removes it. |
 | `compile-failed` | the update workflow's `make rust-check` failed against the new pin before the pull request opened. Older update pull requests stay open while it stands; an agent's commit removes it. |
 | `agent-repaired` | an agent has committed to this branch. |
-| `needs-decision` | the repair widened the public API. Waiting on a person, not on more work. |
+| `needs-decision` | the repair widened the public API, by the bindings or by its own account. Waiting on a person, not on more work. |
 
 `agent-repaired` exists because of something that is not obvious: the repair
 commits with the App token, so its commits are authored by the same bot as the
@@ -791,8 +797,9 @@ cargo manifest that carries one and `frb_version` in `.copier-answers.yml` — t
 `make setup-frb-codegen` and `make codegen`, which writes the last, the bindings.
 A pull request that edits one of them is wrong by construction, which is why
 Dependabot is told to leave `flutter_rust_bridge` alone. Read `loadWebModule` in
-`lib/src/platform/platform_web.dart` against the new version's own loader too, as
-its comment asks.
+`lib/src/platform/platform_web.dart` against the new version's own loader too, and
+`lib/src/platform/rust_api_web.dart` against `BaseEntrypoint.initImpl`,
+`PortManager` and `BaseLazyPortManager`, as their comments ask.
 
 ## Releasing (two stages)
 

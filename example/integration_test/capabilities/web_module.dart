@@ -12,17 +12,6 @@ import '../support/web_module.dart';
 void webModuleCapabilities() {
   if (!kIsWeb) return;
   group('the WASM module', () {
-    capability('frees nothing for a page that is gone', () async {
-      // Chrome runs the finalizers of a page after another one has taken its place,
-      // and they find the new page's module. A real function would now read outside
-      // of the module's memory, and throw.
-      final functions = freeingFunctions();
-      expect(functions, hasLength(3), reason: 'one for each type');
-      for (final function in functions) {
-        callByName(function, 0);
-      }
-    });
-
     capability('frees what its own page disposes of', () async {
       const size = 1 << 20;
       const count = 64;

@@ -135,6 +135,20 @@ flutter_rust_bridge's worker pool, which runs bridged functions that are
 neither `#[frb(sync)]` nor `async`, keeps reading `wasm_bindgen`: this web
 build has no threads for it, so keep functions the web calls sync or async.
 
+⚠ **On the web, an object of Rust's is freed in the module of its own page, and
+`lib/src/platform/rust_api_web.dart` sees to that.** The bindings look the module
+up on `window` at every call, and Chrome runs the finalizers of a page that was
+reloaded or left once the next one has taken its place: they then changed the
+memory of the new page. So the functions that free an object are taken off the
+module, and only this page's bindings have them. `make codegen` writes the list
+they need, one function for each type that Rust hands out, into
+`rust_api_web_generated.dart` beside it, and `test/platform/rust_api_web_test.dart`
+compares that list with the bindings. It is not under `lib/src/rust/` because `make
+release` holds that folder to the tag of the native crate. `rust_api_web.dart` also
+gives each page a channel of its own for the calls that Rust makes to Dart.
+flutter_rust_bridge gives it the same name in every tab, so these calls came to all of
+them. A `StreamSink` still has that fault.
+
 ⚠ **`make build` stamps the host library the same way, in
 `rust/target/release/.crate-version`, and the hook refuses a local library
 whose stamp is missing or disagrees**, with a `HookException` that names what to
@@ -291,7 +305,8 @@ reads `testWidgets` outcomes only: a plain `test` can fail with the run green, a
 `setUpAll` that throws leaves no tests and no failure, which reads as success.
 `capability` runs the package's initialization first, inside its own limit: the
 entry point hands it over through `declareCapabilities`, which also declares the
-watchdog's self-test first and, last, the test that hands the count of what ran
+watchdog's self-test first, on the web two checks of how the module is loaded and
+used, and, last, the test that hands the count of what ran
 to `test_driver/integration_test.dart`, whose absence fails the run.
 
 ⚠ **`pump` and `pumpAndSettle` can hang the app test forever.** A live test draws
