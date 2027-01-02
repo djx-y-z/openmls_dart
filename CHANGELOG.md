@@ -1,3 +1,32 @@
+## [Unreleased]
+
+### For Users
+
+#### Fixed
+
+- **On the web, `Openmls.init` no longer waits for an earlier call that hangs** —
+  in 5.1.0 a second call waited for the first one. If that one's download had got
+  stuck, neither came back until the browser gave up or the page was reloaded. Each
+  call now loads the module for itself, and all of them are done as soon as one has
+  succeeded. The browser can still hold the second download up: Chrome let it wait 20
+  to 40 seconds for a first answer that never came, and for as long as we measured, 70
+  seconds, when a file that may be cached had stopped half way.
+
+### For Contributors
+
+#### Changed
+
+- **Copier template v4.31.0 → v4.34.0** — the web fixes of 5.1.0 come from the
+  template now, tests included. `make codegen` writes the list that one of them needs,
+  `lib/src/platform/rust_api_web_generated.dart`. The template also gives a page a
+  channel of its own for the calls that Rust makes to Dart; this package has none.
+  The native build refuses a web module that Safari 15.0 to 16.3 cannot run. The AI
+  entry and the AI review of an upstream update read the changelogs of the registry
+  crates that moved and ship, and longer patches. The pull request of a template
+  update names the changed files the package ships, and says there, not in the entry
+  here, what a conflict left open. `repair-build.yml` leaves a repair that widens the
+  API to a person.
+
 ## [5.1.0] - 2026-12-29
 
 ### For Users

@@ -19,12 +19,14 @@ So the usual job is reviewing, not running anything.
 It states, up front:
 
 - **Version comparison** and the template's changelog for the range
-- **Conflicts** — if any, the PR is a **draft** and lists the files. Do not
-  count on another gate to catch them. Conflicts are not confined to one file
-  type — a single real update left them in `Makefile`, `pubspec.yaml`,
-  `rust/Cargo.toml`, `rust/src/frb_generated.rs` and two Dart scripts — and the
-  ones in `Makefile` and Markdown pass `format-check`, `rust-check` and
-  `analyze` untouched, so a conflicted branch can look perfectly mergeable.
+- **Conflicts** — if any, the PR is a **draft** and lists the files, each with
+  what the template offers there, in the words of the model that wrote the
+  CHANGELOG entry. Do not count on another gate to catch them. Conflicts are not
+  confined to one file type — a single real update left them in `Makefile`,
+  `pubspec.yaml`, `rust/Cargo.toml`, `rust/src/frb_generated.rs` and two Dart
+  scripts — and the ones in `Makefile` and Markdown pass `format-check`,
+  `rust-check` and `analyze` untouched, so a conflicted branch can look perfectly
+  mergeable.
 - **Text merged in twice** — if any, the PR is a **draft** and lists each file
   with the line numbers of the first repeated line. When the template takes
   code from this project and files it somewhere else, both sides have added the
@@ -44,18 +46,24 @@ It states, up front:
 
 The entry is filed under `### For Contributors` → `#### Changed`, where every
 prior adoption lives. **Move it to `### For Users`** if the release changes what
-the published package does at build or run time — that call is yours, and the
-entry is written only from the diff that actually landed.
+the published package does at build or run time — that call is yours, and the PR
+names the changed files the package ships. A change to how the native binary is
+built, in the `Makefile` or a workflow, can reach users too and is not among them.
+
+The entry is written only from the diff that actually landed, and says nothing of
+what a conflict left open. Where the patches were too long to show the model
+whole, the PR names the ones it read only the beginning of, and what the rest of
+them changes is yours to add.
 
 Read the diff itself, not just the summary: a template release describes changes
 for every project generated from it, and parts of it arrive here as a no-op.
 
 ### Step 3 (draft PRs only): resolve conflicts and repeats
 
-Resolve the listed files and remove the listed repeats, push to the same
-branch, then mark the PR ready. The workflow will **not** regenerate the branch
-while its PR is open, so your commits are safe; only a manual re-run with
-`force_update` would force-push over them.
+Resolve the listed files and remove the listed repeats, add to the CHANGELOG entry
+what you adopted from them, push to the same branch, then mark the PR ready. The
+workflow will **not** regenerate the branch while its PR is open, so your commits
+are safe; only a manual re-run with `force_update` would force-push over them.
 
 ---
 

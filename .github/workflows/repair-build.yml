@@ -1140,9 +1140,9 @@ jobs:
 
       # Not preinstalled on runners, and its absence is not a small gap: the
       # agent is allowed to run `make codegen` and is told never to hand-edit a
-      # generated file, and without this step that command exits 127. The one
-      # pull request this workflow has ever opened did exactly what the missing
-      # binary leaves an agent with — it hand-edited the generated file to make
+      # generated file, and without this step that command exits 127. The first
+      # pull request this workflow opened did exactly what the missing binary
+      # leaves an agent with — it hand-edited the generated file to make
       # the complaint go away, and said in its own notes that it could not run
       # the generator. That was read as a model being careless. It was a
       # toolchain that was not there.
@@ -1610,7 +1610,7 @@ jobs:
           # block references `$AGENT_OPENCODE_MODEL` under `set -u`, so without
           # it this step died with "unbound variable" before OpenCode was ever
           # invoked. The comment describing the variable was here; the variable
-          # was not. Nothing caught it because this workflow has never run in
+          # was not. Nothing caught it because this workflow had never run in
           # CI, and the bench runs passed `--model` on the command line by hand.
           # The default was measured, not picked from a leaderboard. Seven
           # models ran the same real failure three or more times each, scored on
@@ -1872,8 +1872,8 @@ jobs:
           # below, which used to run only on the way to a pull request.
           cp "$VERDICT" "$RUNNER_TEMP/verdict.json"
 
-      # The check that would have caught the only pull request this workflow
-      # has ever opened. That one made a red build green by editing a GENERATED
+      # The check that would have caught the first pull request this workflow
+      # opened. That one made a red build green by editing a GENERATED
       # file — one line, `codegenVersion`, silencing a consistency check rather
       # than removing its cause — and it compiled, it passed the tests, and it
       # reached a human. An AI reviewer caught it; nothing deterministic did.
@@ -1914,10 +1914,9 @@ jobs:
       # The boundary this whole mode turns on is "is the missing value in scope,
       # or only at the caller?", and the observable half of the answer is
       # whether a parameter appeared in the generated Dart. The agent states its
-      # own view in `surface`; this step decides what the pull request is
-      # LABELLED, because a rule a script can check should not be left to a
-      # model. The two are compared and a disagreement is reported rather than
-      # resolved silently.
+      # own view in `surface`; this step measures, because a rule a script can
+      # check should not be left to a model. The two are compared, and a
+      # disagreement goes to a person rather than being resolved silently.
       #
       # Line-based, and deliberately. An earlier draft compared whole
       # declarations and would have been wrong on the very cases it was written
@@ -1968,7 +1967,7 @@ jobs:
           esac
           echo "disagreed=$DISAGREED" >> "$GITHUB_OUTPUT"
           if [ "$DISAGREED" = true ]; then
-            echo "::warning::The agent called the surface '${CLAIMED}' and the generated bindings say otherwise. The measurement decides what this is labelled; the disagreement is reported to whoever reads it."
+            echo "::warning::The agent called the surface '${CLAIMED}' and the generated bindings say otherwise. A person has to decide which of them is right."
           fi
 
       - name: Reduce the work to a patch
@@ -2211,8 +2210,10 @@ jobs:
               echo "| Agent | \`${ENGINE:-unknown}\` / \`${MODEL:-unknown}\` |"
             fi
             echo "| Verdict | ${STATUS:-**none — the run did not get that far**} |"
-            if [ -n "${SURFACE:-}" ]; then
-              echo "| This package's Dart API | \`${SURFACE}\`${DISAGREED:+ — and the agent said otherwise} |"
+            if [ "${DISAGREED:-}" = "true" ]; then
+              echo "| Generated Dart API | \`${SURFACE}\` — and the agent said otherwise |"
+            elif [ -n "${SURFACE:-}" ]; then
+              echo "| Generated Dart API | \`${SURFACE}\` |"
             fi
             echo
           } >> "$GITHUB_STEP_SUMMARY"
@@ -2717,7 +2718,7 @@ jobs:
             else
               echo "| Written by | \`${ENGINE}\` / \`${MODEL}\` |"
             fi
-            echo "| This package's Dart API | \`${SURFACE}\` (measured from the generated bindings) |"
+            echo "| Generated Dart API | \`${SURFACE}\` (measured from the bindings) |"
             echo
 
             if [ "$SURFACE" = "moved" ]; then
@@ -2744,9 +2745,9 @@ jobs:
             if [ "$DISAGREED" = "true" ]; then
               echo "> [!WARNING]"
               echo "> The agent's own account of whether the API moved disagrees with what the"
-              echo "> generated bindings say. The measurement decides the label above; the"
-              echo "> disagreement is left here because which way it went is worth knowing"
-              echo "> before trusting the rest of the account."
+              echo "> generated bindings say, so this waits for a person. Where the bindings did"
+              echo "> not move, look for a new parameter in the Dart written by hand: nothing"
+              echo "> here measures that half of the API."
               echo
             fi
 
@@ -2796,6 +2797,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ needs.detect.outputs.pr_number }}
           SURFACE: ${{ needs.repair.outputs.surface }}
+          DISAGREED: ${{ needs.repair.outputs.surface_disagreed }}
           CODEGEN_FAILED: ${{ needs.detect.outputs.codegen_failed }}
           RECOVERED: ${{ needs.repair.outputs.recovered }}
         run: |
@@ -2811,7 +2813,12 @@ jobs:
           # exactly the one that must not close itself.
           ADD+=(--add-label agent-repaired)
 
-          if [ "$SURFACE" = "moved" ]; then
+          # The bindings are the generated half of the API, and nothing here can
+          # measure the other. So an agent that disagrees with the measurement
+          # is reason enough for a person to look, one that answered none of the
+          # words asked for included. The title stays as it is: whoever decides
+          # that the API widened marks it breaking.
+          if [ "$SURFACE" = "moved" ] || [ "$DISAGREED" = "true" ]; then
             ADD+=(--add-label needs-decision)
           fi
 

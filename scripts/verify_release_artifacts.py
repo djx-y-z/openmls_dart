@@ -45,6 +45,14 @@ commands. A library linked without `-headerpad_max_install_names`
 failure depends on where the consumer's project lives, and nothing that builds
 the library notices it.
 
+That the web module has no table of references to JS objects IS asserted too.
+Safari 15.0 to 16.3 reads such a table wrongly: a function that has run a few
+times fails there with "Out of bounds table access", and no newer browser shows
+it. wasm-bindgen makes one when the module still lists `reference-types` among
+its target features, as Rust 1.82 and later put them there. `strip = true`
+removes that list with the symbols, but Cargo before 1.101 strips the debug info
+alone once a package has a profile of its own, as this crate has.
+
 Python, in a project whose scripts are otherwise Dart, for the reason
 `verify_android_alignment.py` gives: this runs in workflow jobs that carry no
 Flutter toolchain -- the release job is a checkout and a download -- and
@@ -93,6 +101,7 @@ PLATFORM_MACOS, PLATFORM_IOS, PLATFORM_IOS_SIMULATOR = 1, 2, 7
 PLATFORM_NAMES = {1: "macOS", 2: "iOS", 3: "tvOS", 4: "watchOS", 7: "iOS simulator"}
 
 WASM_MAGIC = b"\x00asm"
+WASM_TABLE_SECTION, WASM_FUNCREF = 4, 0x70
 
 # The newest glibc a released Linux library may ask for, which README.md
 # names. Empty while the project has not named one: printed, not asserted.
@@ -208,6 +217,37 @@ def macho_facts(data):
     return cputype, platform, minos, room
 
 
+def wasm_tables(data):
+    """What each table of the module holds, as the byte that names its type."""
+
+    def number(at):
+        """The unsigned LEB128 at `at`, and where it ends."""
+        value = shift = 0
+        while True:
+            byte = data[at]
+            value |= (byte & 0x7F) << shift
+            at, shift = at + 1, shift + 7
+            if byte < 0x80:
+                return value, at
+
+    cursor = 8
+    while cursor < len(data):
+        section = data[cursor]
+        size, start = number(cursor + 1)
+        if section == WASM_TABLE_SECTION:
+            tables = []
+            count, at = number(start)
+            for _ in range(count):
+                tables.append(data[at])
+                limits, at = number(at + 1)
+                _, at = number(at)
+                if limits & 1:
+                    _, at = number(at)
+            return tables
+        cursor = start + size
+    return []
+
+
 def check(slug, path, expected, report):
     """Append a complaint to `report` for every way `path` is not `expected`."""
     data = path.read_bytes()
@@ -215,8 +255,14 @@ def check(slug, path, expected, report):
     if expected["lib"] == "wasm":
         if data[:4] != WASM_MAGIC:
             report.append(f"{slug}: {path.name} is not a WebAssembly module")
-        else:
-            print(f"  {slug:22s} {path.name:24s} wasm v{struct.unpack_from('<I', data, 4)[0]}")
+            return
+        print(f"  {slug:22s} {path.name:24s} wasm v{struct.unpack_from('<I', data, 4)[0]}")
+        if any(kind != WASM_FUNCREF for kind in wasm_tables(data)):
+            report.append(
+                f"{slug}: {path.name} keeps references to JS objects in a table, which "
+                f"Safari 15.0 to 16.3 reads wrongly — build it with Cargo 1.101 or "
+                f"later, or have rust/build.rs link it with --strip-all"
+            )
         return
 
     if expected["lib"] == "so":

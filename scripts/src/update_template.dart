@@ -39,6 +39,8 @@ import 'dart:io';
 import 'ai_client.dart';
 import 'check_template_updates.dart';
 import 'common.dart';
+import 'release.dart' show frbTreeExcluded;
+import 'update_changelog.dart' show precedesChanged;
 
 /// Marker copier writes at the start of the "before" side of a conflict.
 ///
@@ -55,10 +57,13 @@ class TemplateUpdateResult {
     required this.commitLanded,
     required this.conflicts,
     required this.changelogUpdated,
+    this.conflictNotes = const {},
     this.duplicates = const [],
     this.duplicatesError = '',
     this.changelogError = '',
     this.aiProvider = '',
+    this.partlyShown = const [],
+    this.shippedPaths = const [],
     this.unrecordedData = const [],
   });
 
@@ -73,6 +78,10 @@ class TemplateUpdateResult {
 
   /// Repository-relative paths copier could not merge, sorted.
   final List<String> conflicts;
+
+  /// What the template's side offers in each of [conflicts], by path, as the
+  /// model that wrote the entry put it. The entry itself leaves them out.
+  final Map<String, String> conflictNotes;
 
   /// Files in which the merge put the same text in twice, sorted by path.
   final List<DuplicatedText> duplicates;
@@ -93,6 +102,15 @@ class TemplateUpdateResult {
   /// shows up only as entries that drift in style, months later.
   final String aiProvider;
 
+  /// The changed files whose patch the model read only the beginning of, see
+  /// [UpdateDiff]. What the rest changes is missing from the entry, and only
+  /// the pull request can say so: the entry is read long after it.
+  final List<String> partlyShown;
+
+  /// The changed files the package ships, see [pathsThatShip]: what to look at
+  /// first for whether the entry belongs under `### For Users`.
+  final List<String> shippedPaths;
+
   /// `--data` keys `.copier-answers.yml` does not record as given, sorted:
   /// answers the next update would render without. See [unrecordedData].
   final List<String> unrecordedData;
@@ -109,6 +127,7 @@ class TemplateUpdateResult {
     'commit_landed': commitLanded,
     'has_conflicts': hasConflicts,
     'conflicts': conflicts,
+    'conflict_notes': conflictNotes,
     'has_duplicates': hasDuplicates,
     'duplicates': [for (final d in duplicates) d.toJson()],
     'duplicates_checked': duplicatesChecked,
@@ -116,6 +135,8 @@ class TemplateUpdateResult {
     'changelog_updated': changelogUpdated,
     'changelog_error': changelogError,
     'ai_provider': aiProvider,
+    'partly_shown': partlyShown,
+    'shipped_paths': shippedPaths,
     'unrecorded_data': unrecordedData,
   };
 }
@@ -619,6 +640,39 @@ Future<List<String>> modifiedPaths({String? workingDirectory}) async {
     ..sort();
 }
 
+/// Every path the update changed, added or deleted, sorted.
+Future<List<String>> changedPaths({String? workingDirectory}) async {
+  final status = await Process.run('git', [
+    'status',
+    '--porcelain',
+    '--untracked-files=all',
+    '--no-renames',
+    '-z',
+  ], workingDirectory: workingDirectory ?? getPackageDir().path);
+  if (status.exitCode != 0) {
+    throw Exception('git status failed: ${(status.stderr as String).trim()}');
+  }
+  return [
+    for (final entry in (status.stdout as String).split('\x00'))
+      if (entry.length > 3) entry.substring(3),
+  ]..sort();
+}
+
+/// Those of [paths] that the package ships and an app is built from: the
+/// library and its hook, `pubspec.yaml`, and the sources of the native binary.
+/// How that binary is built, in the `Makefile` and the release's workflow, can
+/// reach a user as well and is not among them: most changes there do not, and
+/// the path does not tell which. Pure; exposed for testing.
+List<String> pathsThatShip(Iterable<String> paths) => [
+  for (final path in paths)
+    if (path == 'pubspec.yaml' ||
+        path.startsWith('lib/') ||
+        path.startsWith('hook/') ||
+        path.startsWith('rust/') &&
+            !frbTreeExcluded.any((e) => path == e || path.startsWith('$e/')))
+      path,
+];
+
 /// Checks each of [paths] for text the update put in twice — see
 /// [findDuplicatedLines]. [renderDirectory] holds a fresh render of the
 /// version just applied.
@@ -795,6 +849,10 @@ Future<({List<DuplicatedText> found, String error})> checkDuplicatedText({
 /// Reads the template version currently recorded in `.copier-answers.yml`.
 String readRecordedTemplateVersion() => readCopierAnswers()['_commit']!;
 
+/// What the update changed in this project, as the prompt reads it, and the
+/// files whose patch it holds only the beginning of, sorted.
+typedef UpdateDiff = ({String text, List<String> partlyShown});
+
 /// What the update changed in this project, for the AI prompt: every path it
 /// touched, as `git status` gives them, then each file's patch.
 ///
@@ -806,7 +864,7 @@ String readRecordedTemplateVersion() => readCopierAnswers()['_commit']!;
 /// shown. A file copier left conflicted shows both sides between its markers,
 /// compared with `HEAD` whatever its index holds, and a file copier added
 /// shows whole. [conflicts] go first, the update's own count of them.
-Future<String> collectUpdateDiff({
+Future<UpdateDiff> collectUpdateDiff({
   String? workingDirectory,
   List<String> conflicts = const [],
 }) async {
@@ -889,17 +947,19 @@ String newFilePatch(String path, String text) => [
 ].join('\n');
 
 /// [status] and [patches] as the prompt reads them: the paths first, then each
-/// patch, the [conflicts] ahead of the rest and the rest from the shortest. A
-/// patch longer than [perFile] characters is cut at a line, and once [total]
-/// characters of patches are in, the files left are named without theirs: the
-/// longest, so that what does not fit is as few files as it can be. Pure;
-/// exposed for testing.
-String describeUpdateDiff({
+/// patch, the [conflicts] ahead of the rest and the rest from the shortest.
+///
+/// Every patch is there. Where they come to more than [total] characters, the
+/// longest are cut, at a line and all at the same length. They used to be left
+/// out instead, and the longest patch is the largest change: an adoption whose
+/// news was in two files got an entry that named the two and said nothing of
+/// what changed in them. Of 50 adoptions of one project, all but two fit whole
+/// into the default. Pure; exposed for testing.
+UpdateDiff describeUpdateDiff({
   required String status,
   required Map<String, String> patches,
   List<String> conflicts = const [],
-  int perFile = 8000,
-  int total = 80000,
+  int total = 200000,
 }) {
   final buffer = StringBuffer()
     ..writeln('Paths the update touched (`git status --porcelain`):')
@@ -916,21 +976,16 @@ String describeUpdateDiff({
         return shorter != 0 ? shorter : paths.indexOf(a) - paths.indexOf(b);
       });
   final order = [...conflicts.where(patches.containsKey), ...rest];
-  var used = 0;
-  final notShown = <String>[];
+  final limit = evenLimit([for (final p in patches.values) p.length], total);
+  final partlyShown = <String>[];
   for (final path in order) {
-    if (used >= total) {
-      notShown.add(path);
-      continue;
-    }
     var body = patches[path]!;
-    var cut = false;
-    if (body.length > perFile) {
-      final at = body.lastIndexOf('\n', perFile);
-      body = body.substring(0, at > 0 ? at : perFile);
-      cut = true;
+    final cut = body.length > limit;
+    if (cut) {
+      final at = body.lastIndexOf('\n', limit);
+      body = body.substring(0, at > 0 ? at : limit);
+      partlyShown.add(path);
     }
-    used += body.length;
     buffer
       ..writeln()
       ..writeln(
@@ -941,18 +996,28 @@ String describeUpdateDiff({
       ..writeln(body)
       ..writeln('```');
     if (cut) {
-      buffer.writeln('(cut at $perFile characters; the rest is not shown)');
+      buffer.writeln('(cut at $limit characters; the rest is not shown)');
     }
   }
-  if (notShown.isNotEmpty) {
-    buffer
-      ..writeln()
-      ..writeln(
-        '(${notShown.length} more changed file(s), their patches not shown: '
-        '${notShown.join(', ')})',
-      );
+  return (
+    text: buffer.toString().trimRight(),
+    partlyShown: partlyShown..sort(),
+  );
+}
+
+/// The length to cut texts of these [lengths] at, so that together they come to
+/// no more than [total]: whatever the short ones leave of their equal share
+/// goes to the long ones. The longest of [lengths] when all of them fit. Pure;
+/// exposed for testing.
+int evenLimit(List<int> lengths, int total) {
+  final sorted = [...lengths]..sort();
+  var left = total;
+  for (final (i, length) in sorted.indexed) {
+    final share = left ~/ (sorted.length - i);
+    if (length > share) return share;
+    left -= length;
   }
-  return buffer.toString().trimRight();
+  return sorted.lastOrNull ?? total;
 }
 
 /// Inserts [entry] under `### For Contributors` → `#### Changed` in
@@ -966,9 +1031,9 @@ String describeUpdateDiff({
 /// the pull request body asks for exactly that — rather than something guessed
 /// here from release notes.
 ///
-/// A missing subsection is appended to the end of its block rather than sorted
-/// into place. `#### Changed` is last in the For Contributors blocks this
-/// project writes, and appending cannot reorder anything that already exists.
+/// A missing `#### Changed` goes where the order of the subsections puts it,
+/// ahead of `#### Fixed` for one, as the upstream update files its own: see
+/// [precedesChanged]. Nothing that is there already is moved.
 String insertContributorChangelogEntry({
   required String currentChangelog,
   required String entry,
@@ -1039,7 +1104,13 @@ String insertContributorChangelogEntry({
   );
 
   if (changedIdx == -1) {
-    final at = _trimmedEnd(lines, contributorsEnd);
+    final next = _indexIn(
+      lines,
+      contributorsIdx + 1,
+      contributorsEnd,
+      (l) => l.startsWith('#### ') && !precedesChanged(l),
+    );
+    final at = _trimmedEnd(lines, next == -1 ? contributorsEnd : next);
     return (List<String>.from(
       lines,
     )..insertAll(at, ['', '#### Changed', '', item])).join('\n');
@@ -1132,6 +1203,9 @@ const _templateEntryFields = <String, String>{
   'entry':
       'One top-level Markdown list item for "### For Contributors" → '
       '"#### Changed", with its indented continuation lines.',
+  'conflicts':
+      'One line for each file marked conflicted, "- `path`: " and what the '
+      "template's side would change there. An empty string when none is.",
 };
 
 /// Asks the configured AI model to write the CHANGELOG entry for this adoption.
@@ -1142,8 +1216,9 @@ const _templateEntryFields = <String, String>{
 /// it, while the diff shows the subset that actually landed in this one — the
 /// rest arrives as a no-op and must not be announced as a change.
 ///
-/// Returns the entry and the model that wrote it.
-Future<({String entry, AiModel model})> generateTemplateChangelogEntry({
+/// Returns what the model wrote, see [templateEntryFrom], and the model.
+Future<({TemplateEntry written, AiModel model})>
+generateTemplateChangelogEntry({
   required String fromVersion,
   required String toVersion,
   required String templateRepo,
@@ -1167,22 +1242,39 @@ Future<({String entry, AiModel model})> generateTemplateChangelogEntry({
     jsonFields: _templateEntryFields,
   );
 
-  final entry = decodeAiJsonObject(response.text)?['entry'];
-  if (entry is String && entry.trim().isNotEmpty) {
-    return (entry: entry.trimRight(), model: response.model);
-  }
-
-  // A fixed, honest entry beats a malformed one: the adoption is real even
-  // when the model's output is not usable, and the pull request says the entry
-  // needs writing. Nothing is salvaged from the raw answer — a truncated or
-  // field-less response reaching CHANGELOG.md verbatim is the failure this
-  // guards against.
   return (
-    entry:
-        '- **copier template adopted: $fromVersion → $toVersion** — see the '
-        'template changelog for this range ([compare]($compareUrl)). This '
-        'entry was not generated automatically and needs writing.',
+    written: templateEntryFrom(
+      response.text,
+      fallback:
+          '- **copier template adopted: $fromVersion → $toVersion** — see the '
+          'template changelog for this range ([compare]($compareUrl)). This '
+          'entry was not generated automatically and needs writing.',
+    ),
     model: response.model,
+  );
+}
+
+/// What the model wrote of an adoption: the CHANGELOG entry, and what it says
+/// of the conflicted files, see [conflictNotesFrom].
+typedef TemplateEntry = ({String entry, String conflicts});
+
+/// The [TemplateEntry] in a model's [answer], with [fallback] for an entry it
+/// does not hold.
+///
+/// A fixed, honest entry beats a malformed one: the adoption is real even when
+/// the model's output is not usable, and the entry itself says it needs
+/// writing. Nothing is salvaged from the raw answer — a truncated or field-less
+/// response reaching CHANGELOG.md verbatim is the failure this guards against.
+/// Pure; exposed for testing.
+TemplateEntry templateEntryFrom(String answer, {required String fallback}) {
+  final fields = decodeAiJsonObject(answer);
+  final entry = fields?['entry'];
+  final conflicts = fields?['conflicts'];
+  return (
+    entry: entry is String && entry.trim().isNotEmpty
+        ? entry.trimRight()
+        : fallback,
+    conflicts: conflicts is String ? conflicts : '',
   );
 }
 
@@ -1211,10 +1303,14 @@ $updateDiff
 $styleContext
 
 ## Your task
-Return a JSON object with EXACTLY ONE string field, "entry": a single Markdown
-list item to file under "### For Contributors" → "#### Changed".
+Return a JSON object with EXACTLY TWO string fields:
+- "entry": a single Markdown list item to file under "### For Contributors" →
+  "#### Changed".
+- "conflicts": for the person who resolves the conflicts, one line for each file
+  marked conflicted, "- `path`: " and one sentence on what the template's side
+  would change there. Empty when no file is marked conflicted.
 
-## Rules
+## Rules for the entry
 1. The first line must start exactly with:
    "- **copier template adopted: $fromVersion → $toVersion** — "
    using a real em-dash, then a short summary of what the adoption changes here.
@@ -1227,14 +1323,16 @@ list item to file under "### For Contributors" → "#### Changed".
    already here. A change a patch shows is described from the patch, whether
    the template's changelog mentions it or not. Claiming what did not land here
    is the single most common failure of this step.
-4. A file whose patch is cut short or not shown is described only as far as
-   its patch goes, or named as changed and no more.
+4. A file whose patch is cut short is described only as far as its patch goes.
+   Leave out that it was cut: the reader of the entry has nothing of what you
+   were given, and the pull request names those files.
 5. A file marked conflicted holds both sides between copier's markers: this
    project's lines between "<<<<<<< before updating" and "=======", the
    template's between "=======" and ">>>>>>> after updating". Neither side is
-   the outcome: a person resolves the file before this merges. Name it as
-   conflicted and say what the template's side offers; do not describe either
-   side as adopted.
+   the outcome: a person resolves the file before this merges, and the entry is
+   read long after that. So the entry says nothing of what stands between the
+   markers, and does not say that a file was conflicted. That goes into
+   "conflicts". What the same patch changes outside the markers did land here.
 6. Name concrete files and settings, in backticks. Explain WHY a change matters,
    not just what moved — match the density of the existing entries above.
 7. No headings, no nested bullet list, no trailing blank line. One list item.
@@ -1244,6 +1342,42 @@ list item to file under "### For Contributors" → "#### Changed".
 Return ONLY valid JSON, no markdown code fences.
 ''';
 }
+
+/// What the model says of each of the [conflicts], by path, from its lines
+/// "- `path`: …" in [text]. A line about any other path is dropped: the pull
+/// request lists the files copier left conflicted, and those alone. Pure;
+/// exposed for testing.
+Map<String, String> conflictNotesFrom(String text, List<String> conflicts) {
+  final notes = <String, String>{};
+  final item = RegExp(r'^\s*[-*]\s+`([^`]+)`\s*(?::|—|-)\s*(.*)$');
+  String? path;
+  for (final line in const LineSplitter().convert(text)) {
+    final match = item.firstMatch(line);
+    if (match != null) {
+      path = conflicts.contains(match[1]) ? match[1] : null;
+      if (path != null) notes[path] = match[2]!.trim();
+    } else if (path != null && line.trim().isNotEmpty) {
+      notes[path] = '${notes[path]} ${line.trim()}'.trim();
+    }
+  }
+  return notes..removeWhere((_, note) => note.isEmpty);
+}
+
+/// A model's [prose] as Markdown that stays prose in the description of a pull
+/// request: no tag that hides the rest, no mention, and no `#12`, which after a
+/// word like "closes" would close that issue at the merge. Code spans are left
+/// as they are: a run of backticks up to the next one of the same length. Pure;
+/// exposed for testing.
+String inertMarkdown(String prose) => prose.replaceAllMapped(
+  RegExp(r'(?<![\\`])(`+)(?!`)[^\n]*?(?<!`)\1(?!`)|&|<|@(?=\w)|#(?=\d)'),
+  (match) => switch (match[0]!) {
+    '&' => '&amp;',
+    '<' => '&lt;',
+    '@' => '&#64;',
+    '#' => '&#35;',
+    final code => code,
+  },
+);
 
 /// Applies the update end to end and returns what happened.
 ///
@@ -1341,6 +1475,10 @@ Future<TemplateUpdateResult> applyTemplateUpdate({
     workingDirectory: packageDir,
   );
 
+  final shippedPaths = pathsThatShip(
+    await changedPaths(workingDirectory: packageDir),
+  );
+
   final recorded = readRecordedTemplateVersion();
   final commitLanded = recorded == toVersion;
   if (!commitLanded) {
@@ -1353,6 +1491,8 @@ Future<TemplateUpdateResult> applyTemplateUpdate({
   var changelogUpdated = false;
   var changelogError = '';
   var aiProvider = '';
+  var partlyShown = const <String>[];
+  var conflictNotes = const <String, String>{};
 
   if (skipChangelog) {
     changelogError = 'skipped by request';
@@ -1379,16 +1519,18 @@ Future<TemplateUpdateResult> applyTemplateUpdate({
         toVersion: toVersion,
         templateRepo: templateRepo,
         templateChangelog: templateChangelog,
-        updateDiff: updateDiff,
+        updateDiff: updateDiff.text,
         currentChangelog: currentChangelog,
         models: models,
       );
       aiProvider = generated.model.id;
+      partlyShown = updateDiff.partlyShown;
+      conflictNotes = conflictNotesFrom(generated.written.conflicts, conflicts);
 
       changelogFile.writeAsStringSync(
         insertContributorChangelogEntry(
           currentChangelog: currentChangelog,
-          entry: generated.entry,
+          entry: generated.written.entry,
         ),
       );
       changelogUpdated = true;
@@ -1404,11 +1546,14 @@ Future<TemplateUpdateResult> applyTemplateUpdate({
     toVersion: toVersion,
     commitLanded: commitLanded,
     conflicts: conflicts,
+    conflictNotes: conflictNotes,
     duplicates: duplicateCheck.found,
     duplicatesError: duplicateCheck.error,
     changelogUpdated: changelogUpdated,
     changelogError: changelogError,
     aiProvider: aiProvider,
+    partlyShown: partlyShown,
+    shippedPaths: shippedPaths,
     unrecordedData: unrecorded,
   );
 }
@@ -1432,15 +1577,33 @@ void writeUpdateGitHubOutputs({
     )
     ..writeln('changelog_updated=${result.changelogUpdated}')
     ..writeln('changelog_error=${result.changelogError.replaceAll('\n', ' ')}')
-    ..writeln('ai_provider=${result.aiProvider}');
+    ..writeln('ai_provider=${result.aiProvider}')
+    ..writeln('partly_shown=${_asCode(result.partlyShown)}')
+    ..writeln('shipped_paths=${_asCode(result.shippedPaths)}');
 
   if (result.conflicts.isEmpty) {
     buffer.writeln('conflict_files=');
   } else {
     buffer
       ..writeln('conflict_files<<CONFLICTS_EOF')
-      ..writeln(result.conflicts.map((p) => '- `$p`').join('\n'))
-      ..writeln('CONFLICTS_EOF');
+      ..writeln(
+        [
+          for (final path in result.conflicts)
+            if (result.conflictNotes[path] case final note?)
+              '- `$path`: ${inertMarkdown(note)}'
+            else
+              '- `$path`',
+        ].join('\n'),
+      );
+    if (result.conflictNotes.isNotEmpty) {
+      buffer
+        ..writeln()
+        ..writeln(
+          'After a path: what the template offers there, in the words of '
+          '`${result.aiProvider}`. The CHANGELOG entry leaves it out.',
+        );
+    }
+    buffer.writeln('CONFLICTS_EOF');
   }
 
   if (result.duplicates.isEmpty) {
@@ -1454,6 +1617,9 @@ void writeUpdateGitHubOutputs({
 
   File(outputPath).writeAsStringSync(buffer.toString(), mode: FileMode.append);
 }
+
+/// [paths] as one line of code spans.
+String _asCode(List<String> paths) => paths.map((p) => '`$p`').join(', ');
 
 /// Prints a human-readable summary of the update.
 void printUpdateSummary({required TemplateUpdateResult result}) {
@@ -1497,6 +1663,18 @@ void printUpdateSummary({required TemplateUpdateResult result}) {
   );
   if (result.aiProvider.isNotEmpty) {
     print('  Written by:      ${result.aiProvider}');
+  }
+  if (result.partlyShown.isNotEmpty) {
+    print('  From the beginning only of:');
+    for (final path in result.partlyShown) {
+      print('                     $path');
+    }
+  }
+  if (result.shippedPaths.isNotEmpty) {
+    print('  Changed in what the package ships:');
+    for (final path in result.shippedPaths) {
+      print('                     $path');
+    }
   }
   print('');
 }

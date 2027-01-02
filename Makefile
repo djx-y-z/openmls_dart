@@ -295,9 +295,13 @@ setup-repo-protections:
 # Code Generation
 # =============================================================================
 
+# After the bindings, the list lib/src/platform/rust_api_web.dart needs from them:
+# see scripts/src/rust_api_web.dart. test/platform/rust_api_web_test.dart compares
+# the two, so a list that was not written again fails `make test`.
 codegen: setup-frb-codegen
 	@touch .skip_openmls_hook
 	@flutter_rust_bridge_codegen generate $(ARGS); ret=$$?; rm -f .skip_openmls_hook; exit $$ret
+	@$(FVM) dart scripts/generate_rust_api_web.dart
 
 # Alias for codegen (common shorthand)
 regen: codegen

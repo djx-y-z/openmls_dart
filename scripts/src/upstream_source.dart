@@ -813,6 +813,18 @@ _packagesOf(Map<String, dynamic> metadata) sync* {
   }
 }
 
+/// The directory `cargo metadata` unpacked each registry crate in, with a
+/// trailing separator, by `name@version`. Pure; exposed for testing.
+Map<String, String> registryCrateDirsIn(Map<String, dynamic> metadata) => {
+  for (final package in _packagesOf(metadata))
+    if (package.source.startsWith('registry+') ||
+        package.source.startsWith('sparse+'))
+      '${package.name}@${package.version}': package.manifest.replaceFirst(
+        RegExp(r'Cargo\.toml$'),
+        '',
+      ),
+};
+
 /// [body] decoded as a JSON object, or a [FormatException] naming [what].
 Map<String, dynamic> _object(String body, {required String what}) {
   final decoded = jsonDecode(body);
